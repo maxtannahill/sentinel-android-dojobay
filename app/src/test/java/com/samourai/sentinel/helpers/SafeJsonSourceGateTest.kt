@@ -91,12 +91,68 @@ class SafeJsonSourceGateTest {
         val source = mainJava().resolve(
             "com/samourai/sentinel/helpers/SafeJson.kt",
         ).readText()
-        assertTrue(source.contains("catch (overflow: StackOverflowError)"))
-        assertTrue(source.contains("JSONObject(body)"))
-        assertTrue(source.contains("JSONArray(body)"))
+        val catchText = "catch (overflow: StackOverflowError)"
+        assertEquals(
+            "one StackOverflowError backstop per constructor",
+            2,
+            Regex(Regex.escape(catchText)).findAll(source).count(),
+        )
+        // Each constructor must sit inside its own try, with the catch
+        // after it and before the next function, so deleting either
+        // catch (or moving it off the constructor) fails this test.
+        assertBackstop(source, "fun parseObject(", "fun parseArray(", "JSONObject(body)")
+        assertBackstop(source, "fun parseArray(", "internal fun screen(", "JSONArray(body)")
         assertTrue(!source.contains("catch (t: Throwable)"))
         assertTrue(!source.contains("catch (e: Error)"))
         assertTrue(!source.contains("catch (error: Error)"))
+    }
+
+    private fun assertBackstop(source: String, from: String, to: String, constructor: String) {
+        val start = source.indexOf(from)
+        val end = source.indexOf(to, start + from.length)
+        assertTrue("$from not found", start >= 0 && end > start)
+        val body = source.substring(start, end)
+        val tryAt = body.indexOf("try {")
+        val ctorAt = body.indexOf(constructor)
+        val catchAt = body.indexOf("catch (overflow: StackOverflowError)")
+        val throwAt = body.indexOf("UnsafeJsonException(PARSER_OVERFLOW)")
+        assertTrue("$from has no try", tryAt >= 0)
+        assertTrue("$from has no $constructor", ctorAt > tryAt)
+        assertTrue("$from lost its StackOverflowError backstop", catchAt > ctorAt)
+        assertTrue("$from must rethrow as UnsafeJsonException", throwAt > catchAt)
+    }
+
+    /**
+     * #555 review L1 to L3. A call site around SafeJson must not use
+     * runCatching (it catches Throwable), and the coroutine and intake
+     * catch-all sites must rethrow cancellation first.
+     */
+    @Test
+    fun callSitesDoNotSwallowErrorsOrCancellation() {
+        val root = mainJava().resolve("com/samourai/sentinel")
+        listOf(
+            "ui/fragments/AddNewPubKeyBottomSheet.kt",
+            "ui/fragments/ImportLabelsScanBottomSheet.kt",
+        ).forEach { rel ->
+            val text = maskComments(root.resolve(rel).readText())
+            assertTrue("$rel: runCatching must not wrap SafeJson", !Regex("""runCatching\s*\{[^}]*SafeJson""").containsMatchIn(text))
+            assertTrue("$rel: catch JSONException", text.contains("catch (_: JSONException)"))
+        }
+        listOf(
+            "ui/settings/ImportBackUpActivity.kt",
+            "ui/settings/ImportPayloadIntake.kt",
+            "ui/MigrationActivity.kt",
+        ).forEach { rel ->
+            val text = maskComments(root.resolve(rel).readText())
+            val rethrow = text.indexOf("catch (e: CancellationException)")
+                .takeIf { it >= 0 } ?: text.indexOf("catch (ex: CancellationException)")
+            assertTrue("$rel must rethrow CancellationException", rethrow >= 0)
+        }
+        val migration = maskComments(root.resolve("ui/MigrationActivity.kt").readText())
+        assertTrue(
+            "MigrationActivity must not show raw exception text",
+            !migration.contains("\"Error: \${ex.message}\""),
+        )
     }
 
     /**
@@ -227,10 +283,8 @@ class SafeJsonSourceGateTest {
 
         /** JSON the app just built. A network body must not be added here. */
         val APP_GENERATED = mapOf(
-            "PinVault.kt" to 1,
             "MainSettingsFragment.kt" to 1,
             "BackupPreviewLine.kt" to 1,
-            "DojoCredentialsBottomSheet.kt" to 1,
         )
 
         /**
@@ -238,13 +292,8 @@ class SafeJsonSourceGateTest {
          * string. The counts are closed. A new call fails.
          */
         val LOCAL_IMPORT_FOLLOW_UP = mapOf(
-            "ImportPayloadIntake.kt" to 1,
             "PairingPayloadImport.kt" to 3,
             "ExportImportUtil.kt" to 4,
-            "ImportBackUpActivity.kt" to 1,
-            "AddNewPubKeyBottomSheet.kt" to 2,
-            "ImportLabelsScanBottomSheet.kt" to 1,
-            "MigrationActivity.kt" to 2,
         )
     }
 }

@@ -61,6 +61,15 @@ object SafeJson {
     const val MAX_JSON_BYTES = 1_000_000
 
     /**
+     * Largest character count a caller may opt into with `maxChars`.
+     * It is the paste/scan backup intake cap ([ImportLimits.BACKUP_MAX_BYTES]),
+     * so a valid backup that intake admits is never refused here by a
+     * smaller silent cap. Depth and value caps still apply at any size.
+     * Every other caller keeps [MAX_JSON_BYTES].
+     */
+    const val LOCAL_BACKUP_MAX_BYTES = ImportLimits.BACKUP_MAX_BYTES
+
+    /**
      * Login, refresh, and the pairing POST. A real authorization body
      * is a few hundred bytes.
      */
@@ -104,8 +113,12 @@ object SafeJson {
     const val SECOND_BOM_MESSAGE = "JSON has a second byte order mark"
     const val PARSER_OVERFLOW = "JSON parser overflowed its stack"
 
-    fun parseObject(text: String, source: JsonSource = JsonSource.NETWORK): JSONObject {
-        val body = screen(text, source)
+    fun parseObject(
+        text: String,
+        source: JsonSource = JsonSource.NETWORK,
+        maxChars: Int = MAX_JSON_BYTES,
+    ): JSONObject {
+        val body = screen(text, source, maxChars)
         try {
             return JSONObject(body)
         } catch (overflow: StackOverflowError) {
@@ -113,8 +126,12 @@ object SafeJson {
         }
     }
 
-    fun parseArray(text: String, source: JsonSource = JsonSource.NETWORK): JSONArray {
-        val body = screen(text, source)
+    fun parseArray(
+        text: String,
+        source: JsonSource = JsonSource.NETWORK,
+        maxChars: Int = MAX_JSON_BYTES,
+    ): JSONArray {
+        val body = screen(text, source, maxChars)
         try {
             return JSONArray(body)
         } catch (overflow: StackOverflowError) {
@@ -129,9 +146,19 @@ object SafeJson {
      * by a quote ends it, and `\u0022` is a character inside the
      * string rather than a closer.
      */
-    internal fun screen(text: String, source: JsonSource): String {
-        if (text.length > MAX_JSON_BYTES) {
-            throw UnsafeJsonException(SIZE_MESSAGE)
+    internal fun screen(
+        text: String,
+        source: JsonSource,
+        maxChars: Int = MAX_JSON_BYTES,
+    ): String {
+        require(maxChars in 1..LOCAL_BACKUP_MAX_BYTES) {
+            "maxChars must be in 1..$LOCAL_BACKUP_MAX_BYTES"
+        }
+        if (text.length > maxChars) {
+            throw UnsafeJsonException(
+                if (maxChars == MAX_JSON_BYTES) SIZE_MESSAGE
+                else "JSON is longer than $maxChars characters",
+            )
         }
         val body = when (source) {
             JsonSource.NETWORK -> {

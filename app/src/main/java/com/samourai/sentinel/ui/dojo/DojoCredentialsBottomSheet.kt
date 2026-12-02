@@ -21,6 +21,8 @@ import com.google.zxing.client.android.Contents
 import com.google.zxing.client.android.encode.QRCodeEncoder
 import com.samourai.sentinel.R
 import com.samourai.sentinel.core.DojoReportedVersion
+import com.samourai.sentinel.helpers.JsonSource
+import com.samourai.sentinel.helpers.SafeJson
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.ui.views.GenericBottomSheet
 import com.samourai.sentinel.ui.views.keepScreenshotsBlocked
@@ -163,7 +165,9 @@ class DojoCredentialsBottomSheet : GenericBottomSheet() {
         if (this.isNullOrBlank()) "—" else this
 
     private fun prettyPrint(raw: String): String = try {
-        JSONObject(raw).toString(2)
+        // #555: the stored pairing is untrusted; SafeJson caps depth
+        // and value count before org.json runs.
+        SafeJson.parseObject(raw, JsonSource.LOCAL).toString(2)
     } catch (e: Exception) {
         Timber.e(e, "Could not pretty-print Dojo payload")
         raw

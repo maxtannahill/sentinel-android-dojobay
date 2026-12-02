@@ -9,6 +9,8 @@ import com.samourai.wallet.crypto.Argon2Kdf
 import com.samourai.wallet.crypto.AuthTagException
 import org.bouncycastle.util.encoders.Base64
 import org.json.JSONObject
+import com.samourai.sentinel.helpers.JsonSource
+import com.samourai.sentinel.helpers.SafeJson
 import timber.log.Timber
 import java.security.SecureRandom
 
@@ -313,7 +315,9 @@ class PinVault(
 
     private fun openDek(pin: String, material: String): ByteArray {
         val json = try {
-            JSONObject(material)
+            // #555: stored material is untrusted input; SafeJson caps
+            // depth and value count before org.json runs.
+            SafeJson.parseObject(material, JsonSource.LOCAL)
         } catch (e: Exception) {
             throw SealUnavailableException(e)
         }

@@ -69,6 +69,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.samourai.sentinel.helpers.JsonSource
+import com.samourai.sentinel.helpers.SafeJson
 import org.json.JSONObject
 import org.koin.java.KoinJavaComponent.inject
 import timber.log.Timber
@@ -1086,7 +1088,16 @@ class ImportBackUpActivity : SentinelActivity() {
     private fun validatePayload(string: String) {
         viewModel.viewModelScope.launch(Dispatchers.Default + importExceptionHandler) {
             val json = try {
-                JSONObject(string)
+                // #555: a pasted backup is untrusted; SafeJson caps depth
+                // and value count before org.json runs. The character cap
+                // is the intake cap, so a valid 1 MB to 5 MB backup parses.
+                SafeJson.parseObject(
+                    string,
+                    JsonSource.LOCAL,
+                    maxChars = SafeJson.LOCAL_BACKUP_MAX_BYTES,
+                )
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 null
             }

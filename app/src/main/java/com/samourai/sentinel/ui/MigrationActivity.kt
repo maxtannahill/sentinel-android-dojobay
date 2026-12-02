@@ -15,9 +15,13 @@ import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.utils.showFloatingSnackBar
 import com.samourai.sentinel.ui.views.confirm
 import com.samourai.sentinel.util.FormatsUtil
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import com.samourai.sentinel.R
+import com.samourai.sentinel.helpers.JsonSource
+import com.samourai.sentinel.helpers.SafeJson
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.koin.java.KoinJavaComponent.inject
@@ -130,7 +134,13 @@ class MigrationActivity : AppCompatActivity() {
         scope.launch {
             try {
                 val payload = file.readText()
-                val json = JSONObject(payload)
+                // #555: sentinel.dat is untrusted stored input; SafeJson
+                // caps depth and value count before org.json runs.
+                val json = SafeJson.parseObject(
+                    payload,
+                    JsonSource.LOCAL,
+                    maxChars = SafeJson.LOCAL_BACKUP_MAX_BYTES,
+                )
 
                 if (json.has("xpubs")) {
                     val xpubs = json.getJSONArray("xpubs")
@@ -198,14 +208,21 @@ class MigrationActivity : AppCompatActivity() {
 
                 if (json.has("dojo")) {
                     if (dojoUtil.validate(json.getString("dojo"))) {
-                        dojoPayload = JSONObject(json.getString("dojo")).toString()
+                        dojoPayload = SafeJson
+                            .parseObject(json.getString("dojo"), JsonSource.LOCAL).toString()
                     }
                 }
 
+            } catch (ex: CancellationException) {
+                throw ex
             } catch (ex: Exception) {
-
+                // The exception text can carry parser or file detail; show
+                // one fixed message instead.
                 withContext(Dispatchers.Main) {
-                    showFloatingSnackBar(binding.startAsFresh, "Error: ${ex.message}")
+                    showFloatingSnackBar(
+                        binding.startAsFresh,
+                        getString(R.string.invalid_payload),
+                    )
                 }
             }
         }
