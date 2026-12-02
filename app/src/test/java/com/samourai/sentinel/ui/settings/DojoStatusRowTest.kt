@@ -23,7 +23,7 @@ class DojoStatusRowTest {
             DojoStatusRow.present(DojoContact.Unknown, now, torReady = true, checking = false),
         )
         assertEquals(
-            DojoRowPresentation(DojoStatusRow.NOT_CHECKED, DojoRowTone.QUIET),
+            DojoRowPresentation(DojoStatusRow.CHECKING, DojoRowTone.AMBER),
             DojoStatusRow.present(
                 DojoContact.Unknown, now, torReady = true, checking = true,
                 checkingSinceMillis = now,
@@ -178,8 +178,8 @@ class DojoStatusRowTest {
             reachable, now, torReady = false, checking = false, torDown = false,
             checkingSinceMillis = now, torBootstrapping = true,
         )
-        assertEquals(DojoStatusRow.NOT_CHECKED, starting.text)
-        assertEquals(DojoRowTone.QUIET, starting.tone)
+        assertEquals(DojoStatusRow.WAITING_FOR_TOR, starting.text)
+        assertEquals(DojoRowTone.AMBER, starting.tone)
         assertFalse(starting.showRetry)
         assertNull(
             DojoStatusRow.nextCheckingSince(
@@ -217,5 +217,128 @@ class DojoStatusRowTest {
         assertEquals(DojoStatusRow.CONNECTED, idle.text)
         assertEquals(DojoRowTone.GREEN, idle.tone)
         assertFalse(idle.showRetry)
+    }
+
+    // ---- #648: verified liveness ----
+
+    @Test
+    fun verifyingShowsWaitingForTorNeverRedEvenWithALeftoverUnreachable() {
+        val leftovers = listOf(
+            DojoContact.Unreachable(now - 1_000, "socks"),
+            DojoContact.DojoError(now - 1_000, 500, "http"),
+            DojoContact.Reachable(now - grace * 100),
+        )
+        for (contact in leftovers) {
+            val row = DojoStatusRow.present(
+                contact, now, torReady = false, checking = false,
+                checkingSinceMillis = now - grace * 10, torVerifying = true,
+            )
+            assertEquals(DojoStatusRow.WAITING_FOR_TOR, row.text)
+            assertEquals(DojoRowTone.AMBER, row.tone)
+            assertFalse(row.showRetry)
+            assertFalse(row.text == DojoStatusRow.DOJO_ERROR)
+            assertFalse(row.text == DojoStatusRow.UNREACHABLE)
+        }
+    }
+
+    @Test
+    fun verifyingBeatsARetryInFlightAndABootstrapShowsTheSameLine() {
+        val retrying = DojoStatusRow.present(
+            DojoContact.Unreachable(now, "io"), now, torReady = false, checking = true,
+            checkingSinceMillis = now, retrying = true, torVerifying = true,
+        )
+        assertEquals(DojoStatusRow.WAITING_FOR_TOR, retrying.text)
+        val bootstrapping = DojoStatusRow.present(
+            DojoContact.Unreachable(now, "io"), now, torReady = false, checking = false,
+            torBootstrapping = true,
+        )
+        assertEquals(DojoStatusRow.WAITING_FOR_TOR, bootstrapping.text)
+        assertEquals(DojoRowTone.AMBER, bootstrapping.tone)
+    }
+
+    @Test
+    fun tornDownStaysQuietNotCheckedEvenIfVerifyingIsSet() {
+        val row = DojoStatusRow.present(
+            DojoContact.Reachable(now), now, torReady = false, checking = false,
+            torDown = true,
+        )
+        assertEquals(DojoStatusRow.NOT_CHECKED, row.text)
+        assertEquals(DojoRowTone.QUIET, row.tone)
+    }
+
+    @Test
+    fun afterVerificationALeftoverFailureStillNeedsAProbeNotAPaint() {
+        // Verification resets the contact to unknown, so the row is quiet
+        // and the probe is allowed. A hard failure that survived would
+        // paint, which is why the reset is part of the phase change.
+        val unknown = DojoStatusRow.present(
+            DojoContact.Unknown, now, torReady = true, checking = false,
+        )
+        assertEquals(DojoStatusRow.NOT_CHECKED, unknown.text)
+        assertTrue(DojoStatusRow.shouldProbe(DojoContact.Unknown, now, torReady = true, torLive = true))
+    }
+
+    @Test
+    fun shouldProbeIsGatedOnVerifiedLivenessEvenWhenTheSnapshotIsReady() {
+        for (contact in listOf(
+            DojoContact.Unknown,
+            DojoContact.Reachable(now),
+            DojoContact.Unreachable(now, "io"),
+        )) {
+            assertFalse(
+                DojoStatusRow.shouldProbe(contact, now, torReady = true, torLive = false),
+            )
+            assertFalse(
+                DojoStatusRow.shouldProbe(contact, now, torReady = true, force = true, torLive = false),
+            )
+        }
+        assertTrue(
+            DojoStatusRow.shouldProbe(
+                DojoContact.Unreachable(now, "io"), now, torReady = true, force = true, torLive = true,
+            ),
+        )
+    }
+
+    @Test
+    fun anUnknownContactWithACheckInFlightIsAmberChecking() {
+        val row = DojoStatusRow.present(
+            DojoContact.Unknown, now, torReady = true, checking = true,
+            checkingSinceMillis = now, retrying = false,
+        )
+        assertEquals(DojoStatusRow.CHECKING, row.text)
+        assertEquals(DojoRowTone.AMBER, row.tone)
+        assertFalse(row.showRetry)
+    }
+
+    @Test
+    fun anIdleUnknownContactStaysQuietNotChecked() {
+        val row = DojoStatusRow.present(
+            DojoContact.Unknown, now, torReady = true, checking = false,
+        )
+        assertEquals(DojoStatusRow.NOT_CHECKED, row.text)
+        assertEquals(DojoRowTone.QUIET, row.tone)
+        assertFalse(row.showRetry)
+    }
+
+    @Test
+    fun anUnknownContactStillCheckingPastGraceIsCouldNotConfirm() {
+        val row = DojoStatusRow.present(
+            DojoContact.Unknown, now, torReady = true, checking = true,
+            checkingSinceMillis = now - grace - 1, retrying = false,
+        )
+        assertEquals(DojoStatusRow.COULD_NOT_CONFIRM, row.text)
+        assertEquals(DojoRowTone.AMBER, row.tone)
+        assertTrue(row.showRetry)
+    }
+
+    @Test
+    fun aReachableContactStillHoldsGreenWhileARecheckRunsInsideGrace() {
+        val row = DojoStatusRow.present(
+            DojoContact.Reachable(now - 1_000), now, torReady = true, checking = true,
+            checkingSinceMillis = now,
+        )
+        assertEquals(DojoStatusRow.CONNECTED, row.text)
+        assertEquals(DojoRowTone.GREEN, row.tone)
+        assertFalse(row.showRetry)
     }
 }

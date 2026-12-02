@@ -1,5 +1,6 @@
 package com.samourai.sentinel.core
 
+import com.samourai.sentinel.tor.TorLiveness
 import java.io.IOException
 import java.net.SocketException
 import java.net.SocketTimeoutException
@@ -45,11 +46,25 @@ internal object DojoReachability {
         publish(DojoContact.Unknown)
     }
 
-    fun recordHttp(code: Int, errorEnvelope: Boolean, now: Long = System.currentTimeMillis()) {
+    /**
+     * [startedEpoch] is [TorLiveness.gate]'s epoch when the call began. A
+     * success is always recorded: the Dojo answered. A failure from a call
+     * that began before a liveness check or a Tor restart (#648) is dropped,
+     * so a probe that raced a dead SOCKS port cannot paint red over state
+     * that is about to be re-verified. Null skips the check (callers that
+     * cannot capture the epoch, such as tests).
+     */
+    fun recordHttp(
+        code: Int,
+        errorEnvelope: Boolean,
+        now: Long = System.currentTimeMillis(),
+        startedEpoch: Int? = null,
+    ) {
         val authFailure = code == 401 || code == 403
         val contact = if (code in 200..299 && !errorEnvelope && !authFailure) {
             DojoContact.Reachable(now)
         } else {
+            if (startedEpoch != null && !TorLiveness.gate.acceptsFailure(startedEpoch)) return
             val kind = when {
                 authFailure -> "auth"
                 errorEnvelope -> "envelope"
@@ -60,8 +75,13 @@ internal object DojoReachability {
         publish(contact)
     }
 
-    fun recordTransport(error: IOException, now: Long = System.currentTimeMillis()) {
+    fun recordTransport(
+        error: IOException,
+        now: Long = System.currentTimeMillis(),
+        startedEpoch: Int? = null,
+    ) {
         if (isCanceledTransport(error)) return
+        if (startedEpoch != null && !TorLiveness.gate.acceptsFailure(startedEpoch)) return
         publish(DojoContact.Unreachable(now, transportKind(error)))
     }
 

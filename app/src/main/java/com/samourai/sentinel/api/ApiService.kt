@@ -138,11 +138,14 @@ open class ApiService {
         val sentGeneration = DojoReportedVersion.pairingGeneration()
         val sentTo = runCatching { getAPIUrl() }.getOrNull()
         val dojoCall = isDojoCall(sentTo, request)
+        // #648: the liveness epoch at send time. A failure that comes back
+        // after a verify, rotate or Tor restart is not recorded.
+        val sentEpoch = com.samourai.sentinel.tor.TorLiveness.gate.epoch
         return try {
             val response = notifyWhenClosed(captured.newCall(request).await(maxBodyBytes = maxBodyBytes))
             afterCall?.invoke(response)
             if (dojoCall) {
-                noteDojoResponse(response)
+                noteDojoResponse(response, sentEpoch)
                 noteDojoVersion(response, sentTo, sentGeneration)
             }
             response
@@ -159,7 +162,7 @@ open class ApiService {
             }
             throw e
         } catch (e: java.io.IOException) {
-            if (dojoCall) DojoReachability.recordTransport(e)
+            if (dojoCall) DojoReachability.recordTransport(e, startedEpoch = sentEpoch)
             throw e
         }
     }
@@ -198,13 +201,13 @@ open class ApiService {
         return TokenAuthenticator.isDojoTarget(configured, request.url)
     }
 
-    private fun noteDojoResponse(response: Response) {
+    private fun noteDojoResponse(response: Response, sentEpoch: Int) {
         val envelope = try {
             dojoErrorEnvelope(response.peekBody(DOJO_STATUS_PEEK_BYTES).string())
         } catch (_: Exception) {
             false
         }
-        DojoReachability.recordHttp(response.code, envelope)
+        DojoReachability.recordHttp(response.code, envelope, startedEpoch = sentEpoch)
     }
 
     /**

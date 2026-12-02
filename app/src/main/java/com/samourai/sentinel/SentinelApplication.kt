@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.os.Build
 import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.lifecycle.ProcessLifecycleOwner
 import com.samourai.sentinel.api.ApiService
 import com.samourai.sentinel.core.SentinelState
 import com.samourai.sentinel.core.access.AccessFactory
@@ -21,6 +22,7 @@ import com.samourai.sentinel.data.repository.FeeRepository
 import com.samourai.sentinel.data.repository.TransactionsRepository
 import com.samourai.sentinel.service.WebSocketHandler
 import com.samourai.sentinel.tor.SentinelTorManager
+import com.samourai.sentinel.tor.TorForegroundObserver
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.home.HomeActivity
 import com.samourai.sentinel.ui.utils.PrefsUtil
@@ -60,6 +62,7 @@ class SentinelApplication : Application() {
         setUpChannels()
         initializeDI()
         setUpTor()
+        registerTorForegroundObserver()
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
 
 
@@ -139,6 +142,21 @@ class SentinelApplication : Application() {
         }
     }
 
+
+    /**
+     * #648: one app-level foreground hook for Tor liveness, instead of a
+     * copy in every Activity. See [TorForegroundObserver].
+     */
+    private fun registerTorForegroundObserver() {
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            TorForegroundObserver(
+                torRequired = { SentinelState.isTorRequired() },
+                onForeground = { required, gone ->
+                    SentinelTorManager.onAppForegrounded(required, gone)
+                },
+            ),
+        )
+    }
 
     private fun setUpChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {

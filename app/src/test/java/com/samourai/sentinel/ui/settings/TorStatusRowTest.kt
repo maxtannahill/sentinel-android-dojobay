@@ -1,6 +1,7 @@
 package com.samourai.sentinel.ui.settings
 
 import com.samourai.sentinel.tor.EnumTorState
+import com.samourai.sentinel.tor.TorLivenessPhase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -110,5 +111,73 @@ class TorStatusRowTest {
         TorStatusMemory.seedFromReady(ready = true, now = now + 50)
         assertEquals(now, TorStatusMemory.lastConfirmedAt)
         TorStatusMemory.clear()
+    }
+
+    // ---- #648: verify and rotate phases ----
+
+    @Test
+    fun verifyingPaintsAmberReconnectingNeverTheStaleEnabled() {
+        val row = TorStatusRow.present(
+            EnumTorState.ON, 100, torReady = true,
+            lastConfirmedAt = now - 3_600_000, now = now,
+            phase = TorLivenessPhase.VERIFYING,
+        )
+        assertEquals(TorRowTone.AMBER, row.tone)
+        assertEquals(TorStatusRow.RECONNECTING, row.phaseLabel)
+        assertEquals("Reconnecting", row.phaseLabel)
+        assertFalse(row.showEnabledText)
+        assertFalse(row.showRetry)
+        assertFalse(row.recordConfirmed)
+        assertTrue("hours-old green is dropped, not held for the grace window", row.clearConfirmed)
+    }
+
+    @Test
+    fun verifyingNeverTakesTheGracePathEvenInsideTheWindow() {
+        val row = TorStatusRow.present(
+            EnumTorState.ON, 100, torReady = false,
+            lastConfirmedAt = now - 1_000, now = now, gapStartedAt = now - 500,
+            phase = TorLivenessPhase.VERIFYING,
+        )
+        assertEquals(TorRowTone.AMBER, row.tone)
+        assertFalse(row.showEnabledText)
+        assertEquals(TorStatusRow.RECONNECTING, row.phaseLabel)
+    }
+
+    @Test
+    fun rotatingShowsRotatingCircuitsInAmber() {
+        val row = TorStatusRow.present(
+            EnumTorState.ON, 100, torReady = true,
+            lastConfirmedAt = now - 1_000, now = now,
+            phase = TorLivenessPhase.ROTATING,
+        )
+        assertEquals(TorRowTone.AMBER, row.tone)
+        assertEquals("Rotating circuits", row.phaseLabel)
+        assertFalse(row.showEnabledText)
+        assertTrue(row.clearConfirmed)
+    }
+
+    @Test
+    fun aLivePhaseKeepsTheUsualEnabledRowAndOffAndBootstrapKeepTheirOwnRows() {
+        val live = TorStatusRow.present(
+            EnumTorState.ON, 100, torReady = true,
+            lastConfirmedAt = null, now = now, phase = TorLivenessPhase.LIVE,
+        )
+        assertEquals(TorRowTone.GREEN, live.tone)
+        assertTrue(live.showEnabledText)
+        assertEquals(null, live.phaseLabel)
+
+        val off = TorStatusRow.present(
+            EnumTorState.OFF, 0, torReady = false,
+            lastConfirmedAt = null, now = now, phase = TorLivenessPhase.VERIFYING,
+        )
+        assertEquals(TorRowTone.RED, off.tone)
+        assertEquals(null, off.phaseLabel)
+
+        val climbing = TorStatusRow.present(
+            EnumTorState.ON, 40, torReady = false,
+            lastConfirmedAt = null, now = now, phase = TorLivenessPhase.VERIFYING,
+        )
+        assertEquals(null, climbing.phaseLabel)
+        assertEquals(TorRowTone.AMBER, climbing.tone)
     }
 }

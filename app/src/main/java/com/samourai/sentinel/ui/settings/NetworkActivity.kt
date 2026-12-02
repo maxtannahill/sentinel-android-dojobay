@@ -17,6 +17,7 @@ import com.samourai.sentinel.core.DojoReachability
 import com.samourai.sentinel.core.SentinelState
 import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.tor.EnumTorState
+import com.samourai.sentinel.tor.TorLivenessPhase
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.tor.TorRouting
 import com.samourai.sentinel.tor.TorState
@@ -195,6 +196,25 @@ class NetworkActivity : SentinelActivity() {
             setTorConnectionState(it)
             // Tor becoming ready is when an unknown Dojo row may probe.
             setDojoStatus()
+            maybeProbeDojo()
+        })
+        // #648: a resume check or a Renew is a phase of its own. The Tor
+        // row, the Dojo row and the explorer row all follow it, and the
+        // probes only start again once liveness is verified.
+        SentinelTorManager.getLivenessPhaseLiveData().observe(this, { phase ->
+            if (phase != TorLivenessPhase.LIVE) {
+                // Anything in flight started before the check. Drop it.
+                dojoProbe?.cancel()
+                dojoProbe = null
+                dojoRetrying = false
+                dojoCheckingSince = null
+            } else {
+                // One fresh check per verified session.
+                dojoProbedThisVisit = false
+            }
+            setTorConnectionState(SentinelTorManager.getTorState())
+            setDojoStatus()
+            refreshExplorerRow()
             maybeProbeDojo()
         })
         // boot=100 can be published before the SOCKS port exists, and
@@ -431,7 +451,10 @@ class NetworkActivity : SentinelActivity() {
             val torDown = tor.state == EnumTorState.OFF || tor.state == EnumTorState.STOPPING
             val torBootstrapping = tor.state == EnumTorState.STARTING ||
                 (tor.state == EnumTorState.ON && tor.progressIndicator in 1..99)
-            val torReady = !SentinelState.isTorRequired() || SentinelTorManager.isTorReady()
+            val torVerifying = !torDown &&
+                SentinelTorManager.getLivenessPhase() != TorLivenessPhase.LIVE
+            val torReady = !SentinelState.isTorRequired() ||
+                (SentinelTorManager.isTorReady() && !torVerifying)
             val checking = dojoProbe?.isActive == true
             val now = System.currentTimeMillis()
             dojoCheckingSince = DojoStatusRow.nextCheckingSince(
@@ -441,7 +464,7 @@ class NetworkActivity : SentinelActivity() {
                 retrying = dojoRetrying,
                 torReady = torReady,
                 torDown = torDown,
-                torBootstrapping = torBootstrapping,
+                torBootstrapping = torBootstrapping || torVerifying,
             )
             val row = DojoStatusRow.present(
                 contact = DojoReachability.current,
@@ -452,6 +475,7 @@ class NetworkActivity : SentinelActivity() {
                 checkingSinceMillis = dojoCheckingSince,
                 retrying = dojoRetrying,
                 torBootstrapping = torBootstrapping,
+                torVerifying = torVerifying,
             )
             val text = KeyRegistrationBurst.statusText(row.text)
             // A burst label (progress or residue) is long: full width.
@@ -515,9 +539,15 @@ class NetworkActivity : SentinelActivity() {
         if (isFinishing || isDestroyed) return
         if (!dojoUtility.isDojoEnabled()) return
         if (dojoProbe?.isActive == true) return
-        val torReady = !SentinelState.isTorRequired() || SentinelTorManager.isTorReady()
+        // #648: verified liveness, not the cached ready snapshot.
+        val torRequired = SentinelState.isTorRequired()
+        val torReady = !torRequired || SentinelTorManager.isTorReady()
+        val torLive = !torRequired || SentinelTorManager.isTorLive()
         val contact = DojoReachability.current
-        if (!DojoStatusRow.shouldProbe(contact, System.currentTimeMillis(), torReady, force)) {
+        if (!DojoStatusRow.shouldProbe(
+                contact, System.currentTimeMillis(), torReady, force, torLive,
+            )
+        ) {
             return
         }
         // One automatic re-check per visit. Last-known-good stays
@@ -540,6 +570,9 @@ class NetworkActivity : SentinelActivity() {
                 if (!isFinishing && !isDestroyed) setDojoStatus()
             }
         }
+        // Paint now: the fees call may take a while, and until it
+        // returns the row must show amber "Checking…", not a quiet
+        // "Not checked yet".
         setDojoStatus()
     }
 
@@ -687,6 +720,8 @@ class NetworkActivity : SentinelActivity() {
             torProgress = tor.progressIndicator,
             socksEndpoint = SentinelTorManager.socksEndpoint(),
             socksGeneration = SentinelTorManager.socksGeneration(),
+            torLive = SentinelTorManager.getLivenessPhase() == TorLivenessPhase.LIVE,
+            livenessEpoch = SentinelTorManager.livenessEpoch(),
         )
     }
 
@@ -739,7 +774,14 @@ class NetworkActivity : SentinelActivity() {
                         getString(R.string.explorer_status_bound, state.hostLabel.orEmpty()) to activeColor
                     }
                 NetworkRowLiveliness.Phase.UNCHECKED ->
-                    NetworkRowLiveliness.NOT_CHECKED to quietColor
+                    // Same as the Dojo row: a probe already running
+                    // with no last-known-good is "Checking…", not an
+                    // idle "Not checked yet".
+                    if (state.health == ExplorerHealth.CHECKING) {
+                        NetworkRowLiveliness.CHECKING to waiting
+                    } else {
+                        NetworkRowLiveliness.NOT_CHECKED to quietColor
+                    }
                 NetworkRowLiveliness.Phase.RETRYING ->
                     NetworkRowLiveliness.CHECKING to quietColor
                 NetworkRowLiveliness.Phase.GRACE_EXCEEDED ->
@@ -796,6 +838,7 @@ class NetworkActivity : SentinelActivity() {
                 lastConfirmedAt = TorStatusMemory.lastConfirmedAt,
                 now = now,
                 gapStartedAt = TorStatusMemory.gapStartedAt,
+                phase = SentinelTorManager.getLivenessPhase(),
             )
             if (row.clearConfirmed) TorStatusMemory.clear()
             if (row.recordConfirmed) TorStatusMemory.recordConfirmed(now)
@@ -805,6 +848,9 @@ class NetworkActivity : SentinelActivity() {
                     torButton!!.text = getString(R.string.disable)
                     torButton!!.isEnabled = true
                     torRenewBtn!!.visibility = View.VISIBLE
+                    // #648: one rotation at a time.
+                    torRenewBtn!!.isEnabled =
+                        SentinelTorManager.getLivenessPhase() == TorLivenessPhase.LIVE
                     // #99: ON lands at boot=5; the 5->100 climb is real work
                     // (relay handshake, consensus, descriptors, circuits).
                     // Render it with a stage summary in the Tor Browser's
@@ -812,6 +858,9 @@ class NetworkActivity : SentinelActivity() {
                     // the home light goes GREEN. A grace-held last green
                     // also uses "Enabled", never a stale bootstrap line.
                     when {
+                        row.phaseLabel != null -> {
+                            torConnectionStatus!!.text = row.phaseLabel
+                        }
                         row.showEnabledText -> {
                             torConnectionStatus!!.text = getString(R.string.Enabled)
                         }

@@ -19,6 +19,7 @@ import com.samourai.sentinel.data.repository.TransactionsRepository
 import com.samourai.sentinel.data.repository.syncFailureKind
 import com.samourai.sentinel.tor.EnumTorState
 import com.samourai.sentinel.tor.SentinelTorManager
+import com.samourai.sentinel.tor.TorLivenessPhase
 import com.samourai.sentinel.tor.TorState
 import com.samourai.sentinel.ui.utils.Preferences
 import com.samourai.sentinel.ui.utils.PrefsUtil
@@ -221,8 +222,10 @@ class HomeViewModel : ViewModel() {
                 // .onion host via system DNS (38 UHE, capture 1010-133246,
                 // all pre-T100). On timeout: un-stamp the signature so the
                 // observeTor() ready re-arm is not signature-skipped.
+                // #648: verified liveness, not the cached snapshot. A resume
+                // check or a Renew is waited out before the first request.
                 if (SentinelState.isTorRequired() &&
-                    !SentinelTorManager.awaitTorReady(TOR_READY_TIMEOUT_MS)
+                    !SentinelTorManager.awaitTorLive(TOR_READY_TIMEOUT_MS)
                 ) {
                     lastRoundSignature = null
                     // No fetch, so no own write is in flight. A later
@@ -342,9 +345,21 @@ class HomeViewModel : ViewModel() {
      */
     private val blockedMarksObserver = Observer<Unit> { updateBalance() }
 
+    /**
+     * #648: verification or Renew finished. A standing transport failure
+     * from before it gets one quiet round, and a deferred round is not
+     * left waiting on a state emission that will not come.
+     */
+    private val livenessObserver = Observer<TorLivenessPhase> { phase ->
+        if (phase == TorLivenessPhase.LIVE && SentinelState.isTorRequired()) {
+            maybeQuietResync()
+        }
+    }
+
     init {
         load()
         observeTor()
+        SentinelTorManager.getLivenessPhaseLiveData().observeForever(livenessObserver)
         // #184: pairing/unpairing and the Tor toggle re-render the dot.
         // observeForever needs the main thread; ViewModel creation is main.
         prefsUtil.addListener(prefsListener)
@@ -354,6 +369,7 @@ class HomeViewModel : ViewModel() {
     }
 
     override fun onCleared() {
+        SentinelTorManager.getLivenessPhaseLiveData().removeObserver(livenessObserver)
         endpointPoke.removeObserver(endpointKick)
         UtxoMetaUtil.blockedChanges.removeObserver(blockedMarksObserver)
         prefsUtil.removeListener(prefsListener)
@@ -427,7 +443,8 @@ class HomeViewModel : ViewModel() {
     }
 
     private fun maybeQuietResync() {
-        val torReady = !SentinelState.isTorRequired() || SentinelTorManager.isTorReady()
+        // #648: a quiet round needs verified liveness too.
+        val torReady = !SentinelState.isTorRequired() || SentinelTorManager.isTorLive()
         if (!QuietResync.shouldStart(syncState.value, torReady, syncRound?.isActive == true)) return
         fetchBalance(userInitiated = false)
     }
@@ -493,7 +510,7 @@ class HomeViewModel : ViewModel() {
                     // deprecated scope-less CoroutineContext launch and
                     // failed the compile gate (HomeViewModel.kt:218).
                     viewModelScope.launch {
-                        if (SentinelTorManager.awaitTorReady()) {
+                        if (SentinelTorManager.awaitTorLive()) {
                             val snapshot = repository.collectionsSnapshot()
                             // Tor re-ready is not a list emission, so the
                             // own-write gate does not apply.
@@ -819,6 +836,8 @@ class HomeViewModel : ViewModel() {
             // recompute reads the prefs fresh at dispatch time.
             mediator.addSource(endpointPoke) { recompute(null) }
             mediator.addSource(reachabilityPoke) { recompute(null) }
+            // #648: a resume check or a Renew turns the dot yellow.
+            mediator.addSource(SentinelTorManager.getLivenessPhaseLiveData()) { recompute(null) }
         }
     }
 
@@ -847,6 +866,7 @@ class HomeViewModel : ViewModel() {
             torProgress = tor.progressIndicator,
             endpointEnabled = prefsUtil.isAPIEndpointEnabled(),
             reachability = DojoReachability.current,
+            torVerifying = SentinelTorManager.getLivenessPhase() != TorLivenessPhase.LIVE,
         )
     }
 
@@ -904,7 +924,7 @@ class HomeViewModel : ViewModel() {
             // #135: no fetch (rates included) before full readiness - see
             // launchSyncRound. Deferred rounds are re-armed by observeTor().
             if (SentinelState.isTorRequired() &&
-                !SentinelTorManager.awaitTorReady(TOR_READY_TIMEOUT_MS)
+                !SentinelTorManager.awaitTorLive(TOR_READY_TIMEOUT_MS)
             ) {
                 lastRoundSignature = null
                 // Same as launchSyncRound: a deferral is recovered by

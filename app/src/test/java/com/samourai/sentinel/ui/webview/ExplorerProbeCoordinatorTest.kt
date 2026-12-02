@@ -781,6 +781,101 @@ class ExplorerProbeCoordinatorTest {
         }
     }
 
+    // ---- #648: verified liveness ----
+
+    private fun request(
+        torLive: Boolean,
+        epoch: Int,
+        endpoint: String = "127.0.0.1:9050",
+        generation: Int = 1,
+    ) = ExplorerProbeRequest(
+        resolution = resolution,
+        torState = EnumTorState.ON,
+        torProgress = 100,
+        socksEndpoint = endpoint,
+        socksGeneration = generation,
+        torLive = torLive,
+        livenessEpoch = epoch,
+    )
+
+    @Test
+    fun `a cached ready snapshot is not ready while liveness is unverified`() {
+        assertTrue(request(torLive = true, epoch = 0).ready)
+        assertFalse(request(torLive = false, epoch = 0).ready)
+    }
+
+    @Test
+    fun `unverified liveness starts no probe and reads Waiting for Tor`() = runTest {
+        var probes = 0
+        val coord = coordinator { _, _ -> probes++; ProbeResult.Reachable }
+        val req = request(torLive = false, epoch = 3)
+        coord.refresh(req)
+        runCurrent()
+        assertEquals(0, probes)
+        assertEquals(ExplorerProbeOutcome.PENDING, coord.outcome)
+        assertEquals(ExplorerHealth.TOR_STARTING, coord.health(req).health)
+        coord.cancel()
+    }
+
+    @Test
+    fun `a green held from before the check is dropped when verification starts`() = runTest {
+        val repo = ExplorerRepository()
+        var now = 1_000L
+        val coord = coordinator(repo, now = { now }) { _, _ -> ProbeResult.Reachable }
+        coord.refresh(request(torLive = true, epoch = 0))
+        runCurrent()
+        assertEquals(ExplorerProbeOutcome.REACHABLE, coord.outcome)
+        assertTrue(repo.lastConfirmed() != null)
+
+        // Hours later the app resumes and Tor is being verified.
+        now += 4 * 60 * 60 * 1_000L
+        val verifying = request(torLive = false, epoch = 1)
+        coord.refresh(verifying)
+        assertEquals(ExplorerProbeOutcome.PENDING, coord.outcome)
+        assertNull("no hours-old green to hold", repo.lastConfirmed())
+        assertNull(repo.rememberedProbe())
+        val health = coord.health(verifying)
+        assertEquals(ExplorerHealth.TOR_STARTING, health.health)
+        assertFalse(coord.showRetry(verifying))
+        coord.cancel()
+    }
+
+    @Test
+    fun `a probe in flight when verification starts cannot store its transport error`() = runTest {
+        val repo = ExplorerRepository()
+        val gate = CompletableDeferred<ProbeResult>()
+        val coord = coordinator(repo) { _, _ -> gate.await() }
+        coord.refresh(request(torLive = true, epoch = 0))
+        runCurrent()
+        assertEquals(ExplorerProbeOutcome.PENDING, coord.outcome)
+
+        coord.refresh(request(torLive = false, epoch = 1))
+        // The dead-SOCKS attempt now fails. Its generation is gone.
+        gate.complete(ProbeResult.Unreachable)
+        runCurrent()
+        assertEquals(ExplorerProbeOutcome.PENDING, coord.outcome)
+        assertNull(repo.rememberedProbe())
+        assertNull(repo.lastConfirmed())
+        coord.cancel()
+    }
+
+    @Test
+    fun `verification completing is a new session that probes again`() = runTest {
+        val repo = ExplorerRepository()
+        var probes = 0
+        val coord = coordinator(repo) { _, _ -> probes++; ProbeResult.Reachable }
+        coord.refresh(request(torLive = true, epoch = 0))
+        runCurrent()
+        assertEquals(1, probes)
+
+        coord.refresh(request(torLive = false, epoch = 1))
+        coord.refresh(request(torLive = true, epoch = 2))
+        runCurrent()
+        assertEquals("one fresh post-verification probe", 2, probes)
+        assertEquals(ExplorerProbeOutcome.REACHABLE, coord.outcome)
+        coord.cancel()
+    }
+
     private fun TestScope.coordinator(
         repo: ExplorerRepository = ExplorerRepository(),
         now: () -> Long = { System.currentTimeMillis() },

@@ -77,13 +77,29 @@ class ExplorerProbeCoordinator(
     }
 
     fun refresh(request: ExplorerProbeRequest) {
+        if (!request.torLive) {
+            // #648: Tor is being verified or its circuits rotate. Nothing
+            // from before it counts: the attempt in flight is dropped (the
+            // generation bump discards its result, whatever it was), the
+            // remembered probe is forgotten so no hours-old green is held,
+            // and no new probe starts until liveness is verified.
+            cancelRetry()
+            cancelInFlight()
+            repository.forgetProbe()
+            session = null
+            attempt = null
+            outcome = ExplorerProbeOutcome.PENDING
+            checkStartedAtMs = null
+            retrying = false
+            return
+        }
         val resolution = request.resolution
         val base = ExplorerBinding.probeBase(resolution)
         val key = explorerProbeKey(resolution)
         val ready = request.ready
         val endpoint = request.socksEndpoint?.takeIf { it.isNotBlank() }
         val sessionNow = if (ready && endpoint != null) {
-            Session(request.socksGeneration, endpoint)
+            Session(request.socksGeneration, endpoint, request.livenessEpoch)
         } else {
             null
         }
@@ -186,7 +202,7 @@ class ExplorerProbeCoordinator(
         repository.forgetProbe()
         retrying = true
         markChecking(resetClock = true)
-        session = Session(request.socksGeneration, endpoint)
+        session = Session(request.socksGeneration, endpoint, request.livenessEpoch)
         attempt = Attempt(key, base, endpoint)
         cancelRetry()
         cancelInFlight()
@@ -202,7 +218,8 @@ class ExplorerProbeCoordinator(
     fun health(request: ExplorerProbeRequest): ExplorerHealthState {
         val decision = liveliness(request)
         val bootstrappingOrDown =
-            request.torState == EnumTorState.OFF ||
+            !request.torLive ||
+                request.torState == EnumTorState.OFF ||
                 request.torState == EnumTorState.STOPPING ||
                 request.torState == EnumTorState.STARTING ||
                 (request.torState == EnumTorState.ON && request.torProgress in 1..99)
@@ -260,6 +277,7 @@ class ExplorerProbeCoordinator(
     }
 
     private fun canHoldLastGreen(key: String, request: ExplorerProbeRequest): Boolean {
+        if (!request.torLive) return false
         if (request.torState == EnumTorState.OFF || request.torState == EnumTorState.STOPPING) {
             return false
         }
@@ -431,7 +449,7 @@ class ExplorerProbeCoordinator(
     private fun elapsedMs(startedNs: Long): Long =
         ((elapsedNow() - startedNs).coerceAtLeast(0L)) / 1_000_000L
 
-    private data class Session(val generation: Int, val endpoint: String)
+    private data class Session(val generation: Int, val endpoint: String, val livenessEpoch: Int = 0)
 
     private data class Attempt(val key: String, val base: String, val endpoint: String)
 
@@ -450,11 +468,19 @@ data class ExplorerProbeRequest(
     val torProgress: Int,
     val socksEndpoint: String?,
     val socksGeneration: Int,
+    /**
+     * #648: false while Tor is verified after a resume or rotates its
+     * circuits. A cached ON + 100 + endpoint is then not [ready].
+     */
+    val torLive: Boolean = true,
+    /** #648: the liveness epoch. A change is a new session for the probe. */
+    val livenessEpoch: Int = 0,
 ) {
     val ready: Boolean
         get() = torState == EnumTorState.ON &&
             torProgress == 100 &&
-            !socksEndpoint.isNullOrBlank()
+            !socksEndpoint.isNullOrBlank() &&
+            torLive
 }
 
 internal fun explorerProbeKey(resolution: ExplorerBinding.ExplorerResolution): String? {

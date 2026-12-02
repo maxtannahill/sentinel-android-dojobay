@@ -1,6 +1,7 @@
 package com.samourai.sentinel.ui.settings
 
 import com.samourai.sentinel.tor.EnumTorState
+import com.samourai.sentinel.tor.TorLivenessPhase
 
 internal enum class TorRowTone {
     GREEN,
@@ -16,6 +17,12 @@ internal data class TorRowPresentation(
     val showRetry: Boolean,
     val recordConfirmed: Boolean,
     val clearConfirmed: Boolean,
+    /**
+     * #648: non-null while the app is checking Tor (resume) or rotating
+     * circuits (Renew). It replaces the status line, so a cached "Enabled"
+     * is never shown while that is still unconfirmed.
+     */
+    val phaseLabel: String? = null,
 )
 
 /**
@@ -65,8 +72,15 @@ internal object TorStatusMemory {
  * bootstrap (`STARTING`, or `ON` with progress 1–99) change at once
  * and never paint a stale green. A cold gap with no prior confirmation
  * stays quiet until a result arrives or the window lapses.
+ *
+ * #648: a verify or rotate phase on an ON daemon is an authoritative
+ * "not confirmed live" signal. It paints amber "Reconnecting" or
+ * "Rotating circuits", clears the confirmed memory, and never takes the
+ * grace path: hours-old green must not be held for 60s.
  */
 internal object TorStatusRow {
+    const val RECONNECTING = "Reconnecting"
+    const val ROTATING_CIRCUITS = "Rotating circuits"
 
     fun present(
         state: EnumTorState,
@@ -76,6 +90,7 @@ internal object TorStatusRow {
         now: Long,
         gapStartedAt: Long? = null,
         graceMs: Long = NetworkRowLiveliness.GRACE_MS,
+        phase: TorLivenessPhase = TorLivenessPhase.LIVE,
     ): TorRowPresentation {
         when (state) {
             EnumTorState.OFF, EnumTorState.STOPPING ->
@@ -102,6 +117,20 @@ internal object TorStatusRow {
                         showRetry = false,
                         recordConfirmed = false,
                         clearConfirmed = true,
+                    )
+                }
+                if (phase != TorLivenessPhase.LIVE) {
+                    return TorRowPresentation(
+                        tone = TorRowTone.AMBER,
+                        showEnabledText = false,
+                        showRetry = false,
+                        recordConfirmed = false,
+                        clearConfirmed = true,
+                        phaseLabel = if (phase == TorLivenessPhase.ROTATING) {
+                            ROTATING_CIRCUITS
+                        } else {
+                            RECONNECTING
+                        },
                     )
                 }
                 if (torReady) {
