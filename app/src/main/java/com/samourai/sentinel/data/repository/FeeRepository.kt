@@ -219,10 +219,16 @@ class FeeRepository : FeeUtil() {
     }
 
     private fun saveState(json: JSONObject) {
-        Timber.i("saveState: $json")
+        Timber.i("saveState: fee tiers persisted")
+        // #575: keep only the fee tiers and the freshness stamp, never the
+        // rest of the reply.
+        val tiers = JSONObject()
+        for (key in listOf("2", "6", "24", KEY_FETCHED_AT)) {
+            if (json.has(key)) tiers.put(key, json.get(key))
+        }
         dataBaseScope.launch(Dispatchers.IO) {
             try {
-                sentinelCollectionStore.getFee().write(json)
+                sentinelCollectionStore.getFee().write(tiers)
             } catch (e: Exception) {
                 // The fee payload is a cache; failing to persist it must
                 // never take the app down with it.

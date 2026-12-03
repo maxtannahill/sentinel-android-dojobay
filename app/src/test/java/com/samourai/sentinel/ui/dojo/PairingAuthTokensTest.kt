@@ -40,6 +40,41 @@ class PairingAuthTokensTest {
         assertEquals("refresh-1", tokens.refreshToken)
     }
 
+    @Test
+    fun aNullRefreshTokenIsAbsentNotTheWordNull() {
+        val tokens = readDojoAuthTokens(
+            """{"authorizations":{"access_token":"access-1","refresh_token":null}}"""
+        )
+        assertEquals("access-1", tokens.accessToken)
+        assertNull(tokens.refreshToken)
+    }
+
+    @Test
+    fun aNonStringOrEmptyRefreshTokenIsAbsent() {
+        for (value in listOf("12", "true", "\"\"", "\"  \"", "{}", "[]")) {
+            val tokens = readDojoAuthTokens(
+                """{"authorizations":{"access_token":"access-1","refresh_token":$value}}"""
+            )
+            assertNull("refresh_token=$value", tokens.refreshToken)
+        }
+    }
+
+    @Test
+    fun aRefreshBodyWithoutRefreshTokenStillWorks() {
+        val tokens = readDojoAuthTokens("""{"authorizations":{"access_token":"access-1"}}""")
+        assertEquals("access-1", tokens.accessToken)
+        assertNull(tokens.refreshToken)
+    }
+
+    @Test
+    fun theAccessTokenMustBeANonEmptyString() {
+        assertRejected("""{"authorizations":{"access_token":null}}""")
+        assertRejected("""{"authorizations":{"access_token":""}}""")
+        assertRejected("""{"authorizations":{"access_token":"  "}}""")
+        assertRejected("""{"authorizations":{"access_token":12}}""")
+        assertRejected("""{"authorizations":{"access_token":{}}}""")
+    }
+
     private fun assertRejected(body: String) {
         try {
             readDojoAuthTokens(body)

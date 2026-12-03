@@ -193,6 +193,16 @@ class SweepPrivKeyFragment : GenericBottomSheet {
                 utxoLookup = apiScope.launch {
                     try {
                         findUTXOs(reader)
+                    } catch (e: ApiService.DojoReplyTooLarge) {
+                        // #575: an oversize /wallet reply left the spinner
+                        // running with no message.
+                        Timber.e(e, "Sweep UTXO lookup aborted: reply too large")
+                        if (isAdded && activity != null) {
+                            requireActivity().runOnUiThread {
+                                setSweepValidationLoading(view, false)
+                                Toast.makeText(context, "Dojo reply too large", Toast.LENGTH_LONG).show()
+                            }
+                        }
                     } catch (e: ApiService.ApiNotConfigured) {
                         // #125: fetchAddressForSweep (:175) -> getWallet -> buildClient
                         // -> getAPIUrl (:318/:326) on an unpaired install, with no catch

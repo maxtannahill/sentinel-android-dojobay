@@ -288,12 +288,13 @@ class SafeJsonSourceGateTest {
         )
 
         /**
-         * Local import parsers that still construct org.json from a
-         * string. The counts are closed. A new call fails.
+         * String constructors that remain outside SafeJson: the two in
+         * ExportImportUtil.makePayload re-wrap the app's own export
+         * output and never see imported text. The counts are closed.
+         * A new call fails.
          */
         val LOCAL_IMPORT_FOLLOW_UP = mapOf(
-            "PairingPayloadImport.kt" to 3,
-            "ExportImportUtil.kt" to 4,
+            "ExportImportUtil.kt" to 2,
         )
     }
 }

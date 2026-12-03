@@ -273,9 +273,21 @@ internal fun readDojoAuthTokens(body: String): DojoAuthTokens {
     }
     rejectNonFinite(parsed)
     val payload = parsed.getJSONObject("authorizations")
-    val access = payload.getString("access_token")
-    val refresh = payload.optString("refresh_token", "").ifEmpty { null }
+    val access = requireTokenString(payload, "access_token")
+    // refresh_token is optional (/auth/refresh omits it). A present but
+    // null, empty, or non-string value is treated as absent, never "null".
+    val refresh = if (payload.has("refresh_token")) {
+        (payload.opt("refresh_token") as? String)?.takeIf { it.isNotBlank() }
+    } else null
     return DojoAuthTokens(access, refresh)
+}
+
+private fun requireTokenString(payload: JSONObject, key: String): String {
+    val value = payload.opt(key)
+    if (value !is String || value.isBlank()) {
+        throw JSONException("$key is not a non-empty string")
+    }
+    return value
 }
 
 private fun rejectNonFinite(value: Any?) {

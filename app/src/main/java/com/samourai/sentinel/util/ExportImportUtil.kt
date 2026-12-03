@@ -23,6 +23,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.bitcoinj.core.NetworkParameters
+import com.samourai.sentinel.helpers.JsonSource
+import com.samourai.sentinel.helpers.SafeJson
 import org.json.JSONArray
 import org.json.JSONObject
 import org.koin.java.KoinJavaComponent.inject
@@ -115,7 +117,7 @@ class ExportImportUtil {
     fun decryptSentinel(backUp: String, password: String): Triple<ArrayList<PubKeyCollection>?, JSONObject, JSONObject?> {
         val (decrypted, authenticated) = BackupCodec.decryptEnvelopeDetailed(backUp, password)
         return try {
-            val payloadJSON = JSONObject(decrypted)
+            val payloadJSON = SafeJson.parseObject(decrypted, JsonSource.LOCAL, SafeJson.LOCAL_BACKUP_MAX_BYTES)
             val collectionArrayType = object : TypeToken<ArrayList<PubKeyCollection?>?>() {}.type
             val collections = fromJSON<ArrayList<PubKeyCollection>>(payloadJSON.getJSONArray("collections").toString(), collectionArrayType)
                 ?: throw BackupCorruptException("Backup payload is damaged or incomplete")
@@ -142,7 +144,7 @@ class ExportImportUtil {
         // same PBKDF2-HMAC-SHA256 count as export (#278).
         val (decrypted, authenticated) = BackupCodec.decryptEnvelopeDetailed(backUp, password)
         try {
-        val payloadJSON = JSONObject(decrypted)
+        val payloadJSON = SafeJson.parseObject(decrypted, JsonSource.LOCAL, SafeJson.LOCAL_BACKUP_MAX_BYTES)
         val publicKeys: ArrayList<PubKeyModel> = arrayListOf()
 
         if (payloadJSON.has("xpubs")) {
