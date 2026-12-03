@@ -23,6 +23,7 @@ import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.ui.home.HomeActivity
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.util.MonetaryUtil
+import com.samourai.sentinel.util.PaymentNotificationPrivacy
 import kotlinx.coroutines.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
@@ -468,14 +469,26 @@ class WebSocketHandler : WebSocketListener() {
             if (amount <= 0)
                 return
 
+            val formattedAmount = "${monetaryUtil.formatToBtc(amount)} BTC"
+            val contentText = PaymentNotificationPrivacy.privateText(
+                formattedAmount,
+                prefsUtil.streetMode == true,
+            )
             val notificationManager = NotificationManagerCompat.from(context)
             val mBuilder = NotificationCompat.Builder(context, "PAYMENTS_CHANNEL")
                 .setSmallIcon(R.drawable.ic_sentinel)
-                .setContentTitle("Payment received")
-                .setContentText("Amount ${monetaryUtil.formatToBtc(amount)} BTC")
-                .setTicker("Payment received")
+                .setContentTitle(PaymentNotificationPrivacy.TITLE)
+                .setContentText(contentText)
+                .setTicker(PaymentNotificationPrivacy.TICKER)
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
+            PaymentNotificationPrivacy.applyLockScreenPrivacy(
+                mBuilder,
+                context,
+                "PAYMENTS_CHANNEL",
+                R.drawable.ic_sentinel,
+                PaymentNotificationPrivacy.TITLE,
+            )
             val notifyIntent: Intent = Intent(context, HomeActivity::class.java)
             val intent = PendingIntent.getActivity(
                 context, 0, notifyIntent,
