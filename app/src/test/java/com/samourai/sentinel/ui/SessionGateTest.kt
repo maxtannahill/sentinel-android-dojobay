@@ -14,6 +14,9 @@ import java.io.File
  * the source pin goes red if a SentinelActivity subclass goes back to
  * overriding onCreate (which would run before the gate, or fail to
  * compile against the final method and be "fixed" by deleting it).
+ *
+ * #694: every activity in the manifest is covered. A new AppCompatActivity
+ * (the explorer used to be one) cannot skip the gate unnoticed.
  */
 class SessionGateTest {
 
@@ -57,6 +60,42 @@ class SessionGateTest {
             val waits = text.contains("override fun onCreateAdmitted(savedInstanceState: Bundle?)")
             if (overridesOnCreate || !waits) file.path else null
         }.toList()
+        assertTrue(offenders.toString(), offenders.isEmpty())
+    }
+
+    /**
+     * MainActivity is the lock / no-PIN entry that admits the session.
+     * MigrationActivity is the one-time legacy import screen.
+     * Every other manifest activity must be a SentinelActivity.
+     */
+    @Test
+    fun `every manifest activity is session-gated except the lock and migration screens`() {
+        val allowUngated = setOf(
+            ".ui.MainActivity",
+            ".ui.MigrationActivity",
+        )
+        val manifest = source("app/src/main/AndroidManifest.xml")
+            .replace(Regex("<!--.*?-->", setOf(RegexOption.DOT_MATCHES_ALL)), "")
+        val declared = Regex("""<activity\b([^>]*)/?>""", setOf(RegexOption.DOT_MATCHES_ALL))
+            .findAll(manifest)
+            .map { block ->
+                Regex("""android:name="([^"]+)"""").find(block.groupValues[1])
+                    ?.groupValues?.get(1)
+                    ?: error("activity missing android:name in: ${block.value}")
+            }
+            .toList()
+        assertTrue("no activities in the manifest", declared.isNotEmpty())
+        assertTrue(
+            "MainActivity must stay in the manifest as the admit screen",
+            ".ui.MainActivity" in declared,
+        )
+
+        val offenders = declared.mapNotNull { name ->
+            if (name in allowUngated) return@mapNotNull null
+            val rel = "app/src/main/java/com/samourai/sentinel/${name.removePrefix(".").replace('.', '/')}.kt"
+            val src = source(rel)
+            if (": SentinelActivity" in src) null else name
+        }
         assertTrue(offenders.toString(), offenders.isEmpty())
     }
 

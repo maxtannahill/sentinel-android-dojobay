@@ -9,22 +9,32 @@ import android.os.Looper
 import android.webkit.WebView
 import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ApplicationProvider
+import com.samourai.sentinel.core.access.AccessFactory
 import com.samourai.sentinel.R
 import com.samourai.sentinel.ui.webview.ExplorerFollowup
 import com.samourai.sentinel.ui.webview.ExplorerLoadDecision
 import com.samourai.sentinel.ui.webview.ExplorerWebViewActivity
+import com.samourai.sentinel.ui.webview.ExplorerRepository
+import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.ui.webview.explorerFollowup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.After
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.koin.android.ext.koin.androidContext
+import org.koin.core.context.GlobalContext
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
 import org.robolectric.shadows.ShadowDialog
 
 /**
@@ -40,6 +50,31 @@ class PayNymPageTest {
     private val qa = "PM8TJUJHkfdjkb5g5XaJuvnC63rUz7LXHnVqsnCd17dhDRupn9gW3QrgJJdNNGxsR4LSe4kFBMwarLbJVRQur9ZQfY4rtTHWWgdjLeE1svskeNoCEoum"
     private val nym = "+91xTx93x3"
     private val page = "http://paynym25chftmsywv4v2r67agbrr62lcxagsf4tymbzpeeucucy2ivad.onion/$nym"
+
+    @Before
+    fun admitSession() {
+        if (GlobalContext.getOrNull() != null) stopKoin()
+        val access = AccessFactory.getInstance(app)
+        access.admitSession()
+        startKoin {
+            androidContext(app)
+            modules(
+                module {
+                    single { access }
+                    single { PrefsUtil(app) }
+                    single { ExplorerRepository() }
+                }
+            )
+        }
+    }
+
+    @After
+    fun clearSession() {
+        if (GlobalContext.getOrNull() != null) stopKoin()
+        val field = AccessFactory::class.java.getDeclaredField("sessionAdmitted")
+        field.isAccessible = true
+        field.setBoolean(null, false)
+    }
 
     @Test
     fun `Tor ready and the proxy supported loads through the proxy`() {
