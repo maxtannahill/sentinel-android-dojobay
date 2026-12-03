@@ -37,6 +37,9 @@ class MainActivity : AppCompatActivity() {
     private val accessFactory: AccessFactory by inject(AccessFactory::class.java);
     private val feeRepository: FeeRepository by inject(FeeRepository::class.java);
 
+    /** #290: pushed over an expired activity rather than starting a fresh task. */
+    private val isRelock: Boolean by lazy { intent?.getBooleanExtra(EXTRA_RELOCK, false) == true }
+
     private var dontDeleteFile = false;
     private var unlockBusy = false
 
@@ -134,6 +137,9 @@ class MainActivity : AppCompatActivity() {
      * so the unlock latch must drop.
      */
     private fun navigate(): Boolean {
+        if (isRelock && prefsUtil.isPinConfigured()) {
+            return finishRelock()
+        }
         // #300: the only admit point. PIN success and the no-PIN path
         // both come through here, and they come through here only
         // after the lock (when there is one). Restored activities
@@ -160,6 +166,19 @@ class MainActivity : AppCompatActivity() {
         return leaves
     }
 
+
+    /**
+     * #290: a re-lock sits on top of the activity that expired, so a
+     * correct PIN only restarts the idle window and closes this
+     * screen. The session was already admitted this process; the
+     * covered activity re-checks the window in its own onResume.
+     */
+    private fun finishRelock(): Boolean {
+        accessFactory.admitSession()
+        accessFactory.updatePin()
+        finish()
+        return true
+    }
 
     private fun checkMigration(): Boolean {
         if(dontDeleteFile){
@@ -202,6 +221,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        const val EXTRA_RELOCK = "com.samourai.sentinel.extra.RELOCK"
+
+        /** No CLEAR_TASK: the expired activity stays underneath, covered. */
+        internal fun relockIntent(context: Context): Intent =
+            Intent(context, MainActivity::class.java).putExtra(EXTRA_RELOCK, true)
+
         const val TAG_UNLOCK_PIN = "lock_screen_unlock"
         const val REQUEST_KEY_UNLOCK_PIN = "lock_screen_unlock_result"
     }

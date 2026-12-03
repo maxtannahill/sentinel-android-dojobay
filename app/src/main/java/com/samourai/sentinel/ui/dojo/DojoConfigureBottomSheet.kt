@@ -1,5 +1,6 @@
 package com.samourai.sentinel.ui.dojo
 
+import com.samourai.sentinel.ui.isHostSessionLocked
 import android.Manifest
 import android.app.Application
 import android.content.Context
@@ -1828,6 +1829,7 @@ class ScanFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        if (isHostSessionLocked()) return
         if (AndroidUtil.isPermissionGranted(Manifest.permission.CAMERA, appContext)) {
             mCodeScanner?.startScanner()
         } else {

@@ -1004,8 +1004,8 @@ class NetworkActivity : SentinelActivity() {
      * onNetworkSwitchTapped() re-derives again at tap time, so a stale
      * row can never act wrong.
      */
-    override fun onResume() {
-        super.onResume()
+    override fun onAdmittedResume() {
+        super.onAdmittedResume()
         // #409: attach BEFORE the first render so no tick can land between
         // the subscribe and the snapshot below; a mid-burst arrival gets
         // the current count immediately from subscribe's snapshot event.

@@ -1,5 +1,6 @@
 package com.samourai.sentinel.ui.broadcast
 
+import com.samourai.sentinel.ui.isHostSessionLocked
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -456,6 +457,7 @@ class ScanTxFragment : BottomSheetDialogFragment() {
 
     override fun onResume() {
         super.onResume()
+        if (isHostSessionLocked()) return
         if (AndroidUtil.isPermissionGranted(Manifest.permission.CAMERA, appContext)) {
             mCodeScanner.startScanner()
         }

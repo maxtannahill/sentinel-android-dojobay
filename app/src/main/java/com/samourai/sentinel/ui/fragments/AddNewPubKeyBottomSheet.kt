@@ -1,5 +1,6 @@
 package com.samourai.sentinel.ui.fragments
 
+import com.samourai.sentinel.ui.isHostSessionLocked
 import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
@@ -873,6 +874,7 @@ class ScanPubKeyFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        if (isHostSessionLocked()) return
         if (AndroidUtil.isPermissionGranted(Manifest.permission.CAMERA, appContext)) {
             mCodeScanner?.startScanner()
         }

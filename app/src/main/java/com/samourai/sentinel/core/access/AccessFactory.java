@@ -1,6 +1,7 @@
 package com.samourai.sentinel.core.access;
 
 import android.content.Context;
+import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
 
@@ -11,13 +12,17 @@ import org.jetbrains.annotations.NotNull;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.function.LongSupplier;
 
 //import android.util.Log;
 
 public class AccessFactory {
 
-    private static long TIMEOUT_DELAY = 1000 * 60 * 15;
-    private static long lastPin = 0L;
+    public static final long TIMEOUT_DELAY = 1000L * 60 * 15;
+    private static final long NEVER = Long.MIN_VALUE;
+    /** #290: monotonic idle clock, immune to wall-clock changes. NEVER means no unlock yet. */
+    private static long lastPin = NEVER;
+    private static LongSupplier clock = SystemClock::elapsedRealtime;
 
     public static final int MIN_PIN_LENGTH = 5;
     public static final int MAX_PIN_LENGTH = 8;
@@ -126,14 +131,33 @@ public class AccessFactory {
 
 
     public void updatePin() {
-        lastPin = System.currentTimeMillis();
+        lastPin = clock.getAsLong();
+    }
+
+    /**
+     * #290: restarts the idle window for real user interaction, but
+     * only while the session is still live. Once the window has run
+     * out, the touch that finds it expired must not revive it: the lock
+     * decides, not the interaction. Returns true when refreshed.
+     */
+    public boolean refreshIfActive() {
+        if (isTimedOut()) {
+            return false;
+        }
+        updatePin();
+        return true;
     }
 
     public boolean isTimedOut() {
-        return (System.currentTimeMillis() - lastPin) > TIMEOUT_DELAY;
+        return lastPin == NEVER || (clock.getAsLong() - lastPin) > TIMEOUT_DELAY;
     }
 
     public void reset() {
-        lastPin = 0L;
+        lastPin = NEVER;
+    }
+
+    /** Test seam for the idle clock. Pass null to restore the system clock. */
+    public static void setClockForTest(@Nullable LongSupplier testClock) {
+        clock = testClock != null ? testClock : SystemClock::elapsedRealtime;
     }
 }

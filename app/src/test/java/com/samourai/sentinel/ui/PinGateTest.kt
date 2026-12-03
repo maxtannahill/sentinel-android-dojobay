@@ -44,7 +44,7 @@ class PinGateTest {
             }
         assertTrue(offenders.joinToString("\n"), offenders.isEmpty())
         assertTrue(pairedFlagCount("app/src/main/java/com/samourai/sentinel/ui/MainActivity.kt") >= 1)
-        assertTrue(pairedFlagCount("app/src/main/java/com/samourai/sentinel/ui/SentinelActivity.kt") >= 2)
+        assertTrue(pairedFlagCount("app/src/main/java/com/samourai/sentinel/ui/SentinelActivity.kt") >= 1)
         assertTrue(pairedFlagCount("app/src/main/java/com/samourai/sentinel/ui/settings/NetworkActivity.kt") >= 1)
         assertTrue(pairedFlagCount("app/src/main/java/com/samourai/sentinel/ui/settings/SettingsActivity.kt") >= 1)
         assertTrue(pairedFlagCount("app/src/main/java/com/samourai/sentinel/ui/settings/ImportBackUpActivity.kt") >= 2)

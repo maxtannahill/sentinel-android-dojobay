@@ -27,10 +27,17 @@ class RestorePinFollowUpTest {
     private val access = AccessFactory.getInstance(null)
 
     @Before
-    fun reset() = clearAccess()
+    fun reset() {
+        // #290: plain JVM has no SystemClock; the idle clock is stubbed.
+        AccessFactory.setClockForTest { 0L }
+        clearAccess()
+    }
 
     @After
-    fun cleanup() = clearAccess()
+    fun cleanup() {
+        clearAccess()
+        AccessFactory.setClockForTest(null)
+    }
 
     @Test
     fun currentFormatOnAKeylessInstallOffersAndDoesNotEnable() {

@@ -539,8 +539,8 @@ class HomeActivity : SentinelActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun onAdmittedResume() {
+        super.onAdmittedResume()
         // A standing "Could not reach Dojo." is retried once, quietly.
         model.onHomeResumed()
         applyBalanceDisplayMode()

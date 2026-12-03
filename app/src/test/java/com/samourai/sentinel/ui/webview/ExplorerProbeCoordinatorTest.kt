@@ -568,7 +568,7 @@ class ExplorerProbeCoordinatorTest {
         assertFalse(activity.contains("delay(1_000)"))
         assertFalse(activity.contains("network_explorer_retry"))
         val onStart = activity.substringAfter("override fun onStart()")
-            .substringBefore("override fun onResume()")
+            .substringBefore("override fun onAdmittedResume()")
         assertTrue(onStart.contains("onScreenStart"))
         val onStop = activity.substringAfter("override fun onStop()")
             .substringBefore("override fun onDestroy()")
