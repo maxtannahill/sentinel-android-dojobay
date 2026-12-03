@@ -8,6 +8,10 @@ version: 2
 updates:
   # Gradle: app + the bundled library modules (bitcoinj, extlibj,
   # boltzmann-java, hummingbird-android, xmanager-protocol).
+  # #573: these PRs do not update gradle/verification-metadata.xml or
+  # app/gradle.lockfile, so CI fails until someone runs
+  # scripts/update-dependency-verification.sh on the branch and pushes the
+  # reviewed result (README.md, "Dependency verification").
   - package-ecosystem: "gradle"
     directory: "/"
     schedule:

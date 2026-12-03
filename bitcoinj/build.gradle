@@ -4,12 +4,6 @@ plugins {
     id "org.jetbrains.kotlin.jvm"
 }
 
-repositories {
-    mavenLocal()
-    maven {url = uri('https://jitpack.io')}
-    mavenCentral()
-}
-
 dependencies {
     api 'org.bouncycastle:bcprov-jdk18on:1.86'
     api 'org.bouncycastle:bcutil-jdk18on:1.86'

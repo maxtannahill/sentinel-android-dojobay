@@ -384,8 +384,19 @@ implementation 'it.unimi.dsi:fastutil:8.3.0'   // boltzmann public API exposes f
     implementation (project(':hummingbird-android'))
     implementation ('com.sparrowwallet:hummingbird:1.7.4')
 }
-repositories {
-    mavenCentral()
+
+// #573: lock the classpaths that ship in a release APK. The resolved
+// versions are recorded in app/gradle.lockfile, so a transitive version
+// cannot move without a reviewed lockfile diff. STRICT also fails the build
+// when a locked configuration has no lock state. Regenerate with
+// scripts/update-dependency-verification.sh (see README.md).
+dependencyLocking {
+    lockMode = LockMode.STRICT
+}
+configurations.configureEach {
+    if (name ==~ /(staging|production)Release(Compile|Runtime)Classpath/) {
+        resolutionStrategy.activateDependencyLocking()
+    }
 }
 
 

@@ -197,6 +197,39 @@ workflow, not on the Releases page:
 Requires a JDK 25+ compatible toolchain (Room runs via KSP; kapt is gone).
 minSdk is 24 (Android 7.0+).
 
+## Dependency verification
+
+Gradle checks every downloaded dependency, plugin and POM against
+`gradle/verification-metadata.xml` (#573). Each artifact has a pinned SHA-256
+checksum. Where the publisher signs its artifacts and the key is in
+`gradle/verification-keyring.keys`, the PGP signature is checked too, and key
+servers are never contacted. That includes the Bisq kmp-tor-resource key
+(`4ECE E529 847B 49F1 81D6 9A7C 9BC4 7C3D 2AE1 FF8B`) for the
+`io.github.rodvar.kmp-tor` Tor artifacts. An artifact that does not match fails
+the build, locally and in CI. The release runtime and compile classpaths of
+`:app` are also locked in `app/gradle.lockfile`, so a transitive version cannot
+change without a reviewed diff.
+
+The build only resolves from Google's Maven repository (limited to `androidx`,
+`com.android`, `com.google.android` and `com.google.testing` groups) and Maven
+Central.
+
+After a dependency bump (including a Dependabot PR), regenerate both files and
+review the diff before committing:
+
+    ./scripts/update-dependency-verification.sh
+
+The script runs the same Gradle tasks as CI with
+`--write-verification-metadata pgp,sha256 --export-keys`, then rewrites the
+lockfile with `--write-locks`. New entries should only cover the artifacts you
+bumped. A changed checksum for an existing version, a new signing key for an
+existing group, or a new `ignored-key` needs a closer look before it is
+accepted. A new signing key has to come from the publisher's own channel (for
+example, the key file in the project repository), not only from a key server.
+
+Do not build with `--dependency-verification=off` or
+`-Dorg.gradle.dependency.verification=lenient` to get past a failure.
+
 ## Disclaimer
 
 Experimental community software, provided as-is, with no affiliation to
