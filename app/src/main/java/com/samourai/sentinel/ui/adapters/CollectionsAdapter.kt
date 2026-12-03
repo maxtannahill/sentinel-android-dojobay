@@ -1,7 +1,6 @@
 package com.samourai.sentinel.ui.adapters
 
 import android.content.Context
-import android.content.res.ColorStateList
 import android.os.Handler
 import android.os.Looper
 import android.view.LayoutInflater
@@ -51,7 +50,6 @@ CollectionsAdapter : RecyclerView.Adapter<CollectionHolder>() {
     // were attached by mistake.
     private var dragEnabled: Boolean = false;
      private val prefsUtil: PrefsUtil by inject(PrefsUtil::class.java)
-     private val walletIconTint = ColorStateList.valueOf(0xFFE4E4E4.toInt())
 
     // #429: grey-out rendering constants. The dim rides the row's
     // CONTENT views (dimRowContent), not itemView.alpha - the item
@@ -232,13 +230,8 @@ CollectionsAdapter : RecyclerView.Adapter<CollectionHolder>() {
                 false
             }
         }
-        if (collection.isImportFromWallet) {
-            holder.icon.imageTintList = null
-            holder.icon.setImageResource(R.drawable.ic_ashigaru_logo)
-        } else {
-            holder.icon.imageTintList = walletIconTint
-            holder.icon.setImageResource(R.drawable.ic_baseline_wallet_24)
-        }
+        // #642: the same identity the destination picker binds.
+        bindCollectionIcon(holder.icon, collection.isImportFromWallet)
 
         // #429: render state vs the active network. Both arms set
         // content dim AND badge unconditionally - a recycled row can

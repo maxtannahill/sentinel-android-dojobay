@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.fragment.app.viewModels
@@ -21,6 +22,7 @@ import com.samourai.sentinel.core.SentinelState
 import com.samourai.sentinel.util.BalanceDisplayFormatter
 import com.samourai.sentinel.util.receivePathFor
 import com.samourai.sentinel.ui.adapters.CollectionRowNetworkState
+import com.samourai.sentinel.ui.adapters.bindCollectionIcon
 import com.samourai.sentinel.ui.adapters.collectionRowNetworkState
 import org.koin.java.KoinJavaComponent.inject
 
@@ -159,6 +161,8 @@ class DestinationPickerBottomSheet : GenericBottomSheet() {
     private inner class CollectionAdapter : RecyclerView.Adapter<CollectionAdapter.Holder>() {
 
         inner class Holder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+            // #642: same identity the home list resolves.
+            val icon: ImageView = itemView.findViewById(R.id.destinationPickerIcon)
             val label: TextView = itemView.findViewById(R.id.destinationPickerLabel)
             val balance: TextView = itemView.findViewById(R.id.destinationPickerBalance)
             val path: TextView = itemView.findViewById(R.id.destinationPickerPath)
@@ -176,6 +180,10 @@ class DestinationPickerBottomSheet : GenericBottomSheet() {
 
         override fun onBindViewHolder(holder: Holder, position: Int) {
             val collection = collections[position]
+            // #642: reuse the home-list icon identity. Bound
+            // unconditionally so a recycled row cannot keep a
+            // previous collection's glyph or tint.
+            bindCollectionIcon(holder.icon, collection.isImportFromWallet)
             holder.label.text = collection.collectionLabel.ifBlank { collection.id }
             // #643: the row balance rides the one display door - street
             // mode masks it, the display preference formats it.
@@ -212,6 +220,7 @@ class DestinationPickerBottomSheet : GenericBottomSheet() {
             )
             val greyed = rowState !is CollectionRowNetworkState.Normal
             val dim = if (greyed) rowAlphaGreyed else rowAlphaNormal
+            holder.icon.alpha = dim
             holder.label.alpha = dim
             holder.balance.alpha = dim
             holder.path.alpha = dim
