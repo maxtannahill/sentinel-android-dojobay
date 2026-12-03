@@ -30,9 +30,15 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
+    <!-- #695: allowBackup=false is not enough on Android 12+ to
+         stop device-to-device transfers. dataExtractionRules
+         disable cloud backup and D2D transfer on API 31+, and
+         fullBackupContent=false covers API 23-30. -->
     <application
         android:name=".SentinelApplication"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
         android:hardwareAccelerated="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -40,7 +46,7 @@
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false"
         tools:ignore="GoogleAppIndexingWarning"
-        tools:replace="android:allowBackup">
+        tools:replace="android:allowBackup,android:dataExtractionRules,android:fullBackupContent">
         <activity
             android:name=".ui.settings.ImportBackUpActivity"
             android:label="Import"
