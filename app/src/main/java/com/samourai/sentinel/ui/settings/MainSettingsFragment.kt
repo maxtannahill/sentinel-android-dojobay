@@ -99,6 +99,13 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
     internal var gatePinVerifier: (String) -> UnlockResult = { pin -> PinVault(prefsUtil).verify(pin) }
 
     /**
+     * #708: test hook so a mid-flight dismiss can be observed before the
+     * disable result is applied. Production uses PinVault.disable.
+     */
+    internal var removePinDisabler: (pin: String, filesDir: File) -> Boolean =
+        { pin, filesDir -> PinVault(prefsUtil).disable(pin, appWalletPayloads(filesDir)) }
+
+    /**
      * #220: first pin of a set-pin flow. Memory of this fragment instance
      * only. A recreated fragment has none, and the confirm pad is closed.
      */
@@ -757,16 +764,31 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
         kdfOverlay.show("Removing pin\u2026")
         val filesDir = requireContext().filesDir
         settingsScope.launch {
-            val removed = withContext(Dispatchers.IO) {
-                val ok = PinVault(prefsUtil).disable(pin, appWalletPayloads(filesDir))
-                if (ok) {
-                    accessFactory.reset()
-                    dojoUtility.store()
-                    collectionRepository.sync()
+            val removed = try {
+                withContext(Dispatchers.IO) {
+                    val ok = removePinDisabler(pin, filesDir)
+                    if (ok) {
+                        accessFactory.reset()
+                        dojoUtility.store()
+                        collectionRepository.sync()
+                    }
+                    ok
                 }
-                ok
+            } finally {
+                kdfOverlay.dismiss()
             }
-            kdfOverlay.dismiss()
+            // #708: same late-result guard as #663 for the Settings gate.
+            // A result that arrives after the pad has been dismissed must
+            // not dismiss the pad or pop an unrelated back-stack entry.
+            // If the fragment is still attached, sync the row from the
+            // persisted pinEnabled value so a successful disable cannot
+            // leave "User PIN code enabled" on screen.
+            if (!isAdded) return@launch
+            val current = parentFragmentManager.findFragmentByTag(TAG_PIN_ENTER) as? LockScreenDialog
+            if (current !== lockScreenDialog || !lockScreenDialog.isAdded || lockScreenDialog.view == null || lockScreenDialog.isRemoving) {
+                checkBox.isChecked = prefsUtil.pinEnabled == true
+                return@launch
+            }
             if (removed) {
                 lockScreenDialog.dismiss()
                 checkBox.isChecked = false
