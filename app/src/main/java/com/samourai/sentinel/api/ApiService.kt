@@ -856,24 +856,34 @@ open class ApiService {
                     builder.authenticator(TokenAuthenticator(apiService))
             }
 
-            // #229/#135: if reaching this endpoint requires Tor (Tor-required
-            // mode, or the endpoint itself is an onion), refuse to build a
-            // direct client while Tor is not fully ready. ON alone is not
-            // enough - it is published at boot=5, before the SOCKS listener
-            // exists (#135), and a proxy-less client both leaks (clearnet
-            // direct connection) and fails anyway (system DNS on .onion).
-            // Mirrors the WebSocketHandler.connect() gate. Fails closed
-            // through the existing ApiNotConfigured degrade paths (#125).
+            // #229/#135/#693: if reaching this endpoint requires Tor
+            // (Tor-required mode, or the endpoint itself is an onion),
+            // refuse to build a direct client while Tor is not fully
+            // ready. Snapshot state and proxy once so a mid-build flip
+            // cannot skip the proxy on a Tor-required endpoint. ON alone
+            // is not enough - it is published at boot=5, before the SOCKS
+            // listener exists (#135), and a proxy-less client both leaks
+            // (clearnet direct connection) and fails anyway (system DNS
+            // on .onion). Mirrors the WebSocketHandler.connect() gate.
+            // Fails closed through the existing ApiNotConfigured degrade
+            // paths (#125).
             val endpointNeedsTor = SentinelState.isTorRequired() || isOnionEndpoint(url)
-            if (endpointNeedsTor && !SentinelTorManager.isTorReady()) {
+            val torState = SentinelTorManager.getTorState()
+            val torStateEnum = torState.state
+            val torProgress = torState.progressIndicator
+            val torProxy = SentinelTorManager.getProxy()
+            val torReady = torStateEnum == EnumTorState.ON &&
+                torProgress == 100 &&
+                torProxy != null
+            if (endpointNeedsTor && !torReady) {
                 Timber.w(
                     "buildClient: endpoint needs Tor but Tor is not ready " +
-                        "(state=${SentinelTorManager.getTorState().state}) - failing closed"
+                        "(state=$torStateEnum) - failing closed"
                 )
                 throw ApiNotConfigured()
             }
 
-            if (SentinelTorManager.getTorState().state == EnumTorState.ON) {
+            if (torStateEnum == EnumTorState.ON) {
                 // A dead Dojo onion fails in the SOCKS handshake (often
                 // "TTL expired") or by sitting until the connect timeout.
                 // OkHttp's default connection retry repeated that wait, so
@@ -889,13 +899,13 @@ open class ApiService {
                 builder.readTimeout(TOR_READ_SECONDS, TimeUnit.SECONDS)
                 builder.writeTimeout(TOR_WRITE_SECONDS, TimeUnit.SECONDS)
                 builder.connectTimeout(TOR_CONNECT_SECONDS, TimeUnit.SECONDS)
-                // #229: the SOCKS proxy is only live once bootstrap completes.
-                // builder.proxy(null) would have meant a DIRECT connection - a
-                // de-anonymization leak for a user who asked for Tor. Fail
-                // closed instead; callers already degrade on ApiNotConfigured.
-                val torProxy = SentinelTorManager.getProxy()
-                    ?: throw ApiNotConfigured()
-                builder.proxy(torProxy)
+                // #229/#693: the SOCKS proxy is only live once bootstrap
+                // completes. builder.proxy(null) would have meant a DIRECT
+                // connection - a de-anonymization leak for a user who
+                // asked for Tor. Use the snapshotted proxy, or fail closed
+                // if it is unavailable. Callers already degrade on
+                // ApiNotConfigured.
+                builder.proxy(torProxy ?: throw ApiNotConfigured())
                 // #229: host-scoped TLS. Clearnet HTTPS over Tor keeps FULL
                 // normal verification (an exit node cannot forge a valid
                 // certificate - that is the entire fix); relaxation now applies

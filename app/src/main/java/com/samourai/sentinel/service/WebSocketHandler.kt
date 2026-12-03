@@ -184,8 +184,13 @@ class WebSocketHandler : WebSocketListener() {
         // boot=100 AND proxy != null.
         val torGateRequired = SentinelState.isTorRequired() ||
                 apiEndPoint.host.endsWith(".onion")
+        // #693: snapshot state and proxy once, then let buildClient
+        // take its own snapshot when it attaches the SOCKS proxy.
         val torState = SentinelTorManager.getTorState()
-        if (torGateRequired && !SentinelTorManager.isTorReady()) {
+        val torReady = torState.state == EnumTorState.ON &&
+                torState.progressIndicator == 100 &&
+                SentinelTorManager.getProxy() != null
+        if (torGateRequired && !torReady) {
             // QA rounds 2-3 (PR #45): this block was silent, which made
             // "Tor never restarted in background" indistinguishable from
             // "nothing attempted". Log every deferral.

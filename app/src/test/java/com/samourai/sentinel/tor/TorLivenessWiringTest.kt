@@ -75,11 +75,27 @@ class TorLivenessWiringTest {
     @Test
     fun `buildClient still fails closed and never attaches a null proxy`() {
         val api = source("$pkg/api/ApiService.kt")
-        assertTrue(api.contains("endpointNeedsTor && !SentinelTorManager.isTorReady()"))
-        assertTrue(api.contains("throw ApiNotConfigured()"))
-        assertTrue(api.contains("?: throw ApiNotConfigured()"))
+        val build = api.substringAfter("fun buildClient(\n            excludeApiKey: Boolean = false, url: String?,")
+            .substringBefore("return builder.build()")
+        assertEquals(1, Regex("SentinelTorManager\\.getTorState\\(\\)").findAll(build).count())
+        assertEquals(1, Regex("SentinelTorManager\\.getProxy\\(\\)").findAll(build).count())
+        assertFalse(build.contains("SentinelTorManager.isTorReady()"))
+        assertTrue(build.contains("endpointNeedsTor && !torReady"))
+        assertTrue(build.contains("throw ApiNotConfigured()"))
+        assertTrue(build.contains("torProxy ?: throw ApiNotConfigured()"))
         assertFalse(Regex("^\\s*builder\\.proxy\\(null\\)", RegexOption.MULTILINE).containsMatchIn(api))
         assertFalse(Regex("^\\s*proxy = null", RegexOption.MULTILINE).containsMatchIn(api))
+    }
+
+    @Test
+    fun `WebSocketHandler connect gate snapshots Tor state once`() {
+        val ws = source("$pkg/service/WebSocketHandler.kt")
+        val connect = ws.substringAfter("fun connect(reason: String = \"external\"): Job?")
+            .substringBefore("synchronized(socketMutex)")
+        assertEquals(1, Regex("SentinelTorManager\\.getTorState\\(\\)").findAll(connect).count())
+        assertEquals(1, Regex("SentinelTorManager\\.getProxy\\(\\)").findAll(connect).count())
+        assertFalse(connect.contains("SentinelTorManager.isTorReady()"))
+        assertTrue(connect.contains("torGateRequired && !torReady"))
     }
 
     @Test
