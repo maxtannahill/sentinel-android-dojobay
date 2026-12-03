@@ -206,4 +206,12 @@
         <item name="android:textSize">12sp</item>
         <item name="android:visibility">gone</item>
     </style>
+
+    <!-- #655: receive advanced path line and destination picker path
+         line share one proportional face so hardened apostrophes
+         render tight on both screens. Do not point this at
+         @font/roboto_mono. -->
+    <style name="DerivationPathText">
+        <item name="android:fontFamily">sans-serif</item>
+    </style>
 </resources>
