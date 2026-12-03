@@ -36,6 +36,8 @@ import com.samourai.sentinel.ui.fragments.AddNewPubKeyBottomSheet
 import com.samourai.sentinel.ui.fragments.QRBottomSheetDialog
 import com.samourai.sentinel.ui.home.HomeActivity
 import com.samourai.sentinel.ui.utils.AndroidUtil
+import com.samourai.sentinel.ui.utils.PermissionResult
+import com.samourai.sentinel.ui.utils.permissionResultOf
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.ui.utils.showFloatingSnackBar
 import com.samourai.sentinel.ui.views.alertWithInput
@@ -525,6 +527,33 @@ class CollectionEditActivity : SentinelActivity() {
             }
         }
         bottomSheetFragment.show(supportFragmentManager, bottomSheetFragment.tag)
+    }
+
+    /**
+     * #446: a granted camera ask used to change nothing, so the user
+     * had to tap ADD NEW again. Route the system-dialog result and the
+     * rationale's NO through the same sheet the already-granted FAB arm
+     * opens (Paste needs no camera).
+     */
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        // NOTE: grantResults can be EMPTY when the dialog is cancelled - never index it directly.
+        if (requestCode != CAMERA_PERMISSION) return
+        when (permissionResultOf(grantResults)) {
+            PermissionResult.GRANTED -> Unit
+            PermissionResult.DENIED ->
+                Toast.makeText(this, getString(R.string.camera_permission_denied), Toast.LENGTH_LONG).show()
+            PermissionResult.CANCELLED -> return
+        }
+        showPubKeyBottomSheet()
+    }
+
+    override fun onCameraRationaleDeclined() {
+        showPubKeyBottomSheet()
     }
 
     /**

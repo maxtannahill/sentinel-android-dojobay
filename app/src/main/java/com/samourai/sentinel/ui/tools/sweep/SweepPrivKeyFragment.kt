@@ -55,8 +55,9 @@ import com.samourai.sentinel.send.SuggestedFee
 import com.samourai.sentinel.ui.SentinelActivity
 import com.samourai.sentinel.ui.adapters.CollectionsAdapter
 import com.samourai.sentinel.ui.adapters.PubkeysAdapter
-import com.samourai.sentinel.ui.fragments.AddNewPubKeyBottomSheet
 import com.samourai.sentinel.ui.utils.AndroidUtil
+import com.samourai.sentinel.ui.utils.PermissionResult
+import com.samourai.sentinel.ui.utils.permissionResultOf
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.ui.utils.RecyclerViewItemDividerDecorator
 import com.samourai.sentinel.ui.utils.shouldAdmitScan
@@ -429,8 +430,7 @@ class SweepKeyEntryFragment : Fragment {
             if (!AndroidUtil.isPermissionGranted(Manifest.permission.CAMERA, appContext))
                 askCameraPermission()
             else {
-                ScanPrivKeyFragment.newInstance(REQUEST_SCAN_PRIVKEY)
-                    .show(parentFragmentManager, ScanPrivKeyFragment.TAG)
+                showPrivKeyScanner()
             }
         }
 
@@ -464,12 +464,11 @@ class SweepKeyEntryFragment : Fragment {
     }
 
     fun askCameraPermission() {
-        MaterialAlertDialogBuilder(appContext)
+        MaterialAlertDialogBuilder(requireContext())
             .setTitle(resources.getString(R.string.permission_alert_dialog_title_camera))
             .setMessage(resources.getString(R.string.permission_dialog_message_camera))
             .setNegativeButton(resources.getString(R.string.no)) { _, _ ->
-                val bottomSheetFragment = AddNewPubKeyBottomSheet()
-                bottomSheetFragment.show(requireFragmentManager(), bottomSheetFragment.tag)
+                Toast.makeText(context, getString(R.string.camera_permission_denied), Toast.LENGTH_LONG).show()
             }
             .setPositiveButton(resources.getString(R.string.yes)) { _, _ ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -479,6 +478,35 @@ class SweepKeyEntryFragment : Fragment {
                 }
             }
             .show()
+    }
+
+    /**
+     * #446: a grant used to be a dead end, and the rationale's NO
+     * opened the add-pubkey sheet in the middle of a sweep. Stay on
+     * this screen unless the camera is granted, then open the same
+     * scanner the already-granted Scan button uses.
+     */
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        // NOTE: grantResults can be EMPTY when the dialog is cancelled - never index it directly.
+        if (requestCode != SentinelActivity.CAMERA_PERMISSION) return
+        when (permissionResultOf(grantResults)) {
+            PermissionResult.GRANTED -> showPrivKeyScanner()
+            PermissionResult.DENIED ->
+                Toast.makeText(context, getString(R.string.camera_permission_denied), Toast.LENGTH_LONG).show()
+            PermissionResult.CANCELLED -> Unit
+        }
+    }
+
+    private fun showPrivKeyScanner() {
+        if (!isAdded) return
+        if (parentFragmentManager.findFragmentByTag(ScanPrivKeyFragment.TAG) != null) return
+        ScanPrivKeyFragment.newInstance(REQUEST_SCAN_PRIVKEY)
+            .show(parentFragmentManager, ScanPrivKeyFragment.TAG)
     }
 
 }

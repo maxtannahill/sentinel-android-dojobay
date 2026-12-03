@@ -88,13 +88,17 @@ class ScreenLatchTest {
         assertTrue(send.contains("popup.setOnDismissListener { _ -> exportMenu.tryClose() }"))
 
         // Scan sheet: the coin-picker guard, one sheet per tag. Both
-        // entry points (the toolbar icon and the permission result)
-        // go through it; neither shows a sheet on its own.
+        // entry points (the toolbar icon and a granted permission
+        // result) go through the payment scanner; a refused camera
+        // ask does not open a sheet, and neither path constructs the
+        // scanner on its own.
         assertTrue(send.contains("if (parentFragmentManager.findFragmentByTag(TAG_SCAN) != null) return"))
         assertTrue(send.contains("showScanner(REQUEST_SCAN_PAYMENT)"))
-        assertTrue(send.contains("showScanner(REQUEST_SCAN_ADDRESS)"))
+        assertFalse(send.contains("showScanner(REQUEST_SCAN_ADDRESS)"))
+        assertFalse(send.contains("showAddressScanner()"))
         assertFalse(send.contains("CameraFragmentBottomSheet.newInstance(REQUEST_SCAN_PAYMENT)"))
         assertFalse(send.contains("CameraFragmentBottomSheet.newInstance(REQUEST_SCAN_ADDRESS)"))
+        assertFalse(send.contains("AddNewPubKeyBottomSheet()"))
     }
 
     private fun occurrences(haystack: String, needle: String): Int =

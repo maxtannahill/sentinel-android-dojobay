@@ -48,7 +48,6 @@ import com.samourai.sentinel.databinding.FragmentSpendBinding
 import com.samourai.sentinel.send.SuggestedFee
 import com.samourai.sentinel.ui.SentinelActivity
 import com.samourai.sentinel.ui.broadcast.BroadcastTx
-import com.samourai.sentinel.ui.fragments.AddNewPubKeyBottomSheet
 import com.samourai.sentinel.ui.utils.AndroidUtil
 import com.samourai.sentinel.ui.utils.PermissionResult
 import com.samourai.sentinel.ui.utils.PrefsUtil
@@ -591,13 +590,12 @@ class SendFragment : Fragment() {
         }
     }
 
-    protected fun askCameraPermission() {
+    fun askCameraPermission() {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(resources.getString(R.string.permission_alert_dialog_title_camera))
             .setMessage(resources.getString(R.string.permission_dialog_message_camera))
             .setNegativeButton(resources.getString(R.string.no)) { _, _ ->
-                val bottomSheetFragment = AddNewPubKeyBottomSheet()
-                bottomSheetFragment.show(childFragmentManager, bottomSheetFragment.tag)
+                Toast.makeText(context, getString(R.string.camera_permission_denied), Toast.LENGTH_LONG).show()
             }
             .setPositiveButton(resources.getString(R.string.yes)) { _, _ ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -613,17 +611,16 @@ class SendFragment : Fragment() {
         // NOTE: grantResults can be EMPTY when the dialog is cancelled - never index it directly.
         if (requestCode != SentinelActivity.CAMERA_PERMISSION) return
         when (permissionResultOf(grantResults)) {
-            PermissionResult.GRANTED -> showAddressScanner()
-            PermissionResult.DENIED -> {
-                Toast.makeText(context, "Permission denied", Toast.LENGTH_LONG).show()
-                showAddressScanner()
-            }
+            // #446: the toolbar scan is a payment scan (URI amount plus
+            // address). The grant arm used to open the address-only
+            // scanner, and a denial still opened that sheet. Open the
+            // same payment scanner the already-granted toolbar path uses,
+            // and leave the send screen alone when the camera is refused.
+            PermissionResult.GRANTED -> showScanner(REQUEST_SCAN_PAYMENT)
+            PermissionResult.DENIED ->
+                Toast.makeText(context, getString(R.string.camera_permission_denied), Toast.LENGTH_LONG).show()
             PermissionResult.CANCELLED -> Unit
         }
-    }
-
-    private fun showAddressScanner() {
-        showScanner(REQUEST_SCAN_ADDRESS)
     }
 
     /**
