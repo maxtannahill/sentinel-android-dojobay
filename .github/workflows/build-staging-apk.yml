@@ -281,17 +281,20 @@ jobs:
             -alias "$ANDROID_RELEASE_KEY_ALIAS" >/dev/null
 
           echo "CI_RELEASE_KEYSTORE=$keystore" >> "$GITHUB_ENV"
-          {
-            echo "ANDROID_RELEASE_STORE_PASSWORD<<SIGNING_EOF"
-            printf '%s\n' "$ANDROID_RELEASE_STORE_PASSWORD"
-            echo "SIGNING_EOF"
-            echo "ANDROID_RELEASE_KEY_ALIAS<<SIGNING_EOF"
-            printf '%s\n' "$ANDROID_RELEASE_KEY_ALIAS"
-            echo "SIGNING_EOF"
-            echo "ANDROID_RELEASE_KEY_PASSWORD<<SIGNING_EOF"
-            printf '%s\n' "$ANDROID_RELEASE_KEY_PASSWORD"
-            echo "SIGNING_EOF"
-          } >> "$GITHUB_ENV"
+          # Multi-line GITHUB_ENV writes use a fresh random delimiter per
+          # value so a secret cannot close the block early.
+          for name in \
+            ANDROID_RELEASE_STORE_PASSWORD \
+            ANDROID_RELEASE_KEY_ALIAS \
+            ANDROID_RELEASE_KEY_PASSWORD
+          do
+            delimiter="$(dd if=/dev/urandom bs=15 count=1 status=none | base64)"
+            {
+              echo "${name}<<${delimiter}"
+              printf '%s\n' "${!name}"
+              echo "${delimiter}"
+            } >> "$GITHUB_ENV"
+          done
 
       - name: Build staging release APK
         shell: bash
