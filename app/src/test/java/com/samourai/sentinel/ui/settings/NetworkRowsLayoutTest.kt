@@ -9,7 +9,6 @@ import android.view.View.MeasureSpec
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
-import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
@@ -27,10 +26,10 @@ import org.robolectric.annotation.Config
 
 /**
  * The Network screen's Dojo and Dojo Bay rows:
- * - At rest the Dojo status sits right under "Dojo Full Node", beside the
+ * - The Dojo status sits right under "Dojo Full Node", beside the
  *   buttons, with no blank line between them, paired ("Change / Disable"
- *   on two lines) or not. A burst label moves under the buttons, across
- *   the column (#488), and back again.
+ *   on two lines) or not. #720: a burst label stays in that same title
+ *   column, rather than jumping under the buttons.
  * - The Dojo Bay row shows Dojo Bay's logo in the status column the other
  *   rows use, where it used to have an empty 64dp gap.
  */
@@ -64,7 +63,7 @@ class NetworkRowsLayoutTest {
     }
 
     @Test
-    fun `the Dojo status sits right under the title at rest, and a burst label spans the column`() {
+    fun `the Dojo status sits right under the title at rest and during a burst`() {
         for (paired in listOf(false, true)) {
             val root = inflate()
             val row = root.findViewById<ViewGroup>(R.id.network_dojo_layout)
@@ -89,21 +88,25 @@ class NetworkRowsLayoutTest {
             // The status is not pushed under the buttons.
             assertTrue("paired=$paired", yOnScreen(status) < yOnScreen(button) + button.height)
 
-            // #488: a burst label goes under the buttons, across the column.
-            DojoRowLayout.placeStatus(row, wide = true)
+            // #720: a burst label stays in the title column, with no gap
+            // and without running under Details.
             status.text = KeyRegistrationBurst.progressText(3, 9)
             layout(root)
-            val column = row.findViewById<ViewGroup>(R.id.network_dojo_column)
-            assertSame(column, status.parent)
-            assertTrue(status.width > block.width)
-            assertTrue(yOnScreen(status) >= yOnScreen(button) + button.height)
-            assertEquals(LinearLayout.LayoutParams.MATCH_PARENT, status.layoutParams.width)
-
-            // And back at rest.
-            DojoRowLayout.placeStatus(row, wide = false)
-            DojoRowLayout.placeStatus(row, wide = false)
-            layout(root)
-            assertSame(block, status.parent)
+            assertSame("paired=$paired: burst stays in the title block", block, status.parent)
+            assertEquals(
+                "paired=$paired: no gap under the title during a burst",
+                yOnScreen(title) + title.height,
+                yOnScreen(status)
+            )
+            assertTrue(
+                "paired=$paired: burst must not run under Details " +
+                    "(status.right=${status.right} details.left=${details.left})",
+                details.visibility != View.VISIBLE || status.right <= details.left
+            )
+            assertTrue(
+                "paired=$paired: burst starts above the button bottom",
+                yOnScreen(status) < yOnScreen(button) + button.height
+            )
             assertEquals(1, (0 until block.childCount).count { block.getChildAt(it) === status })
         }
     }

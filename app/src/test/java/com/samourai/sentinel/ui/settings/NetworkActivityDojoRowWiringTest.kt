@@ -33,11 +33,11 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 
 /**
- * #488 through NetworkActivity's own wiring, not DojoRowLayout called by
+ * #720 through NetworkActivity's own wiring, not DojoRowLayout called by
  * hand (#598 review L1): KeyRegistrationBurst events and setDojoStatus on
- * the real activity move the Dojo status line under the buttons for a
- * burst label and back under the title at rest. Forcing either
- * placeDojoStatus call in the activity to wide = false fails this test.
+ * the real activity keep the Dojo status line under the title for a
+ * burst label, same as at rest. Forcing either placeDojoStatus call in
+ * the activity to wide = true fails this test.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -106,11 +106,10 @@ class NetworkActivityDojoRowWiringTest {
 
     private fun NetworkActivity.status(): TextView = findViewById(R.id.network_dojo_status)
     private fun NetworkActivity.parentOfStatus(): View = status().parent as View
-    private fun NetworkActivity.column(): View = findViewById(R.id.network_dojo_column)
     private fun NetworkActivity.titleBlock(): View = findViewById(R.id.network_dojo_title_block)
 
     @Test
-    fun `burst progress moves the status across the column and Finished puts it back under the title`() {
+    fun `burst progress stays under the title and Finished keeps it there`() {
         val activity = launch()
         assertSame(activity.titleBlock(), activity.parentOfStatus())
 
@@ -119,10 +118,10 @@ class NetworkActivityDojoRowWiringTest {
         KeyRegistrationBurst.begin(3)
         KeyRegistrationBurst.onItemStarted(1)
         shadowOf(Looper.getMainLooper()).idle()
-        assertSame(activity.column(), activity.parentOfStatus())
+        assertSame(activity.titleBlock(), activity.parentOfStatus())
         assertEquals(KeyRegistrationBurst.progressText(1, 3), activity.status().text.toString())
 
-        // A full pass, no Dojo paired: the rest label, back under the title.
+        // A full pass, no Dojo paired: the rest label stays under the title.
         KeyRegistrationBurst.complete(3, 0, 3)
         shadowOf(Looper.getMainLooper()).idle()
         assertSame(activity.titleBlock(), activity.parentOfStatus())
@@ -132,18 +131,18 @@ class NetworkActivityDojoRowWiringTest {
     }
 
     @Test
-    fun `a paired Dojo's residue label goes across the column, its rest label under the title`() {
+    fun `a paired Dojo's residue label stays under the title, like its rest label`() {
         val activity = launch()
         setPairing(fromJSON<DojoPairing>("""{"pairing":{"type":"dojo.api","version":"1.27.0","apikey":"k","url":"http://dojo.example/v2"}}""")!!)
 
         // A partial round leaves its residue on the row: setDojoStatus (via
-        // Finished) renders it full width.
+        // Finished) keeps it in the title column.
         KeyRegistrationBurst.markStarted()
         KeyRegistrationBurst.begin(3)
         KeyRegistrationBurst.complete(1, 2, 3)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(KeyRegistrationBurst.residueText(1, 3), activity.status().text.toString())
-        assertSame(activity.column(), activity.parentOfStatus())
+        assertSame(activity.titleBlock(), activity.parentOfStatus())
 
         // Residue cleared: setDojoStatus's rest label sits under the title.
         KeyRegistrationBurst.markFinished()

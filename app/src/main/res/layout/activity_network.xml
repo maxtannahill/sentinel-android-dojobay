@@ -310,12 +310,10 @@
             </View>
 
             <!-- The status sits right under the title, beside the buttons, like
-                 the Tor row. #488: while derivation paths register (or a
-                 partial round's residue shows), DojoRowLayout moves it below
-                 the buttons, across the whole column (network_dojo_column),
-                 so the long progress label is not squeezed beside Details
-                 and Disable. The counter's own line is progressText's
-                 newline. -->
+                 the Tor row. #720: registration progress and residue stay in
+                 this title column (network_dojo_title_block); the shortened
+                 copy fits beside Details and Disable with no reparenting jump.
+                 The counter's own line is progressText's newline. -->
             <LinearLayout
                 android:id="@+id/network_dojo_layout"
                 android:layout_width="match_parent"

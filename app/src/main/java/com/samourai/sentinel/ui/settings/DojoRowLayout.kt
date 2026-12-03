@@ -9,13 +9,13 @@ import com.samourai.sentinel.R
 import timber.log.Timber
 
 /**
- * Where the Dojo row's status line sits. At rest it is right under the
- * "Dojo Full Node" title, beside Details and Disable, the way the Tor row
- * reads. #488: the burst's progress and residue labels are long, so they
- * move below the buttons and get the whole column. Stacking the status
- * under the buttons at all times put a blank line between the title and
- * the status, because the title row is as tall as the two-line
- * "Change / Disable" button.
+ * Where the Dojo row's status line sits. It stays right under the
+ * "Dojo Full Node" title, beside Details and Disable, the way the Tor
+ * row reads. #720 shortened the burst's progress and residue so they
+ * fit in that title column; wide placement would drop the status under
+ * the two-line "Change / Disable" button and leave a blank gap under
+ * the title. placeStatus(wide = true) remains for the layout helper
+ * itself, but the Network screen no longer uses it for burst labels.
  */
 internal object DojoRowLayout {
 

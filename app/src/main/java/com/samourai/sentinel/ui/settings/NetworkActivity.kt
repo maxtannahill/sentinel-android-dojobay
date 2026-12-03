@@ -410,7 +410,8 @@ class NetworkActivity : SentinelActivity() {
             if (isFinishing || isDestroyed) return@runOnUiThread
             when (event) {
                 is BurstEvent.Progress -> {
-                    placeDojoStatus(wide = true)
+                    // #720: shortened progress stays in the title column.
+                    placeDojoStatus(wide = false)
                     dojoConnectionStatus?.text =
                         KeyRegistrationBurst.progressText(event.done, event.total)
                 }
@@ -478,8 +479,9 @@ class NetworkActivity : SentinelActivity() {
                 torVerifying = torVerifying,
             )
             val text = KeyRegistrationBurst.statusText(row.text)
-            // A burst label (progress or residue) is long: full width.
-            placeDojoStatus(wide = text != row.text)
+            // #720: progress and residue stay in the title column, like
+            // the rest label, so there is no gap under the title.
+            placeDojoStatus(wide = false)
             dojoConnectionStatus?.text = text
             dojoButton?.text = getString(R.string.disable_dojo)
             val color = when (row.tone) {

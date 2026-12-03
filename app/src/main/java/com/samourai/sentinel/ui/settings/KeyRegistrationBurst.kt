@@ -169,13 +169,12 @@ object KeyRegistrationBurst {
 
     /**
      * Attempt-counted progress - failures advance it too (option B).
-     * #488: the counter is its own line. A single line used to break
-     * wherever the column ran out, so "n of m" jumped rows as the
-     * digits and the font scale changed. The label stays put; the
-     * counter ticks on the line below it.
+     * #720: drop the redundant "with Dojo" so the copy fits under
+     * "Dojo Full Node" in the title column. #488: the counter stays
+     * on its own line so a tick cannot reflow the label.
      */
     fun progressText(attemptsDone: Int, totalCount: Int): String =
-        "Registering derivation paths with Dojo\u2026\n$attemptsDone of $totalCount"
+        "Registering paths\u2026\n$attemptsDone of $totalCount"
 
     /**
      * Completion vocabulary, delta stated out loud (option B): the partial
@@ -194,6 +193,11 @@ object KeyRegistrationBurst {
         }
     }
 
+    /**
+     * #720: compact enough to sit under the title beside Details and
+     * Disable, with no reparenting jump. The snackbar already states
+     * the longer retry note.
+     */
     fun residueText(registeredCount: Int, totalCount: Int): String =
-        "Enabled ($registeredCount of $totalCount registered)"
+        "$registeredCount of $totalCount registered"
 }

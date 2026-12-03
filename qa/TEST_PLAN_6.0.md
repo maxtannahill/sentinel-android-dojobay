@@ -89,7 +89,7 @@ The staging build uses a separate applicationId (`.staging`), so it **cannot** t
 | DOJO-07 | Expired or wrong API key | Old payload | Paste | Auth fails with a clear message. Not shown as connected | P1 | E | |
 | DOJO-08 | Mainnet Dojo on testnet | Testnet | Paste a mainnet payload | Refused, or the mismatch is flagged | P1 | E | ✓ |
 | DOJO-09 | Dojo unreachable after pairing | Paired | Dojo goes offline (or block the onion) → sync | Sync fails visibly, nothing reported as success (see SYNC-05) | P0 | E | |
-| DOJO-10 | Registration progress | Many keys | Pair | "Registering derivation paths… x of n" counts up. A failed path is retried or reported | P1 | E | |
+| DOJO-10 | Registration progress | Many keys | Pair | "Registering paths… / N of M" counts up under the Dojo title. A failed path is retried or reported | P1 | E | |
 | DOJO-11 | Disable Dojo | Paired | Network → Dojo disable | Unpaired. The app falls back to its default backend (confirm which) and says so | P1 | E | |
 | DOJO-12 | Switch Dojo | Paired to A | Pair to B | Uses B only. Keys registered on B | P2 | E | |
 | DOJO-13 | Dojo with Tor off | Tor off | Try to pair an onion Dojo | Blocked or prompts to enable Tor. No clearnet leak | P1 | E | |
