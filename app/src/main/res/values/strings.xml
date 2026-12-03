@@ -646,6 +646,14 @@
     <string name="send_export_failed" translatable="false">Could not save the file.</string>
     <string name="send_share_failed" translatable="false">Could not share the file.</string>
     <string name="send_export_incomplete" translatable="false">The file may be incomplete. Remove it.</string>
+    <!-- #727: the Export menu on the Unsigned Transaction screen
+         (res/menu/send_share_menu.xml). The four titles live here with
+         the other Send strings so they can be translated later; PSBT is
+         an acronym, so it renders uppercase - the menu read "psbt" before. -->
+    <string name="menu_share_as_text" translatable="false">Share as text</string>
+    <string name="menu_save_as_text_file" translatable="false">Save as text file</string>
+    <string name="menu_share_psbt" translatable="false">Share as PSBT</string>
+    <string name="menu_save_as_psbt" translatable="false">Save as PSBT file</string>
     <string name="coin_picker_title" translatable="false">Coin control</string>
     <string name="coin_picker_inputs_label" translatable="false">Inputs</string>
     <string name="coin_picker_mode_auto" translatable="false">Automatic</string>
