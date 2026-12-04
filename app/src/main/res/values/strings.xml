@@ -771,6 +771,11 @@
     <string name="send_destination_cross_network_mainnet">Can\'t send to a Testnet collection from Mainnet</string>
     <string name="send_destination_cross_network_testnet">Can\'t send to a Mainnet collection from Testnet</string>
     <string name="send_tx_diagram_payment">Payment</string>
+    <!-- #729: a payment row whose address has a manual label and also
+         belongs to an imported collection: the label, then the
+         collection name(s) in parentheses. Review screen only; tx
+         history keeps the label alone. -->
+    <string name="send_tx_diagram_payment_label_collection">%1$s (%2$s)</string>
     <string name="send_tx_diagram_change">Change</string>
     <string name="send_tx_diagram_input">Input %1$d</string>
     <string name="send_tx_diagram_fee">Fee</string>

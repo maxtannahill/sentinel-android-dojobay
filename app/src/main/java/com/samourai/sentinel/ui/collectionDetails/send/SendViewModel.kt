@@ -19,6 +19,7 @@ import com.samourai.sentinel.core.isSyncInFlight
 import com.samourai.sentinel.data.db.dao.UtxoDao
 import com.samourai.sentinel.data.repository.PubSyncHealth
 import com.samourai.wallet.psbt.PSBT
+import org.bitcoinj.core.NetworkParameters
 import org.bouncycastle.util.encoders.Hex
 import com.samourai.sentinel.send.FeeUtil
 import com.samourai.sentinel.send.SuggestedFee
@@ -27,11 +28,13 @@ import com.samourai.sentinel.util.BalanceDisplayFormatter
 import com.samourai.sentinel.util.FormatsUtil
 import com.samourai.sentinel.util.UtxoMetaUtil
 import com.samourai.sentinel.data.db.dao.TxDao
+import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.data.repository.LabelRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import java.io.File
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.java.KoinJavaComponent.inject
@@ -88,6 +91,7 @@ class SendViewModel : ViewModel() {
     private val utxoDao: UtxoDao by inject(UtxoDao::class.java)
     private val txDao: TxDao by inject(TxDao::class.java)
     private val labelRepository: LabelRepository by inject(LabelRepository::class.java)
+    private val collectionRepository: CollectionRepository by inject(CollectionRepository::class.java)
     /**
      * #643: the miner fee readout follows the wallet's display selection;
      * street mode masks it like every other amount on the send screen.
@@ -99,6 +103,13 @@ class SendViewModel : ViewModel() {
      * diagram named on the same tap never races its own write.
      */
     private var labelWriteJob: Job? = null
+
+    /**
+     * #729: the own-collection warm-up scan for the current
+     * destination, and the address it is for (main thread only).
+     */
+    private var ownOutputWarmJob: Job? = null
+    private var ownOutputWarmAddress: String? = null
 
     private var receivers: HashMap<String, BigInteger> = hashMapOf()
 
@@ -866,6 +877,7 @@ class SendViewModel : ViewModel() {
         ownDestinationJob?.cancel()
         destinationGeneration++
         destination = Destination.External(enteredAddress)
+        warmOwnOutputScan(enteredAddress)
         prepareSpend()
     }
 
@@ -1032,10 +1044,26 @@ class SendViewModel : ViewModel() {
         val pool = lastRawUtxos.associate {
             "${it.txHash}:${it.txOutputN}" to (it.value ?: 0L)
         }
+        // #729: the collections the payment is checked against, read
+        // here next to the snapshot so the scan sees one stable list,
+        // and the collection the picker chose for this very address,
+        // which is named first when the address is in several.
+        val collections = readOwnOutputCollections()
+        val activeIsTestnet = SentinelState.isTestNet()
+        val pickedCollectionId = (this.destination as? Destination.Own)
+            ?.takeIf { it.verified && it.freshAddress == destination }
+            ?.collectionId
+        // #729: a warm-up scan for this same address fills the key
+        // cache the diagram's scan reads, so the diagram waits for it
+        // instead of deriving the same keys twice; one for any other
+        // address is dead.
+        val warm = ownOutputWarmJob
+        if (ownOutputWarmAddress != destination) warm?.cancel()
         viewModelScope.launch(Dispatchers.Default) {
             // #644: the label write fired at this compose tap joins
             // here, so the label read in diagramFor never races it.
             labelWriteJob?.join()
+            if (ownOutputWarmAddress == destination) warm?.join()
             val diagram = try {
                 val parsed = PSBT.fromBytes(snapshot.bytes.copyOf(), params)
                 val tx = parsed.transaction
@@ -1048,6 +1076,9 @@ class SendViewModel : ViewModel() {
                     TxDiagramOutput(script = output.scriptBytes, sats = output.value.value)
                 }
                 val (coinLabels, addressLabels) = diagramLabels()
+                val ownOutputs = identifyPaymentCollections(
+                    destination, params, collections, activeIsTestnet, pickedCollectionId,
+                ) { ensureActive() }
                 diagramFor(
                     inputs = inputs,
                     outputs = outputs,
@@ -1055,6 +1086,7 @@ class SendViewModel : ViewModel() {
                     params = params,
                     coinLabels = coinLabels,
                     addressLabels = addressLabels,
+                    ownOutputs = ownOutputs,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -1065,6 +1097,88 @@ class SendViewModel : ViewModel() {
             withContext(Dispatchers.Main) {
                 if (generation != diagramGeneration) return@withContext
                 _txDiagram.value = diagram
+            }
+        }
+    }
+
+    /**
+     * #729: the imported collections the payment output is checked
+     * against. A seam so a test can hand the real matcher a fixture
+     * list without a collection store.
+     */
+    @VisibleForTesting
+    internal var ownOutputCollections: () -> List<PubKeyCollection> = {
+        collectionRepository.collectionsSnapshot()
+    }
+
+    /**
+     * #729: which imported collections the payment pays, keyed by
+     * output script. Payment scripts only - change keeps its own
+     * treatment - and one call per diagram, so batching (#722) passes
+     * every payment script here at once. The match is display only: a
+     * scan that fails is logged and reads as no match (a plain
+     * Payment row), it never takes the review down with it.
+     */
+    private fun identifyPaymentCollections(
+        destination: String,
+        params: NetworkParameters,
+        collections: List<PubKeyCollection>,
+        activeIsTestnet: Boolean,
+        pickedCollectionId: String?,
+        checkCancelled: () -> Unit,
+    ): Map<String, List<OwnOutputMatch>> {
+        val found = try {
+            identifyOwnOutputs(
+                scripts = listOf(scriptForAddress(destination, params)),
+                collections = collections,
+                params = params,
+                activeIsTestnet = activeIsTestnet,
+                checkCancelled = checkCancelled,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "tx diagram: own-collection scan failed")
+            emptyMap()
+        }
+        if (pickedCollectionId == null) return found
+        return found.mapValues { (_, matches) ->
+            matches.sortedByDescending { it.collectionId == pickedCollectionId }
+        }
+    }
+
+    /** #729: the collections for a scan; unreadable reads as none (no names, never a crash). */
+    private fun readOwnOutputCollections(): List<PubKeyCollection> =
+        try {
+            ownOutputCollections()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e(e, "own-collection scan: collections unreadable")
+            emptyList()
+        }
+
+    /**
+     * #729: start the own-collection scan for [address] as soon as it
+     * is the destination, so the key derivation runs while the user
+     * fills in the amount and fee instead of after the Compose tap.
+     * The answer is not kept here: the scan's work lands in the key
+     * cache, and the diagram build re-asks (and waits for this job when
+     * it is for the same address). A newer destination cancels it.
+     */
+    private fun warmOwnOutputScan(address: String) {
+        ownOutputWarmJob?.cancel()
+        ownOutputWarmJob = null
+        ownOutputWarmAddress = null
+        if (!FormatsUtil.isValidBitcoinAddress(address) || isWrongNetworkAddress(address)) return
+        val params = SentinelState.getNetworkParam() ?: return
+        val collections = readOwnOutputCollections()
+        if (collections.isEmpty()) return
+        val activeIsTestnet = SentinelState.isTestNet()
+        ownOutputWarmAddress = address
+        ownOutputWarmJob = viewModelScope.launch(Dispatchers.Default) {
+            identifyPaymentCollections(address, params, collections, activeIsTestnet, null) {
+                ensureActive()
             }
         }
     }
@@ -1249,6 +1363,7 @@ class SendViewModel : ViewModel() {
                         destination = Destination.Own(collectionId, pub.pubKey, found.address, true)
                         address = found.address
                         destinationWalkedIndex = found.index
+                        warmOwnOutputScan(found.address)
                         _destinationNotice.value = R.string.send_destination_fresh_confirmed
                     }
                     walk is FreshWalk.Found -> {

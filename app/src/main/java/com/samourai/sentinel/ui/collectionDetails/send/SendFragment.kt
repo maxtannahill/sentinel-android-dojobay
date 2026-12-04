@@ -1831,8 +1831,13 @@ class SendFragment : Fragment() {
     private fun rowDisplayName(ctx: Context, row: TxDiagramRow): String = when (row.kind) {
         TxDiagramRow.Kind.INPUT ->
             row.label ?: ctx.getString(R.string.send_tx_diagram_input, row.ordinal)
+        // #729: an imported collection's name, the manual label, or
+        // both as "Label (Collection)"; the generic name only when
+        // the payment carries neither.
         TxDiagramRow.Kind.DESTINATION ->
-            row.label ?: ctx.getString(R.string.send_tx_diagram_payment)
+            paymentRowName(row.label, row.collections) { label, collections ->
+                ctx.getString(R.string.send_tx_diagram_payment_label_collection, label, collections)
+            } ?: ctx.getString(R.string.send_tx_diagram_payment)
         TxDiagramRow.Kind.CHANGE ->
             row.label ?: ctx.getString(R.string.send_tx_diagram_change)
     }

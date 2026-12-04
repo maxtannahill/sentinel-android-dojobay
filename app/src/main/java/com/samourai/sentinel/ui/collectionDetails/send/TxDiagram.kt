@@ -52,6 +52,16 @@ internal data class TxDiagramRow(
     val ordinal: Int,
     val sats: Long,
     val address: String? = null,
+    /**
+     * #729: the names of the imported collections a payment row pays,
+     * proven from the collections' own keys (OwnOutputIdentity.kt),
+     * in collection order with the picked collection first. Empty for
+     * an outside address and for every input and change row. Kept
+     * apart from [label]: the label is the user's own word for the
+     * payment and is the only thing tx history keeps; the collection
+     * names are painted on the review only.
+     */
+    val collections: List<String> = emptyList(),
 ) {
     enum class Kind { INPUT, DESTINATION, CHANGE }
 }
@@ -80,6 +90,7 @@ internal fun diagramFor(
     params: NetworkParameters,
     coinLabels: Map<String, String>,
     addressLabels: Map<String, String>,
+    ownOutputs: Map<String, List<OwnOutputMatch>> = emptyMap(),
 ): TxDiagram {
     val destinationScript = scriptForAddress(destinationAddress, params)
     val rows = mutableListOf<TxDiagramRow>()
@@ -122,6 +133,13 @@ internal fun diagramFor(
                 ordinal = 0,
                 sats = output.sats,
                 address = rowAddress,
+                // #729: only a payment row is named after the
+                // collection it pays; change keeps its own treatment.
+                collections = if (isDestination) {
+                    collectionNamesOf(ownOutputs[ownScriptKey(output.script)])
+                } else {
+                    emptyList()
+                },
             )
         )
     }
@@ -132,6 +150,44 @@ internal fun diagramFor(
         spendsEntirely = outputs.size == 1 &&
             outputs[0].script.contentEquals(destinationScript),
     )
+}
+
+/**
+ * #729: the names a payment row shows for [matches]: each matched
+ * collection's name once, in match order, blank names dropped (a
+ * collection saved without a name has nothing to show, and the row
+ * falls back to its label or the generic Payment name).
+ */
+internal fun collectionNamesOf(matches: List<OwnOutputMatch>?): List<String> =
+    matches.orEmpty()
+        .map { it.collectionLabel.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+
+/**
+ * #729: what a payment row is called on the review.
+ *
+ * - an imported collection, no manual label: the collection name;
+ * - a manual label, no collection: the label;
+ * - both: the label with the collection beside it, through [both]
+ *   (the screen's "Label (Collection)" string);
+ * - neither: null, and the screen shows the generic Payment name.
+ *
+ * Several matching collections (the same key imported twice) are
+ * all named, comma-separated, so the review never picks one silently.
+ */
+internal fun paymentRowName(
+    label: String?,
+    collections: List<String>,
+    both: (label: String, collections: String) -> String,
+): String? {
+    val manual = label?.trim()?.takeIf { it.isNotEmpty() }
+    val owned = collections.joinToString(", ").takeIf { it.isNotEmpty() }
+    return when {
+        manual != null && owned != null -> both(manual, owned)
+        manual != null -> manual
+        else -> owned
+    }
 }
 
 /**
