@@ -15,7 +15,7 @@ import javax.crypto.spec.GCMParameterSpec
  * The sealed blob is a 12-byte IV followed by ciphertext and tag.
  */
 @RequiresApi(Build.VERSION_CODES.M)
-class AndroidKeystoreSealer : AtRestSealer {
+class AndroidKeystoreSealer(private val alias: String = ALIAS) : AtRestSealer {
 
     override val seals: Boolean = true
 
@@ -46,13 +46,13 @@ class AndroidKeystoreSealer : AtRestSealer {
 
     private fun secretKey(): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = keyStore.getKey(ALIAS, null) as? SecretKey
+        val existing = keyStore.getKey(alias, null) as? SecretKey
         if (existing != null) {
             return existing
         }
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         val spec = KeyGenParameterSpec.Builder(
-            ALIAS,
+            alias,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
@@ -66,7 +66,7 @@ class AndroidKeystoreSealer : AtRestSealer {
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val ALIAS = "sentinel_payload_seal"
+        const val ALIAS = "sentinel_payload_seal"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val IV_LEN = 12
         private val gate = Any()

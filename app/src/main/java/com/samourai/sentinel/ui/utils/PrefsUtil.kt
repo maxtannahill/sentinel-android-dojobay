@@ -3,6 +3,7 @@ package com.samourai.sentinel.ui.utils
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import com.samourai.sentinel.core.access.DojoTokenStore
 import com.samourai.sentinel.data.repository.FeeRepository
 import com.samourai.sentinel.ui.webview.ExplorerBinding
 import org.json.JSONObject
@@ -22,6 +23,9 @@ const val FIRST_RUN = "1stRun"
 const val SIM_IMSI = "IMSI"
 const val ENABLE_TOR = "ENABLE_TOR"
 const val PIN_HASH = "pinHash"
+// Pre-#757 cleartext preference keys; read only to migrate, then removed.
+private const val LEGACY_AUTHORIZATION_KEY = "authorization"
+private const val LEGACY_REFRESH_TOKEN_KEY = "refreshToken"
 
 /**
  * Not written into a backup. Unlock material stays on the device, and
@@ -77,11 +81,24 @@ class PrefsUtil(context: Context) : Preferences(context, "${context.packageName}
     var scramblePin by booleanPref(defaultValue = false)
     var fiatDisabled by booleanPref(defaultValue = false)
     var pinEnabled by booleanPref(defaultValue = false, commitWrite = true)
-    var authorization by stringPref(defaultValue = "")
+    // #757: the Dojo access and refresh tokens are not preferences. They
+    // live in DojoTokenStore (Keystore-sealed file, never SharedPreferences);
+    // both names stay in PREFS_OMITTED_FROM_BACKUP. Read as "" when absent.
+    var authorization: String?
+        get() = dojoTokens().accessToken
+        set(value) {
+            notifyChanged(PrefsUtil::authorization)
+            dojoTokens().accessToken = value.orEmpty()
+        }
     var exchangeSelection by stringPref(defaultValue = "coingecko.com")
     var exchangeRate by longPref(defaultValue = 1L)
     var selectedCurrency by stringPref(defaultValue = "USD")
-    var refreshToken by stringPref(defaultValue = "")
+    var refreshToken: String?
+        get() = dojoTokens().refreshToken
+        set(value) {
+            notifyChanged(PrefsUtil::refreshToken)
+            dojoTokens().refreshToken = value.orEmpty()
+        }
     var apiEndPoint by stringPref(defaultValue = null)
     // "Paired" is the automatic choice: the paired Dojo's explorer when
     // one is published for this network, otherwise unbound. Legacy
@@ -188,6 +205,36 @@ class PrefsUtil(context: Context) : Preferences(context, "${context.packageName}
     // export()/import() as a plain string like every other pref.
     var rescanCooldowns by stringPref(defaultValue = null)
 
+    /** Wipes preferences and the sealed Dojo tokens (unpair, erase wallet). */
+    override fun clearAll() {
+        super.clearAll()
+        DojoTokenStore.forContext(appContext).clear()
+    }
+
+    /**
+     * The sealed token store. A function rather than a property so the
+     * reflection in [export] and [import] never sees it.
+     */
+    private fun dojoTokens(): DojoTokenStore {
+        val store = DojoTokenStore.forContext(appContext)
+        migrateLegacyDojoTokens(store)
+        return store
+    }
+
+    /**
+     * One-time move of tokens that an earlier version kept in cleartext
+     * preferences (keys "authorization" and "refreshToken"): adopt them
+     * into the sealed store, then delete the cleartext keys, so a paired
+     * Dojo stays signed in across the upgrade. A no-op once the keys are gone.
+     */
+    private fun migrateLegacyDojoTokens(store: DojoTokenStore) {
+        val legacyAccess = readLegacyString(LEGACY_AUTHORIZATION_KEY)
+        val legacyRefresh = readLegacyString(LEGACY_REFRESH_TOKEN_KEY)
+        if (legacyAccess == null && legacyRefresh == null) return
+        store.adoptLegacy(legacyAccess, legacyRefresh)
+        removeLegacyKeys(LEGACY_AUTHORIZATION_KEY, LEGACY_REFRESH_TOKEN_KEY)
+    }
+
     fun isAPIEndpointEnabled(): Boolean {
         return !this.apiEndPointTor.isNullOrEmpty() && !this.apiEndPoint.isNullOrEmpty()
     }
@@ -253,6 +300,8 @@ class PrefsUtil(context: Context) : Preferences(context, "${context.packageName}
 
 @Suppress("UNCHECKED_CAST", "unused")
 abstract class Preferences(private var context: Context, private val name: String? = null) {
+    protected val appContext: Context get() = context.applicationContext ?: context
+
     private val prefs: SharedPreferences by lazy {
         context.getSharedPreferences(name ?: javaClass.simpleName, Context.MODE_PRIVATE)
     }
@@ -277,6 +326,21 @@ abstract class Preferences(private var context: Context, private val name: Strin
     }
 
     fun clearListeners() = listeners.clear()
+
+    /** For a value that is not stored by a [PrefDelegate] but should still notify listeners. */
+    protected fun notifyChanged(property: KProperty<*>) {
+        listeners.forEach { it.onSharedPrefChanged(property) }
+    }
+
+    /** A string still held in this preferences file, or null. Used only to migrate it away. */
+    protected fun readLegacyString(key: String): String? = prefs.getString(key, null)
+
+    /** Durable removal. A failed commit leaves the keys, and the next read tries again. */
+    protected fun removeLegacyKeys(vararg keys: String): Boolean {
+        val editor = prefs.edit()
+        keys.forEach { editor.remove(it) }
+        return editor.commit()
+    }
 
     enum class StorableType {
         String,
@@ -352,7 +416,7 @@ abstract class Preferences(private var context: Context, private val name: Strin
             GenericPrefDelegate(prefKey, defaultValue, StorableType.StringSet)
 
 
-    fun clearAll() {
+    open fun clearAll() {
         prefs.edit().clear().apply()
     }
 }

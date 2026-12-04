@@ -21,9 +21,9 @@ object AtRestSealers {
      * Android Keystore when this process can use it, otherwise no outer seal.
      * The PIN-derived wrap is still what the PIN opens.
      */
-    fun deviceDefault(): AtRestSealer {
+    fun deviceDefault(alias: String = AndroidKeystoreSealer.ALIAS): AtRestSealer {
         return try {
-            val sealer = AndroidKeystoreSealer()
+            val sealer = AndroidKeystoreSealer(alias)
             val token = byteArrayOf(7, 7, 7)
             val opened = sealer.open(sealer.seal(token))
             if (!opened.contentEquals(token)) NoAtRestSealer else sealer
