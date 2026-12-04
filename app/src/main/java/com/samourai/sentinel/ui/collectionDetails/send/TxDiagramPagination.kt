@@ -74,10 +74,9 @@ private fun paginateSide(rows: List<TxDiagramRow>, cap: Int): TxDiagramSide =
 
 /**
  * The connector canvas's slot lists: one Long per painted row, no
- * invisible padding. [TxDiagramLinks] fans each side across its own
- * count, so row k of m sits at (k + 0.5) / m of the card height - an
- * odd-count side gets a straight middle arm. The fee is always the
- * last output slot; [highlightSlot] is that index while the high-fee
+ * invisible padding, in the same order as the rows the arms land on
+ * (#729: each arm on its row's measured first line). The fee is always
+ * the last output slot; [highlightSlot] is that index while the high-fee
  * warning fires, or -1 otherwise.
  */
 internal data class TxDiagramLinkSlots(
@@ -105,13 +104,10 @@ internal fun linkSlotsFor(page: TxDiagramPage): TxDiagramLinkSlots {
 
 /**
  * Shared height of the two side columns, in the same units as the
- * measured row heights. Each side needs at least (its row count) times
- * its tallest row, so a revealed address on a shorter side can grow
- * the card instead of clipping, and every row still fits in an equal
- * (k + 0.5) / m band.
+ * measured row heights. #729: each row keeps its natural height, so a
+ * side needs exactly the sum of its rows, and the body is the taller
+ * side's sum - no equal bands, so a row grown by collection chips does
+ * not stretch its neighbours.
  */
-internal fun diagramBodyHeight(inputHeights: List<Int>, outputHeights: List<Int>): Int {
-    fun needed(heights: List<Int>): Int =
-        if (heights.isEmpty()) 0 else heights.size * (heights.maxOrNull() ?: 0)
-    return maxOf(needed(inputHeights), needed(outputHeights))
-}
+internal fun diagramBodyHeight(inputHeights: List<Int>, outputHeights: List<Int>): Int =
+    maxOf(inputHeights.sum(), outputHeights.sum())

@@ -98,11 +98,13 @@ class SendViewModel : ViewModel() {
      */
     private val prefsUtil: PrefsUtil by inject(PrefsUtil::class.java)
     /**
-     * #644: the in-flight write from the last compose tap's label,
-     * if any. [buildTxDiagram] joins it before reading labels, so a
-     * diagram named on the same tap never races its own write.
+     * #644/#729: the label typed beside To at the last compose tap,
+     * not yet tied to a review. [makeTx] takes it (clearing it) and,
+     * when the review opens, arms it in [PendingDestinationLabel];
+     * nothing reaches the label store until a broadcast pays that
+     * address.
      */
-    private var labelWriteJob: Job? = null
+    private var destinationLabelDraft: PendingDestinationLabel.Entry? = null
 
     /**
      * #729: the own-collection warm-up scan for the current
@@ -882,18 +884,58 @@ class SendViewModel : ViewModel() {
     }
 
     /**
-     * #644: the label typed beside To, written at the Compose tap.
-     * External typed destinations only - a fresh own-collection
-     * walk address must stay unmarked, so it still counts as unused
-     * when handed out later. A blank label writes nothing: a
-     * compose is never a delete.
+     * #644: the label typed beside To, noted at the Compose tap. A
+     * blank label notes nothing: a compose is never a delete.
+     *
+     * #729 (#644 follow-up): nothing is written here. The label is held
+     * as a draft, [makeTx] arms it for the review it opens, and it is
+     * written only when a transaction paying that address is broadcast
+     * (see [PendingDestinationLabel]). An abandoned compose - back out,
+     * cancel the review, dismiss the sheet, edit the form, process
+     * death - therefore changes nothing in the label store, for a typed
+     * external destination and a verified own-collection pick alike.
+     *
+     * An own pick is written, at that point, through
+     * [LabelRepository.setOwnComposeAddrLabel], which the fresh-address
+     * walk does not count. #644's guard protected exactly that: a label
+     * on the fresh walk address would make the next walk skip it as
+     * handed out, so the label must not move the receive index. An
+     * unverified own destination (refused, or still walking) notes
+     * nothing.
      */
     fun setDestinationLabel(label: String) {
-        val external = (destination as? Destination.External)?.address ?: ""
-        if (label.isBlank() || external.isBlank()) return
-        labelWriteJob = viewModelScope.launch {
-            labelRepository.setAddrLabel(external, label.trim())
+        destinationLabelDraft = null
+        if (label.isBlank()) return
+        val trimmed = label.trim()
+        val params = SentinelState.getNetworkParam() ?: return
+        destinationLabelDraft = when (val d = destination) {
+            is Destination.External -> {
+                if (d.address.isBlank()) return
+                draftFor(d.address, trimmed, ownCompose = false, params = params)
+            }
+            is Destination.Own -> {
+                if (!d.verified || d.freshAddress.isBlank()) return
+                draftFor(d.freshAddress, trimmed, ownCompose = true, params = params)
+            }
         }
+    }
+
+    /** The draft for [address], or null when its script cannot be derived. */
+    private fun draftFor(
+        address: String,
+        label: String,
+        ownCompose: Boolean,
+        params: NetworkParameters,
+    ): PendingDestinationLabel.Entry? {
+        val script = try {
+            scriptForAddress(address, params)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (t: Exception) {
+            Timber.e(t, "destination label skipped: no script for the address")
+            return null
+        }
+        return PendingDestinationLabel.Entry(address, script, label, ownCompose)
     }
 
     fun setFee(fee: Float) {
@@ -957,6 +999,11 @@ class SendViewModel : ViewModel() {
      */
     fun makeTx(): Boolean {
         snapshotError = null
+        // #729: a new compose replaces whatever label the last review
+        // armed; the draft is single-use either way.
+        PendingDestinationLabel.disarm(this)
+        val labelDraft = destinationLabelDraft
+        destinationLabelDraft = null
         if (job?.isActive == true || _validSpend.value != true) {
             snapshotError = PsbtSnapshotError.REBUILD_IN_FLIGHT
             return false
@@ -1007,7 +1054,11 @@ class SendViewModel : ViewModel() {
             snapshotError = PsbtSnapshotError.UNUSABLE
             return false
         }
-        reviewedPsbt = ReviewedPsbt(raw.copyOf(), outpoints, address)
+        // #729: the label rides only if it is for the very address this
+        // review pays; it is written when a broadcast pays it.
+        val pendingLabel = labelDraft?.takeIf { it.address == address }
+        reviewedPsbt = ReviewedPsbt(raw.copyOf(), outpoints, address, pendingLabel)
+        if (pendingLabel != null) PendingDestinationLabel.arm(this, pendingLabel)
         _psbt.value = Hex.toHexString(raw)
         return true
     }
@@ -1060,9 +1111,6 @@ class SendViewModel : ViewModel() {
         val warm = ownOutputWarmJob
         if (ownOutputWarmAddress != destination) warm?.cancel()
         viewModelScope.launch(Dispatchers.Default) {
-            // #644: the label write fired at this compose tap joins
-            // here, so the label read in diagramFor never races it.
-            labelWriteJob?.join()
             if (ownOutputWarmAddress == destination) warm?.join()
             val diagram = try {
                 val parsed = PSBT.fromBytes(snapshot.bytes.copyOf(), params)
@@ -1075,7 +1123,13 @@ class SendViewModel : ViewModel() {
                 val outputs = tx.outputs.map { output ->
                     TxDiagramOutput(script = output.scriptBytes, sats = output.value.value)
                 }
-                val (coinLabels, addressLabels) = diagramLabels()
+                val (coinLabels, storedAddressLabels) = diagramLabels()
+                // #729: the label typed on this tap is not stored yet
+                // (it waits for a broadcast), so the diagram shows it
+                // from memory, over any stored one it will replace.
+                val addressLabels = snapshot.pendingLabel
+                    ?.let { storedAddressLabels + (it.address to it.label) }
+                    ?: storedAddressLabels
                 val ownOutputs = identifyPaymentCollections(
                     destination, params, collections, activeIsTestnet, pickedCollectionId,
                 ) { ensureActive() }
@@ -1087,6 +1141,10 @@ class SendViewModel : ViewModel() {
                     coinLabels = coinLabels,
                     addressLabels = addressLabels,
                     ownOutputs = ownOutputs,
+                    // #729: a picked destination is a collection's
+                    // receive account, so it never raises the
+                    // Whirlpool advisory.
+                    destinationFromPicker = pickedCollectionId != null,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -1213,6 +1271,8 @@ class SendViewModel : ViewModel() {
      * Each share file in [shareCacheDir] is deleted with it.
      */
     fun clearReviewedPsbt() {
+        // #729: a closed review leaves no label behind.
+        PendingDestinationLabel.disarm(this)
         reviewedPsbt = null
         snapshotError = null
         _psbt.value = ""
@@ -1407,6 +1467,8 @@ class SendViewModel : ViewModel() {
     override fun onCleared() {
         // #679: the bus observer is process-lived, this ViewModel is not.
         SyncStateBus.syncState.removeObserver(syncStateObserver)
+        // #729: a ViewModel that goes away takes its armed label with it.
+        PendingDestinationLabel.disarm(this)
         super.onCleared()
     }
 
@@ -1414,6 +1476,8 @@ class SendViewModel : ViewModel() {
         val bytes: ByteArray,
         val outpoints: Set<String>,
         val destination: String,
+        /** #729: the label armed for this review, shown by the diagram until a broadcast stores it. */
+        val pendingLabel: PendingDestinationLabel.Entry?,
     )
 }
 

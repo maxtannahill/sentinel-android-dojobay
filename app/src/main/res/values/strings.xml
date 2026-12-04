@@ -771,11 +771,22 @@
     <string name="send_destination_cross_network_mainnet">Can\'t send to a Testnet collection from Mainnet</string>
     <string name="send_destination_cross_network_testnet">Can\'t send to a Mainnet collection from Testnet</string>
     <string name="send_tx_diagram_payment">Payment</string>
-    <!-- #729: a payment row whose address has a manual label and also
-         belongs to an imported collection: the label, then the
-         collection name(s) in parentheses. Review screen only; tx
-         history keeps the label alone. -->
-    <string name="send_tx_diagram_payment_label_collection">%1$s (%2$s)</string>
+    <!-- #729: the full-width address panel under the diagram. The
+         caption names whose address it is: the matched collection
+         names for a payment to the user's own collections, otherwise
+         the row's own title (Payment, Change, or the label). The
+         hidden line is what TalkBack says when the panel closes. -->
+    <string name="send_tx_diagram_address_caption">%1$s address</string>
+    <string name="send_tx_diagram_address_hidden">%1$s hidden</string>
+    <!-- #729: the non-blocking advisory when a pasted or scanned
+         payment lands in a Whirlpool account other than Deposit. %1$s
+         is the account (Premix, Postmix, Bad Bank), %2$s the
+         collection name(s). The own-collection picker never shows it. -->
+    <string name="send_tx_diagram_whirlpool_advisory">This pays a Whirlpool %1$s address in %2$s. Whirlpool accounts normally only receive through mixing.</string>
+    <string name="send_tx_diagram_whirlpool_advisory_unnamed">This pays a Whirlpool %1$s address in one of your collections. Whirlpool accounts normally only receive through mixing.</string>
+    <string name="send_tx_diagram_whirlpool_premix">Premix</string>
+    <string name="send_tx_diagram_whirlpool_postmix">Postmix</string>
+    <string name="send_tx_diagram_whirlpool_badbank">Bad Bank</string>
     <string name="send_tx_diagram_change">Change</string>
     <string name="send_tx_diagram_input">Input %1$d</string>
     <string name="send_tx_diagram_fee">Fee</string>

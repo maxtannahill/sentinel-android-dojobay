@@ -147,35 +147,104 @@ class TxDiagramColumnLayoutTest {
         assertEquals(compact, body.height)
     }
 
+    private fun addChipRow(column: LinearLayout, name: String, chips: List<String>) {
+        val row = LayoutInflater.from(column.context).inflate(R.layout.item_tx_diagram_row, column, false)
+        bindTxDiagramRow(
+            row,
+            TxDiagramRowSpec(name, "0.008", null, TxDiagramGlyph.SELF_TRANSFER, chips = chips),
+        )
+        column.addView(row)
+    }
+
     @Test
-    fun aRevealedAddressGrowsTheBodyByNaturalHeightOnly() {
+    fun aChipRowGrowsOnlyItsOwnSideByItsOwnExtraHeight() {
+        // #729: natural heights. The old equal bands made every output
+        // row as tall as the tallest one; now the body is the plain sum.
         val root = inflate()
         root.findViewById<View>(R.id.txDiagramCard).visibility = View.VISIBLE
         val inputs = root.findViewById<LinearLayout>(R.id.txDiagramInputs)
         val outputs = root.findViewById<LinearLayout>(R.id.txDiagramOutputs)
         addRows(inputs, 2, "Input")
-        addRows(outputs, 2, "Out")
-        val address = outputs.getChildAt(0).findViewById<TextView>(R.id.txDiagramRowAddress)
-        address.text = "bc1q" + "0123456789abcdef".repeat(4)
-        address.visibility = View.VISIBLE
+        addChipRow(outputs, "March DCA savings", listOf("Desktop", "Hardware signer"))
+        addRows(outputs, 3, "Out")
         layout(root)
 
         val body = root.findViewById<LinearLayout>(R.id.txDiagramBody)
         val width = columnWidth(body, root.findViewById(R.id.txDiagramLinks))
-        val expected = diagramBodyHeight(
-            TxDiagramColumnLayout.naturalRowHeights(inputs, width),
-            TxDiagramColumnLayout.naturalRowHeights(outputs, width),
+        val outHeights = TxDiagramColumnLayout.naturalRowHeights(outputs, width)
+        val oneLine = outHeights[1]
+        assertTrue("the chip row is taller than a one-line row", outHeights[0] > oneLine)
+        assertEquals(listOf(oneLine, oneLine, oneLine), outHeights.drop(1))
+
+        val target = apply(root)
+        assertEquals(outHeights.sum(), target)
+        assertEquals(target, body.height)
+        assertTrue("no equal banding", target < 4 * outHeights[0])
+        // every row is laid out at its natural height, stacked from the top
+        var top = 0
+        for (index in 0 until outputs.childCount) {
+            val row = outputs.getChildAt(index)
+            assertEquals(outHeights[index], row.height)
+            assertEquals(top, row.top)
+            top += row.height
+        }
+        // idempotent
+        assertEquals(target, apply(root))
+    }
+
+    @Test
+    fun theShorterSideIsCenteredAndEveryArmLandsOnItsRowsFirstLine() {
+        val root = inflate()
+        root.findViewById<View>(R.id.txDiagramCard).visibility = View.VISIBLE
+        val inputs = root.findViewById<LinearLayout>(R.id.txDiagramInputs)
+        val outputs = root.findViewById<LinearLayout>(R.id.txDiagramOutputs)
+        val links = root.findViewById<TxDiagramLinks>(R.id.txDiagramLinks)
+        addRows(inputs, 2, "Input")
+        addChipRow(outputs, "March DCA savings", listOf("Desktop", "Hardware signer"))
+        addRows(outputs, 3, "Out")
+        links.setSlots(listOf(10L, 5L), listOf(8L, 4L, 2L, 1L), 15L)
+        layout(root)
+        val target = apply(root)
+
+        // inputs: centered in the body
+        val inTotal = inputs.getChildAt(0).height + inputs.getChildAt(1).height
+        assertEquals((target - inTotal) / 2, inputs.getChildAt(0).top)
+
+        val (inYs, outYs) = links.armYs()
+        assertEquals(2, inYs.size)
+        assertEquals(4, outYs.size)
+        fun firstLineCenter(row: View): Float {
+            val line = row.findViewById<View>(R.id.txDiagramRowLine)
+            return (row.top + line.top + line.height / 2).toFloat()
+        }
+        for (index in 0 until inputs.childCount) {
+            assertEquals(firstLineCenter(inputs.getChildAt(index)), inYs[index], 0.5f)
+        }
+        for (index in 0 until outputs.childCount) {
+            assertEquals(firstLineCenter(outputs.getChildAt(index)), outYs[index], 0.5f)
+        }
+        // The chip row's arm is on its first line, above its midpoint.
+        val chipRow = outputs.getChildAt(0)
+        assertTrue(outYs[0] < chipRow.top + chipRow.height / 2f)
+        // With every row one line below the chip row, the gaps between
+        // the one-line arms are all one row height.
+        assertEquals(outYs[2] - outYs[1], outYs[3] - outYs[2], 0.5f)
+    }
+
+    @Test
+    fun armAnchorsStackNaturalHeightsAndCenterTheShorterSide() {
+        val rows = listOf(
+            TxDiagramColumnLayout.RowMetrics(height = 50, firstLineCenter = 12),
+            TxDiagramColumnLayout.RowMetrics(height = 24, firstLineCenter = 12),
+            TxDiagramColumnLayout.RowMetrics(height = 24, firstLineCenter = 12),
         )
-        val first = apply(root)
-        assertEquals(expected, first)
-        assertEquals(expected, body.height)
-        assertEquals(first, apply(root))
-        assertEquals(expected, body.height)
-        // The revealed row is taller than a one-line row, so the
-        // 2-row body is taller than two compact one-line rows, but
-        // still only 2 * that natural height.
-        val compactOneLine = TxDiagramColumnLayout.naturalRowHeights(inputs, width).maxOrNull()!!
-        assertTrue(expected >= 2 * compactOneLine)
-        assertEquals(expected, 2 * TxDiagramColumnLayout.naturalRowHeights(outputs, width).maxOrNull()!!)
+        // as tall as the body: starts at 0
+        assertEquals(listOf(12f, 62f, 86f), diagramArmAnchors(rows, 98))
+        // a taller body centers the stack (integer centering, LinearLayout's)
+        assertEquals(listOf(13f, 63f, 87f), diagramArmAnchors(rows, 101))
+        assertEquals(listOf(22f, 72f, 96f), diagramArmAnchors(rows, 118))
+        assertEquals(emptyList<Float>(), diagramArmAnchors(emptyList(), 100))
+        // never negative, even if the body were short
+        assertEquals(listOf(12f, 62f, 86f), diagramArmAnchors(rows, 10))
     }
 }

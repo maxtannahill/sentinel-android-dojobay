@@ -87,6 +87,67 @@ object ZebraStripedAddress {
     }
 
     /**
+     * #729: [address] split into display lines that break only between
+     * [CHUNK]-character chunks, never inside one, so the stripe stays
+     * readable chunk by chunk across a wrap. Greedy: each line takes
+     * as many whole chunks as [fits] accepts; a single chunk that does
+     * not fit still gets a line of its own (never split, never
+     * dropped). Joining the lines gives back [address] exactly.
+     */
+    fun chunkLines(address: String, fits: (String) -> Boolean): List<String> {
+        if (address.isEmpty()) return emptyList()
+        val lines = ArrayList<String>()
+        val line = StringBuilder()
+        for (chunk in address.chunked(CHUNK)) {
+            if (line.isNotEmpty() && !fits(line.toString() + chunk)) {
+                lines += line.toString()
+                line.setLength(0)
+            }
+            line.append(chunk)
+        }
+        lines += line.toString()
+        return lines
+    }
+
+    /**
+     * #729: [stripe] laid out on [chunkLines] - the striped address
+     * with a line break between the chunk-aligned lines. The breaks
+     * only ever sit between chunks, the stripe spans keep their
+     * characters, and removing the breaks gives back [address]. The
+     * caller speaks the plain [address], never this text.
+     */
+    fun stripeChunkWrapped(
+        address: String,
+        textColor: Int,
+        backgroundColor: Int,
+        fits: (String) -> Boolean,
+    ): CharSequence {
+        val striped = stripe(address, textColor, backgroundColor)
+        val lines = chunkLines(address, fits)
+        if (lines.size <= 1) return striped
+        val text = SpannableStringBuilder(striped)
+        var boundary = address.length
+        for (index in lines.lastIndex downTo 1) {
+            boundary -= lines[index].length
+            text.insert(boundary, LINE_BREAK)
+        }
+        return text
+    }
+
+    fun stripeChunkWrapped(
+        context: Context,
+        address: String,
+        fits: (String) -> Boolean,
+    ): CharSequence = stripeChunkWrapped(
+        address,
+        themeTextColor(context),
+        themeBackgroundColor(context),
+        fits,
+    )
+
+    private const val LINE_BREAK = "\n"
+
+    /**
      * Paint an editable address field. A valid address stripes; a
      * partial, invalid or empty value comes back as the plain string
      * with any leftover stripe spans dropped. The character content

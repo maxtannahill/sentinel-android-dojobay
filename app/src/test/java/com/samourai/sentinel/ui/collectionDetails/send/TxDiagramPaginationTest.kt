@@ -209,16 +209,15 @@ class TxDiagramPaginationTest {
     }
 
     @Test
-    fun diagram_body_height_is_count_times_the_tallest_row_on_a_side() {
-        // 8 one-line input rows beside 3 one-line output rows: the
-        // inputs set the height. A revealed address on the 3-row side
-        // that is still shorter than 8 one-line rows leaves the height
-        // with the inputs; a reveal taller than that grows the card
-        // so the address is not clipped.
+    fun diagram_body_height_is_the_taller_side_natural_total() {
+        // #729: natural row heights - each side needs exactly the sum of
+        // its rows. A taller row (chips) grows its own side only by its
+        // own extra height, never by stretching its neighbours.
         assertEquals(8 * 40, diagramBodyHeight(List(8) { 40 }, List(3) { 40 }))
         assertEquals(8 * 40, diagramBodyHeight(List(8) { 40 }, listOf(40, 80, 40)))
-        assertEquals(3 * 80, diagramBodyHeight(List(2) { 40 }, listOf(40, 80, 40)))
+        assertEquals(160, diagramBodyHeight(List(2) { 40 }, listOf(40, 80, 40)))
         assertEquals(3 * 40, diagramBodyHeight(List(3) { 40 }, List(3) { 40 }))
+        assertEquals(130, diagramBodyHeight(listOf(40, 40), listOf(40, 50, 40)))
         assertEquals(0, diagramBodyHeight(emptyList(), emptyList()))
     }
 }

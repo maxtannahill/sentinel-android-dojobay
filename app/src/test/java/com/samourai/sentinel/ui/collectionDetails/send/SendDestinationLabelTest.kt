@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.samourai.sentinel.core.SentinelState
 import com.samourai.sentinel.data.db.SentinelRoomDb
+import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.data.repository.LabelRepository
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.wallet.segwit.SegwitAddress
@@ -28,12 +29,11 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * #644 slice 2: the label typed beside To is written at the Compose
- * tap, for a typed external destination only. A blank label writes
- * nothing - a compose is never a delete - and a fresh own-collection
- * walk destination must stay unmarked so it still counts as unused
- * when handed out later. The write is what the diagram then reads
- * back through addrLabels().
+ * #644 slice 2: the label typed beside To. #729: it is no longer
+ * written at the Compose tap; it is held for the review and stored
+ * when the transaction is finalized (ComposeLabelFinalizeTest). A
+ * blank label notes nothing - a compose is never a delete - and the
+ * finalize door updates one address entry in place.
  *
  * The Own no-write case is not fixtured here: building a verified
  * Own needs the full fresh-destination walk, far past the two-line
@@ -68,6 +68,9 @@ class SendDestinationLabelTest {
                     single { db.labelEntryDao() }
                     single { db.txEntropyDao() }
                     single { LabelRepository() }
+                    // SentinelState's init posts a collection observer to
+                    // the main looper; the drains below run it.
+                    single { CollectionRepository() }
                 },
             )
         }
@@ -90,32 +93,26 @@ class SendDestinationLabelTest {
     ).bech32AsString
 
     /**
-     * The write runs in viewModelScope on the main dispatcher and
-     * suspends on the DAO's IO. Each round idles the looper so posted
-     * continuations run, then gives the IO leg time to land; the read
-     * itself goes through its own IO hop. Gives up loudly, no bare
-     * sleep-only wait.
+     * Gives any stray write time to land: idle the looper, let the IO
+     * hop run, then read through the store's own IO hop.
      */
-    private fun drainMainUntil(attempts: Int, ready: suspend () -> Boolean) {
-        repeat(attempts) {
-            if (runBlocking { ready() }) return
+    private fun settle() {
+        repeat(3) {
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(100)
         }
-        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
-    fun composeTapWritesTheTypedDestinationLabelTrimmed() {
+    fun composeTapWritesNothingForATypedDestinationLabel() {
         val vm = SendViewModel()
-        val addr = destinationAddress()
-        vm.setDestinationAddress(addr)
+        vm.setDestinationAddress(destinationAddress())
         vm.setDestinationLabel("  Hardware wallet  ")
-        drainMainUntil(attempts = 50) { labels.addrLabels().containsKey(addr) }
-        assertEquals(
-            "Hardware wallet",
-            runBlocking { labels.addrLabels()[addr] },
-        )
+        settle()
+        // #729: the label is held for the review and stored only when
+        // the transaction is finalized (ComposeLabelFinalizeTest)
+        assertTrue(runBlocking { labels.addrLabels().isEmpty() })
+        assertTrue(runBlocking { db.labelEntryDao().getAll(labels.currentNetwork()).isEmpty() })
     }
 
     @Test
@@ -123,7 +120,7 @@ class SendDestinationLabelTest {
         val vm = SendViewModel()
         vm.setDestinationAddress(destinationAddress())
         vm.setDestinationLabel("   ")
-        shadowOf(Looper.getMainLooper()).idle()
+        settle()
         assertTrue(runBlocking { labels.addrLabels().isEmpty() })
     }
 
@@ -131,19 +128,17 @@ class SendDestinationLabelTest {
     fun labelWithoutATypedDestinationWritesNothing() {
         val vm = SendViewModel()
         vm.setDestinationLabel("Hardware wallet")
-        shadowOf(Looper.getMainLooper()).idle()
+        settle()
         assertTrue(runBlocking { labels.addrLabels().isEmpty() })
     }
 
     @Test
-    fun relabelUpdatesTheSameAddressEntryNotANewOne() {
-        val vm = SendViewModel()
+    fun relabelThroughTheFinalizeDoorUpdatesTheSameAddressEntryNotANewOne() {
         val addr = destinationAddress()
-        vm.setDestinationAddress(addr)
-        vm.setDestinationLabel("First")
-        drainMainUntil(attempts = 50) { labels.addrLabels()[addr] == "First" }
-        vm.setDestinationLabel("Second")
-        drainMainUntil(attempts = 50) { labels.addrLabels()[addr] == "Second" }
+        runBlocking {
+            PendingDestinationLabel.write(labels, PendingDestinationLabel.Entry(addr, byteArrayOf(1), "First", false))
+            PendingDestinationLabel.write(labels, PendingDestinationLabel.Entry(addr, byteArrayOf(1), "Second", false))
+        }
         val map = runBlocking { labels.addrLabels() }
         assertEquals(setOf(addr), map.keys)
         assertEquals("Second", map[addr])

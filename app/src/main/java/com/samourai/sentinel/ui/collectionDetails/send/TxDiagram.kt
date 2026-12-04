@@ -43,8 +43,8 @@ internal class TxDiagramOutput(
  * exists. [address] is the raw address the row pays - the
  * destination row's To string verbatim, a change row's resolved
  * script address - or null when the row carries none (inputs,
- * unresolvable scripts). #635: the tap-to-reveal zebra stripe
- * paints this, never the label.
+ * unresolvable scripts). #635/#729: the full-width address panel's
+ * zebra stripe paints this, never the label.
  */
 internal data class TxDiagramRow(
     val kind: Kind,
@@ -62,9 +62,28 @@ internal data class TxDiagramRow(
      * names are painted on the review only.
      */
     val collections: List<String> = emptyList(),
+    /**
+     * #729: true when the payment output is proven to pay one of the
+     * user's own imported collections (any match, even one whose
+     * collection carries no name to show). The row then wears the
+     * self-transfer glyph instead of the external payment arrow.
+     * Always false for input and change rows.
+     */
+    val selfTransfer: Boolean = false,
 ) {
     enum class Kind { INPUT, DESTINATION, CHANGE }
 }
+
+/**
+ * #729: a payment that lands in a Whirlpool account other than
+ * Deposit, pasted or scanned rather than picked. [collections] are
+ * the names of the collections holding that account (blank names
+ * dropped, picked-first order kept), possibly empty.
+ */
+internal data class WhirlpoolAdvisory(
+    val account: WhirlpoolAccount,
+    val collections: List<String>,
+)
 
 internal data class TxDiagram(
     val rows: List<TxDiagramRow>,
@@ -81,6 +100,13 @@ internal data class TxDiagram(
      * says this out loud instead of implying a dropped change.
      */
     val spendsEntirely: Boolean,
+    /**
+     * #729: the non-blocking Whirlpool advisories for the payment, one
+     * per Whirlpool account it pays, in match order. Empty when the
+     * payment pays no Premix, Postmix or Bad Bank account, and always
+     * empty for a destination the own-collection picker chose.
+     */
+    val whirlpoolAdvisories: List<WhirlpoolAdvisory> = emptyList(),
 )
 
 internal fun diagramFor(
@@ -91,9 +117,11 @@ internal fun diagramFor(
     coinLabels: Map<String, String>,
     addressLabels: Map<String, String>,
     ownOutputs: Map<String, List<OwnOutputMatch>> = emptyMap(),
+    destinationFromPicker: Boolean = false,
 ): TxDiagram {
     val destinationScript = scriptForAddress(destinationAddress, params)
     val rows = mutableListOf<TxDiagramRow>()
+    var advisories: List<WhirlpoolAdvisory> = emptyList()
     inputs.forEachIndexed { index, input ->
         rows.add(
             TxDiagramRow(
@@ -122,6 +150,12 @@ internal fun diagramFor(
         } else {
             addressOfScript(output.script, params)
         }
+        // #729: only a payment row is checked against the collections;
+        // change keeps its own treatment.
+        val matches = if (isDestination) ownOutputs[ownScriptKey(output.script)] else null
+        if (isDestination) {
+            advisories = whirlpoolAdvisoriesFor(matches, destinationFromPicker)
+        }
         rows.add(
             TxDiagramRow(
                 kind = if (isDestination) {
@@ -133,13 +167,8 @@ internal fun diagramFor(
                 ordinal = 0,
                 sats = output.sats,
                 address = rowAddress,
-                // #729: only a payment row is named after the
-                // collection it pays; change keeps its own treatment.
-                collections = if (isDestination) {
-                    collectionNamesOf(ownOutputs[ownScriptKey(output.script)])
-                } else {
-                    emptyList()
-                },
+                collections = collectionNamesOf(matches),
+                selfTransfer = !matches.isNullOrEmpty(),
             )
         )
     }
@@ -149,7 +178,33 @@ internal fun diagramFor(
         paymentSats = paymentSats,
         spendsEntirely = outputs.size == 1 &&
             outputs[0].script.contentEquals(destinationScript),
+        whirlpoolAdvisories = advisories,
     )
+}
+
+/**
+ * #729: the Whirlpool advisories for a payment's [matches]: one per
+ * Premix, Postmix or Bad Bank account matched, first-seen order, each
+ * naming the collections that hold it. A Deposit (or any other
+ * account) match and a standalone-address match say nothing.
+ *
+ * [fromPicker] is true when the own-collection picker chose this
+ * destination: the picker only ever walks a collection's receive
+ * account, so it never warns, whatever else holds the address.
+ */
+internal fun whirlpoolAdvisoriesFor(
+    matches: List<OwnOutputMatch>?,
+    fromPicker: Boolean,
+): List<WhirlpoolAdvisory> {
+    if (fromPicker) return emptyList()
+    val byAccount = LinkedHashMap<WhirlpoolAccount, MutableList<OwnOutputMatch>>()
+    for (match in matches.orEmpty()) {
+        val account = WhirlpoolAccount.of(match.account) ?: continue
+        byAccount.getOrPut(account) { mutableListOf() } += match
+    }
+    return byAccount.map { (account, held) ->
+        WhirlpoolAdvisory(account, collectionNamesOf(held))
+    }
 }
 
 /**
@@ -165,30 +220,47 @@ internal fun collectionNamesOf(matches: List<OwnOutputMatch>?): List<String> =
         .distinct()
 
 /**
- * #729: what a payment row is called on the review.
- *
- * - an imported collection, no manual label: the collection name;
- * - a manual label, no collection: the label;
- * - both: the label with the collection beside it, through [both]
- *   (the screen's "Label (Collection)" string);
- * - neither: null, and the screen shows the generic Payment name.
- *
- * Several matching collections (the same key imported twice) are
- * all named, comma-separated, so the review never picks one silently.
+ * #729: what a payment row is called on the review: the user's own
+ * label when there is one, otherwise null and the screen shows the
+ * generic Payment name. Collection names are never folded into the
+ * title; they ride the row as one chip each ([TxDiagramRow.collections]),
+ * so a long label can shorten without hiding which collection is paid.
  */
-internal fun paymentRowName(
-    label: String?,
-    collections: List<String>,
-    both: (label: String, collections: String) -> String,
-): String? {
-    val manual = label?.trim()?.takeIf { it.isNotEmpty() }
-    val owned = collections.joinToString(", ").takeIf { it.isNotEmpty() }
-    return when {
-        manual != null && owned != null -> both(manual, owned)
-        manual != null -> manual
-        else -> owned
-    }
+internal fun paymentRowTitle(label: String?): String? =
+    label?.trim()?.takeIf { it.isNotEmpty() }
+
+/** #729: the decorative marker a diagram row wears in its icon slot. */
+internal enum class TxDiagramGlyph { NONE, PAYMENT, SELF_TRANSFER, CHANGE, FEE }
+
+/**
+ * #729: the marker for [row]: inputs wear none, a payment to one of
+ * the user's own collections wears the self-transfer elbow, any other
+ * payment the straight exit arrow, change its U-turn. The fee row is
+ * not a [TxDiagramRow]; the screen gives it [TxDiagramGlyph.FEE].
+ */
+internal fun glyphOf(row: TxDiagramRow): TxDiagramGlyph = when (row.kind) {
+    TxDiagramRow.Kind.INPUT -> TxDiagramGlyph.NONE
+    TxDiagramRow.Kind.DESTINATION ->
+        if (row.selfTransfer) TxDiagramGlyph.SELF_TRANSFER else TxDiagramGlyph.PAYMENT
+    TxDiagramRow.Kind.CHANGE -> TxDiagramGlyph.CHANGE
 }
+
+/**
+ * #729: who the full-width address panel says the address belongs
+ * to: the row's FULL title (a row shortens a long title to one
+ * ellipsized line, the panel never does), then the collections the
+ * payment pays when it pays our own. The screen appends " address",
+ * and the panel's caption wraps rather than cut it.
+ */
+internal fun addressCaptionSubject(title: String, collections: List<String>): String =
+    rowSpokenName(title, collections)
+
+/**
+ * #729: how TalkBack names a row: its title, then the collections it
+ * pays (the chips are hidden from accessibility, so the row says them).
+ */
+internal fun rowSpokenName(title: String, collections: List<String>): String =
+    if (collections.isEmpty()) title else "$title, ${collections.joinToString(", ")}"
 
 /**
  * The script the composer would pay [address] - the same split as

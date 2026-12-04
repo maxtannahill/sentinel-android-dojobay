@@ -42,6 +42,12 @@ import org.bouncycastle.util.encoders.Hex
  * for a standalone address). The used-address advisory and batching
  * build on these, so they are carried even where the diagram only
  * paints the name.
+ *
+ * [account] is the BIP32 account number of the matching pub (its own
+ * child number, hardened bit cleared), read from the pub's own
+ * serialization, never from the Dojo; null for a standalone address.
+ * The review reads it to say when a payment lands in a Whirlpool
+ * account ([WhirlpoolAccount]).
  */
 internal data class OwnOutputMatch(
     val collectionId: String,
@@ -49,7 +55,28 @@ internal data class OwnOutputMatch(
     val pubKey: String,
     val chain: Int?,
     val index: Int?,
+    val account: Int? = null,
 )
+
+/**
+ * #729: the Whirlpool accounts a payment is not normally sent to.
+ * Premix, Postmix and Bad Bank only receive through Whirlpool's own
+ * transactions, so a payment pasted or scanned into one of them goes
+ * around the mixing path. The numbers are the same account constants
+ * the receive and collection screens refuse (ReceiveFragment,
+ * CollectionDetailsActivity).
+ */
+internal enum class WhirlpoolAccount(val number: Int) {
+    PREMIX(2147483645),
+    POSTMIX(2147483646),
+    BAD_BANK(2147483644);
+
+    companion object {
+        /** The Whirlpool account [account] is, or null for any other (Deposit included). */
+        fun of(account: Int?): WhirlpoolAccount? =
+            if (account == null) null else values().firstOrNull { it.number == account }
+    }
+}
 
 /**
  * #729: how far past a chain's stored counter the scan reaches. The
@@ -70,7 +97,7 @@ internal const val OWN_OUTPUT_GAP = RECEIVE_WALK_CEILING
 internal const val OWN_OUTPUT_MAX_SCAN = 1_000
 
 /** #729: the Whirlpool postmix account, which pays like-typed change. */
-private const val POSTMIX_ACCOUNT = 2147483646
+private val POSTMIX_ACCOUNT = WhirlpoolAccount.POSTMIX.number
 
 /**
  * #729: the indexes scanned on a chain whose stored counter is
@@ -133,6 +160,7 @@ internal fun identifyOwnOutputs(
                         pubKey = pub.pubKey,
                         chain = hit.chain,
                         index = hit.index,
+                        account = hit.account,
                     )
                 }
             }
@@ -141,8 +169,8 @@ internal fun identifyOwnOutputs(
     return found
 }
 
-/** One pub's hit: where on the pub the script sits. */
-private class PubHit(val chain: Int?, val index: Int?)
+/** One pub's hit: where on the pub the script sits, and the pub's account number. */
+private class PubHit(val chain: Int?, val index: Int?, val account: Int? = null)
 
 /**
  * The script shapes present among the targets, so a pub whose type
@@ -218,7 +246,8 @@ private fun matchPub(
         return if (key in targets) mapOf(key to PubHit(null, null)) else emptyMap()
     }
     val account = accountKeyOf(pub.pubKey, params) ?: return emptyMap()
-    val postmix = (account.childNumber.i() and 0x7fffffff) == POSTMIX_ACCOUNT
+    val accountNumber = account.childNumber.i() and 0x7fffffff
+    val postmix = accountNumber == POSTMIX_ACCOUNT
     if (!canProduce(pub.type, postmix, forms)) return emptyMap()
     val hits = HashMap<String, PubHit>()
     for (chain in 0..1) {
@@ -250,7 +279,7 @@ private fun matchPub(
             } ?: continue
             for (shape in shapes) {
                 val key = ownScriptKey(shape(hash))
-                if (key in targets && key !in hits) hits[key] = PubHit(chain, index)
+                if (key in targets && key !in hits) hits[key] = PubHit(chain, index, accountNumber)
             }
             if (hits.size == targets.size) return hits
         }

@@ -26,8 +26,10 @@ import com.invertedx.hummingbird.QRScanner
 import com.samourai.sentinel.R
 import com.samourai.sentinel.api.ApiService
 import com.samourai.sentinel.core.SentinelState
+import com.samourai.sentinel.data.repository.LabelRepository
 import com.samourai.sentinel.databinding.LayoutBroadcastBottomSheetBinding
 import com.samourai.sentinel.ui.SentinelActivity
+import com.samourai.sentinel.ui.collectionDetails.send.PendingDestinationLabel
 import com.samourai.sentinel.ui.utils.AndroidUtil
 import com.samourai.sentinel.ui.utils.PermissionResult
 import com.samourai.sentinel.ui.utils.permissionResultOf
@@ -38,6 +40,7 @@ import com.samourai.sentinel.ui.views.acquireHideUntrustedOverlays
 import com.samourai.sentinel.ui.views.refuseObscuredTouches
 import com.samourai.sentinel.util.ImportLimits
 import com.samourai.sentinel.util.ImportTooLargeException
+import com.samourai.sentinel.util.dataBaseScope
 import com.samourai.wallet.psbt.PSBT
 import com.sparrowwallet.hummingbird.registry.CryptoPSBT
 import com.sparrowwallet.hummingbird.registry.RegistryType
@@ -101,6 +104,12 @@ class BroadcastTx : SentinelActivity() {
 
     private val model: BroadcastVm by viewModels()
     private var hash = ""
+
+    // #729: what the validated transaction pays, kept next to [hash] so
+    // a successful broadcast can store the label typed for its payee.
+    @Volatile
+    private var outputScripts: List<ByteArray> = emptyList()
+    private val labelRepository: LabelRepository by inject(LabelRepository::class.java)
     private lateinit var binding: LayoutBroadcastBottomSheetBinding
 
     // #247/#232: the shared scan-gate state, same names as the #245
@@ -210,6 +219,13 @@ class BroadcastTx : SentinelActivity() {
                     showLoading(false)
                     if (it == null) {
                         onBroadcastSuccess?.invoke(hash)
+                        // #729 (#644 follow-up): the node accepted the
+                        // transaction - the one point a compose label is
+                        // finalized. Written only when this transaction
+                        // pays the address the open review labelled.
+                        PendingDestinationLabel.commitOnBroadcast(
+                            outputScripts, dataBaseScope, labelRepository,
+                        )
                         val bottomSheet = SuccessfulBottomSheet.newInstance("Broadcast Successful", hash)
                         bottomSheet.show(supportFragmentManager, bottomSheet.tag)
                         binding.hexTextView.text = ""
@@ -269,6 +285,7 @@ class BroadcastTx : SentinelActivity() {
         try {
             val transaction = Transaction(SentinelState.getNetworkParam(), decoded)
             hash = transaction.hashAsString
+            outputScripts = transaction.outputs.map { it.scriptBytes }
             withContext(Dispatchers.Main) {
                 disableAllButtons(true)
                 binding.hexTextView.text = hex

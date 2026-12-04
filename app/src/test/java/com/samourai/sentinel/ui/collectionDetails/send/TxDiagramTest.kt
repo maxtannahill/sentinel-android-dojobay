@@ -236,20 +236,174 @@ class TxDiagramTest {
     }
 
     @Test
-    fun `#729 payment row naming follows the four rules`() {
-        val both: (String, String) -> String = { label, collections -> "$label ($collections)" }
-        // collection only: the collection name instead of Payment
-        assertEquals("Savings", paymentRowName(null, listOf("Savings"), both))
-        assertEquals("Savings", paymentRowName("   ", listOf("Savings"), both))
-        // manual label only: the label instead of Payment
-        assertEquals("Rent", paymentRowName("Rent", emptyList(), both))
-        // both: Label (Collection)
-        assertEquals("Rent (Savings)", paymentRowName("Rent", listOf("Savings"), both))
-        // several collections are all named, never one picked silently
-        assertEquals("Rent (Savings, Desktop)", paymentRowName(" Rent ", listOf("Savings", "Desktop"), both))
-        assertEquals("Savings, Desktop", paymentRowName(null, listOf("Savings", "Desktop"), both))
-        // neither: null, the screen says Payment
-        assertNull(paymentRowName(null, emptyList(), both))
-        assertNull(paymentRowName("", emptyList(), both))
+    fun `#729 the payment title is the manual label or the generic name, never the collections`() {
+        // The collections ride the row as chips; the title is the label alone.
+        assertEquals("Rent", paymentRowTitle("Rent"))
+        assertEquals("Rent", paymentRowTitle("  Rent "))
+        assertNull(paymentRowTitle(null))
+        assertNull(paymentRowTitle("   "))
+    }
+
+    @Test
+    fun `#729 glyph per row kind - self-transfer only for an own payment`() {
+        fun row(kind: TxDiagramRow.Kind, self: Boolean = false) =
+            TxDiagramRow(kind = kind, label = null, ordinal = 0, sats = 1L, selfTransfer = self)
+        assertEquals(TxDiagramGlyph.NONE, glyphOf(row(TxDiagramRow.Kind.INPUT)))
+        assertEquals(TxDiagramGlyph.PAYMENT, glyphOf(row(TxDiagramRow.Kind.DESTINATION)))
+        assertEquals(TxDiagramGlyph.SELF_TRANSFER, glyphOf(row(TxDiagramRow.Kind.DESTINATION, self = true)))
+        assertEquals(TxDiagramGlyph.CHANGE, glyphOf(row(TxDiagramRow.Kind.CHANGE)))
+        // selfTransfer on a change row (never built that way) still reads as change
+        assertEquals(TxDiagramGlyph.CHANGE, glyphOf(row(TxDiagramRow.Kind.CHANGE, self = true)))
+    }
+
+    @Test
+    fun `#729 an own payment is a self-transfer even when its collection has no name`() {
+        val destination = addressOf(destinationKey)
+        val change = addressOf(changeKey)
+        val diagram = diagramFor(
+            inputs = listOf(TxDiagramInput(outpoint = "tx-a:0", sats = 20_000L)),
+            outputs = listOf(
+                TxDiagramOutput(scriptOf(destination), 12_000L),
+                TxDiagramOutput(scriptOf(change), 1_700L),
+            ),
+            destinationAddress = destination,
+            params = params,
+            coinLabels = emptyMap(),
+            addressLabels = emptyMap(),
+            ownOutputs = mapOf(
+                ownScriptKey(scriptOf(destination)) to listOf(match("a", "  ")),
+                ownScriptKey(scriptOf(change)) to listOf(match("b", "Spending")),
+            ),
+        )
+        val payment = diagram.rows[1]
+        assertTrue(payment.selfTransfer)
+        assertEquals(emptyList<String>(), payment.collections)
+        // change is never a self-transfer, even when its script is ours
+        assertFalse(diagram.rows[2].selfTransfer)
+        assertFalse(diagram.rows[0].selfTransfer)
+    }
+
+    @Test
+    fun `#729 an outside payment is not a self-transfer`() {
+        val destination = addressOf(destinationKey)
+        val diagram = diagramFor(
+            inputs = listOf(TxDiagramInput(outpoint = "tx-a:0", sats = 10_000L)),
+            outputs = listOf(TxDiagramOutput(scriptOf(destination), 9_900L)),
+            destinationAddress = destination,
+            params = params,
+            coinLabels = emptyMap(),
+            addressLabels = emptyMap(),
+        )
+        assertFalse(diagram.rows[1].selfTransfer)
+        assertEquals(TxDiagramGlyph.PAYMENT, glyphOf(diagram.rows[1]))
+    }
+
+    @Test
+    fun `#729 the address caption carries the full row title, then the collections`() {
+        assertEquals(
+            "March DCA savings, Desktop, Hardware signer",
+            addressCaptionSubject("March DCA savings", listOf("Desktop", "Hardware signer")),
+        )
+        assertEquals("Payment, Desktop", addressCaptionSubject("Payment", listOf("Desktop")))
+        // a long title is carried whole, never shortened
+        val long = "Quarterly consolidation of the small deposits from the old cold storage wallet"
+        assertEquals(long, addressCaptionSubject(long, emptyList()))
+        assertEquals("$long, Desktop", addressCaptionSubject(long, listOf("Desktop")))
+        assertEquals("Payment", addressCaptionSubject("Payment", emptyList()))
+        assertEquals("Landlord", addressCaptionSubject("Landlord", emptyList()))
+        assertEquals("Change", addressCaptionSubject("Change", emptyList()))
+    }
+
+    @Test
+    fun `#729 the spoken row name carries the collections the chips show`() {
+        assertEquals("Payment", rowSpokenName("Payment", emptyList()))
+        assertEquals("Rent, Desktop", rowSpokenName("Rent", listOf("Desktop")))
+        assertEquals("Rent, Desktop, Hardware signer", rowSpokenName("Rent", listOf("Desktop", "Hardware signer")))
+    }
+
+    private fun whirlpoolMatch(id: String, label: String, account: Int?) =
+        OwnOutputMatch(collectionId = id, collectionLabel = label, pubKey = "pub-$id", chain = 0, index = 0, account = account)
+
+    @Test
+    fun `#729 Whirlpool accounts classify by their account numbers only`() {
+        assertEquals(WhirlpoolAccount.PREMIX, WhirlpoolAccount.of(2147483645))
+        assertEquals(WhirlpoolAccount.POSTMIX, WhirlpoolAccount.of(2147483646))
+        assertEquals(WhirlpoolAccount.BAD_BANK, WhirlpoolAccount.of(2147483644))
+        assertNull(WhirlpoolAccount.of(0))
+        assertNull(WhirlpoolAccount.of(1))
+        assertNull(WhirlpoolAccount.of(2147483647))
+        assertNull(WhirlpoolAccount.of(2147483643))
+        assertNull(WhirlpoolAccount.of(null))
+    }
+
+    @Test
+    fun `#729 the Whirlpool advisory fires for Premix, Postmix and Bad Bank, never Deposit`() {
+        for (account in WhirlpoolAccount.values()) {
+            assertEquals(
+                listOf(WhirlpoolAdvisory(account, listOf("Desktop Hardware signer"))),
+                whirlpoolAdvisoriesFor(listOf(whirlpoolMatch("a", "Desktop Hardware signer", account.number)), fromPicker = false),
+            )
+        }
+        // Deposit (account 0), a standalone address (null) and no match say nothing.
+        assertEquals(emptyList<WhirlpoolAdvisory>(), whirlpoolAdvisoriesFor(listOf(whirlpoolMatch("a", "Desktop", 0)), false))
+        assertEquals(emptyList<WhirlpoolAdvisory>(), whirlpoolAdvisoriesFor(listOf(whirlpoolMatch("a", "Desktop", null)), false))
+        assertEquals(emptyList<WhirlpoolAdvisory>(), whirlpoolAdvisoriesFor(null, false))
+        assertEquals(emptyList<WhirlpoolAdvisory>(), whirlpoolAdvisoriesFor(emptyList(), false))
+    }
+
+    @Test
+    fun `#729 the Whirlpool advisory never fires for a picked destination`() {
+        for (account in WhirlpoolAccount.values()) {
+            assertEquals(
+                emptyList<WhirlpoolAdvisory>(),
+                whirlpoolAdvisoriesFor(listOf(whirlpoolMatch("a", "Desktop", account.number)), fromPicker = true),
+            )
+        }
+    }
+
+    @Test
+    fun `#729 the Whirlpool advisory groups collections per account, in match order`() {
+        val postmix = WhirlpoolAccount.POSTMIX.number
+        val advisories = whirlpoolAdvisoriesFor(
+            listOf(
+                whirlpoolMatch("phone", "Phone", postmix),
+                whirlpoolMatch("deposit", "Spending", 0),
+                whirlpoolMatch("desktop", "Desktop", postmix),
+                whirlpoolMatch("old", "  ", WhirlpoolAccount.BAD_BANK.number),
+            ),
+            fromPicker = false,
+        )
+        assertEquals(
+            listOf(
+                WhirlpoolAdvisory(WhirlpoolAccount.POSTMIX, listOf("Phone", "Desktop")),
+                WhirlpoolAdvisory(WhirlpoolAccount.BAD_BANK, emptyList()),
+            ),
+            advisories,
+        )
+    }
+
+    @Test
+    fun `#729 the diagram carries the advisory for a pasted payment and drops it for a picked one`() {
+        val destination = addressOf(destinationKey)
+        fun build(fromPicker: Boolean) = diagramFor(
+            inputs = listOf(TxDiagramInput(outpoint = "tx-a:0", sats = 20_000L)),
+            outputs = listOf(TxDiagramOutput(scriptOf(destination), 12_000L)),
+            destinationAddress = destination,
+            params = params,
+            coinLabels = emptyMap(),
+            addressLabels = emptyMap(),
+            ownOutputs = mapOf(
+                ownScriptKey(scriptOf(destination)) to
+                    listOf(whirlpoolMatch("a", "Desktop Hardware signer", WhirlpoolAccount.POSTMIX.number)),
+            ),
+            destinationFromPicker = fromPicker,
+        )
+        assertEquals(
+            listOf(WhirlpoolAdvisory(WhirlpoolAccount.POSTMIX, listOf("Desktop Hardware signer"))),
+            build(fromPicker = false).whirlpoolAdvisories,
+        )
+        assertEquals(emptyList<WhirlpoolAdvisory>(), build(fromPicker = true).whirlpoolAdvisories)
+        // the row is a self-transfer either way
+        assertTrue(build(fromPicker = true).rows[1].selfTransfer)
     }
 }

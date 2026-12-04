@@ -11,7 +11,6 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
-import android.util.TypedValue
 import android.view.Choreographer
 import android.view.LayoutInflater
 import android.view.View
@@ -20,7 +19,6 @@ import android.view.View.VISIBLE
 import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
@@ -44,6 +42,7 @@ import com.samourai.sentinel.data.PubKeyModel
 import com.samourai.sentinel.data.repository.ExchangeRateRepository
 import com.samourai.sentinel.data.repository.FeeRepository
 import com.samourai.sentinel.data.repository.collapsedNormalPerVb
+import com.samourai.sentinel.databinding.FragmentBroadcastTxBinding
 import com.samourai.sentinel.databinding.FragmentSpendBinding
 import com.samourai.sentinel.send.SuggestedFee
 import com.samourai.sentinel.ui.SentinelActivity
@@ -521,10 +520,14 @@ class SendFragment : Fragment() {
 
     /** #706: the Compose-tap work - makeTx, then the diagram build. */
     private fun composeTap() {
-        // #644: the label typed beside To is written at compose.
-        // Only a typed external destination is labelled - a fresh
-        // own-collection walk address must never be marked as
-        // handed out. A blank label writes nothing.
+        // #644: the label typed beside To is noted at compose, for a
+        // typed external destination and (#729) for a verified
+        // own-collection pick alike, but only held for the review: it
+        // is written when a transaction paying that address is
+        // broadcast, so backing out of the review stores nothing. An
+        // own pick's label is stored so the fresh-address walk does
+        // not count it, so it never marks the receive address as
+        // handed out. A blank label notes nothing.
         viewModel.setDestinationLabel(
             fragmentSpendBinding.destinationLabelEditText.text?.toString().orEmpty()
         )
@@ -1536,11 +1539,15 @@ class SendFragment : Fragment() {
      * card above the QR. The pure builder classifies the rows; the
      * pure pagination splits them at Sparrow's caps (8 inputs / 6
      * outputs) with one aggregate per overflowing side. The fee rides
-     * the outputs side as its own last branch, Sparrow's shape. The
-     * two columns and the canvas share one height, and each side lays
-     * its own real rows in equal vertical bands, so a lone row still
-     * centers mid-card and an odd-count side gets a straight middle
-     * arm.
+     * the outputs side as its own last branch, Sparrow's shape.
+     *
+     * #729: every row keeps its natural height (a payment to the
+     * user's own collections grows by its chips), the shorter side is
+     * centered, and each arm lands on its row's first line. A payment
+     * to one of the user's own collections wears the self-transfer
+     * glyph and one chip per collection; any other payment keeps the
+     * straight arrow. Tapping a row with an address opens it in the
+     * one full-width panel under the diagram (TxDiagramAddressPanel).
      *
      * QA #666: row values follow the wallet's display selection
      * (BTC / sats / masked), street mode masking everything - the
@@ -1560,6 +1567,8 @@ class SendFragment : Fragment() {
         val outputsColumn = sheet.txDiagramOutputs
         val links = sheet.txDiagramLinks
         val footer = sheet.txDiagramFooter
+        val panel = addressPanelFor(sheet)
+        panel.reset()
         inputsColumn.removeAllViews()
         outputsColumn.removeAllViews()
         footer.visibility = View.GONE
@@ -1582,7 +1591,10 @@ class SendFragment : Fragment() {
             val value = satsText(row.sats)
             spoken += "$name $value"
             inputsColumn.addView(
-                diagramRow(ctx, inputsColumn, name, value, zebra, index % 2 == 1)
+                diagramRow(
+                    inputsColumn,
+                    TxDiagramRowSpec(name, value, zebra.takeIf { index % 2 == 1 }, TxDiagramGlyph.NONE),
+                )
             )
         }
         if (page.inputs.moreCount > 0) {
@@ -1591,8 +1603,11 @@ class SendFragment : Fragment() {
             spoken += "$name $value"
             inputsColumn.addView(
                 diagramRow(
-                    ctx, inputsColumn, name, value, zebra,
-                    page.inputs.rows.size % 2 == 1,
+                    inputsColumn,
+                    TxDiagramRowSpec(
+                        name, value, zebra.takeIf { page.inputs.rows.size % 2 == 1 },
+                        TxDiagramGlyph.NONE,
+                    ),
                 )
             )
         }
@@ -1600,22 +1615,35 @@ class SendFragment : Fragment() {
         page.outputs.rows.forEachIndexed { index, row ->
             val name = rowDisplayName(ctx, row)
             val value = satsText(row.sats)
-            spoken += "$name $value"
-            outputsColumn.addView(
-                diagramRow(
-                    ctx, outputsColumn, name, value, zebra, index % 2 == 1,
-                    address = row.address,
-                    // #699: every real output row carries its own marker - a
-                    // payment leaves the wallet, change comes home.
-                    iconRes = when (row.kind) {
-                        TxDiagramRow.Kind.CHANGE ->
-                            R.drawable.ic_tx_change_24dp
-                        TxDiagramRow.Kind.DESTINATION ->
-                            R.drawable.ic_tx_payment_24dp
-                        else -> null
-                    },
+            // #729: the collection names are said with the row - the
+            // chips are hidden from TalkBack, the row names them.
+            val said = rowSpokenName(name, row.collections)
+            spoken += "$said $value"
+            val glyph = glyphOf(row)
+            val caption = row.address?.let {
+                ctx.getString(
+                    R.string.send_tx_diagram_address_caption,
+                    addressCaptionSubject(name, row.collections),
                 )
+            }
+            val view = diagramRow(
+                outputsColumn,
+                TxDiagramRowSpec(
+                    name = name,
+                    value = value,
+                    tint = zebra.takeIf { index % 2 == 1 },
+                    // #699: every real output row carries its own marker.
+                    glyph = glyph,
+                    chips = row.collections,
+                    address = row.address,
+                    caption = caption,
+                    spoken = "$said $value",
+                ),
             )
+            outputsColumn.addView(view)
+            if (row.address != null && caption != null) {
+                panel.register(index, view, row.address, caption, glyph)
+            }
         }
         if (page.outputs.moreCount > 0) {
             val name = ctx.getString(R.string.send_tx_diagram_more, page.outputs.moreCount)
@@ -1623,8 +1651,11 @@ class SendFragment : Fragment() {
             spoken += "$name $value"
             outputsColumn.addView(
                 diagramRow(
-                    ctx, outputsColumn, name, value, zebra,
-                    page.outputs.rows.size % 2 == 1,
+                    outputsColumn,
+                    TxDiagramRowSpec(
+                        name, value, zebra.takeIf { page.outputs.rows.size % 2 == 1 },
+                        TxDiagramGlyph.NONE,
+                    ),
                 )
             )
         }
@@ -1636,20 +1667,16 @@ class SendFragment : Fragment() {
             // strictly above 10% of the payment - the same tint slot
             // as the zebra stripes, warning color instead.
             diagramRow(
-                ctx, outputsColumn, feeName, feeValue, amber, page.feeIsHigh,
-                iconRes = R.drawable.ic_tx_fee_24dp,
+                outputsColumn,
+                TxDiagramRowSpec(feeName, feeValue, amber.takeIf { page.feeIsHigh }, TxDiagramGlyph.FEE),
             )
         )
 
-        // #701: each side keeps only its real rows. The two columns
-        // and the links canvas share the taller side's height, and
-        // every real row on a side sits in an equal vertical band, so
-        // row k of m is centered at (k + 0.5) / m - the same geometry
-        // TxDiagramLinks already paints. An odd-count side (3 outputs
-        // beside 8 inputs) gets a straight middle arm. The fee is
-        // the last output slot; highlight it while the high-fee
-        // warning fires. The dot radius stays the size encoding
-        // either way.
+        // #729: each side keeps its real rows at their natural heights;
+        // the arms land on the rows' first lines once the columns are
+        // measured (layoutDiagramColumns). The fee is the last output
+        // slot; highlight it while the high-fee warning fires. The dot
+        // radius stays the size encoding either way.
         val slots = linkSlotsFor(page)
         links.setSlots(
             slots.inputs,
@@ -1660,101 +1687,71 @@ class SendFragment : Fragment() {
         layoutDiagramColumns()
 
         // #644 slice 3: the footer carries the card's closing notes -
-        // the high-fee warning and the no-change line, newline-joined
-        // when both fire. Amber while the warning fires, zebra grey
-        // otherwise; every sentence joins spoken for TalkBack.
+        // the high-fee warning, (#729) the Whirlpool advisory, and the
+        // no-change line, newline-joined. Amber while a warning fires,
+        // zebra grey otherwise; every sentence joins spoken for
+        // TalkBack. Non-blocking: the review still opens and exports.
         val footerLines = mutableListOf<String>()
         if (page.feeIsHigh) {
             footerLines += ctx.getString(R.string.send_tx_diagram_fee_high)
         }
+        diagram.whirlpoolAdvisories.forEach { footerLines += whirlpoolAdvisoryText(ctx, it) }
         if (page.spendsEntirely) {
             footerLines += ctx.getString(R.string.send_tx_diagram_no_change)
         }
         footerLines.forEach { spoken += it }
         if (footerLines.isNotEmpty()) {
             footer.text = footerLines.joinToString("\n")
-            footer.setTextColor(if (page.feeIsHigh) amber else zebra)
+            val warning = page.feeIsHigh || diagram.whirlpoolAdvisories.isNotEmpty()
+            footer.setTextColor(if (warning) amber else zebra)
             footer.visibility = View.VISIBLE
         }
         sheet.txDiagramCard.contentDescription = spoken.joinToString(", ")
     }
 
     /**
-     * One painted row. [iconRes] rides the leading icon slot - the
-     * change marker or the fee hand. QA #666 item 3: null leaves the
-     * slot INVISIBLE - the 16dp stays reserved, so every row shares
-     * one geometry.
+     * #729: the address panel bound to the current view's sheet. A new
+     * view (after onDestroyView) gets a new panel; the old one held the
+     * old views.
      */
-    private fun diagramRow(
-        ctx: Context,
-        container: ViewGroup,
-        name: String,
-        value: String,
-        zebra: Int,
-        tinted: Boolean,
-        iconRes: Int? = null,
-        address: String? = null,
-    ): View {
+    private var txDiagramAddressPanel: TxDiagramAddressPanel? = null
+    private var txDiagramAddressPanelHost: View? = null
+
+    private fun addressPanelFor(sheet: FragmentBroadcastTxBinding): TxDiagramAddressPanel {
+        val current = txDiagramAddressPanel
+        if (current != null && txDiagramAddressPanelHost === sheet.txDiagramAddressPanel) {
+            return current
+        }
+        return TxDiagramAddressPanel(
+            panel = sheet.txDiagramAddressPanel,
+            icon = sheet.txDiagramAddressPanelIcon,
+            caption = sheet.txDiagramAddressPanelCaption,
+            addressView = sheet.txDiagramAddressPanelAddress,
+            hiddenText = { caption -> getString(R.string.send_tx_diagram_address_hidden, caption) },
+        ).also {
+            txDiagramAddressPanel = it
+            txDiagramAddressPanelHost = sheet.txDiagramAddressPanel
+        }
+    }
+
+    /** #729: one painted row, bound from [spec]. */
+    private fun diagramRow(container: ViewGroup, spec: TxDiagramRowSpec): View {
         val view = layoutInflater.inflate(R.layout.item_tx_diagram_row, container, false)
-        view.findViewById<TextView>(R.id.txDiagramRowName).text = name
-        view.findViewById<TextView>(R.id.txDiagramRowValue).text = value
-        if (tinted) {
-            view.findViewById<TextView>(R.id.txDiagramRowName).setTextColor(zebra)
-            view.findViewById<TextView>(R.id.txDiagramRowValue).setTextColor(zebra)
-        }
-        if (iconRes != null) {
-            val icon = view.findViewById<ImageView>(R.id.txDiagramRowIcon)
-            icon.visibility = View.VISIBLE
-            icon.setImageDrawable(ContextCompat.getDrawable(ctx, iconRes))
-        }
-        // #635: the tap-to-reveal zebra line - gone until the row's
-        // own tap flips it, tap toggles both ways. Street mode does
-        // not force this closed: the tap is explicit intent, the same
-        // gesture the user unmasks balances with. The spans only
-        // recolor, so the spoken string is the true plain address;
-        // announceForAccessibility says it aloud when it opens.
-        val reveal = view.findViewById<TextView>(R.id.txDiagramRowAddress)
-        if (address == null) {
-            reveal.visibility = View.GONE
-        } else {
-            reveal.text = ZebraStripedAddress.stripe(ctx, address)
-            view.setOnClickListener {
-                val opening = reveal.visibility != View.VISIBLE
-                reveal.visibility = if (opening) View.VISIBLE else View.GONE
-                if (opening) reveal.announceForAccessibility(address)
-                // Re-band both columns so a revealed address can grow
-                // the card instead of clipping, and the arms stay on
-                // the new (k + 0.5) / m centers.
-                layoutDiagramColumns()
-            }
-            // a ripple so the row reads as tappable, not accidental
-            val ripple = TypedValue()
-            ctx.theme.resolveAttribute(
-                android.R.attr.selectableItemBackground, ripple, true
-            )
-            if (ripple.resourceId != 0) {
-                view.background =
-                    ContextCompat.getDrawable(ctx, ripple.resourceId)
-            }
-        }
+        bindTxDiagramRow(view, spec)
         return view
     }
 
     /**
-     * #701: share one exact, compact height across the two side
-     * columns and the links canvas, then give every real row an equal
-     * vertical band (layout_height 0dp, weight 1, gravity
-     * center_vertical) so its center is at (k + 0.5) / m of that
-     * height. The body is sized to the taller side's natural
-     * wrap_content height, never to the ScrollView viewport - a
-     * minimumHeight plus match_parent columns grew the card until
-     * the PSBT QR was pushed off the first screen.
+     * #701/#729: share one exact, compact height across the two side
+     * columns and the links canvas - the taller side's natural total -
+     * with every row at its natural height and the shorter side
+     * centered, then hand the rows' first-line centers to the links
+     * canvas. The body is never sized to the ScrollView viewport - a
+     * minimumHeight plus match_parent columns grew the card until the
+     * PSBT QR was pushed off the first screen.
      *
-     * A tap-to-reveal address remasures natural row heights and, if
-     * it needs more than its band, raises that exact height so the
-     * line is not clipped. Before the first layout (width still 0)
-     * the taller-by-count side stays wrap_content and the shorter
-     * side stretches to it, then this runs again on post.
+     * Before the first layout (width still 0) both columns wrap their
+     * rows and the arms use equal bands, then this runs again on post.
      */
     private var diagramColumnLayoutPosted = false
 
@@ -1771,7 +1768,10 @@ class SendFragment : Fragment() {
         val links = sheet.txDiagramLinks
         val columnWidth = diagramColumnWidthPx(body, links)
         if (columnWidth <= 0) {
-            layoutDiagramColumnsHeuristic(inputs, outputs)
+            TxDiagramColumnLayout.reset(body)
+            TxDiagramColumnLayout.wrapColumn(inputs)
+            TxDiagramColumnLayout.wrapColumn(outputs)
+            links.clearAnchors()
             if (!diagramColumnLayoutPosted) {
                 diagramColumnLayoutPosted = true
                 body.post {
@@ -1791,32 +1791,6 @@ class SendFragment : Fragment() {
         TxDiagramColumnLayout.apply(body, inputs, outputs, links, columnWidth)
     }
 
-    /**
-     * First-layout fallback: the taller-by-count side wraps to its
-     * rows, the shorter side (and the links canvas) match that
-     * height. Equal counts both wrap, so the host cannot collapse
-     * to 0dp.
-     */
-    private fun layoutDiagramColumnsHeuristic(
-        inputs: LinearLayout,
-        outputs: LinearLayout,
-    ) {
-        when {
-            inputs.childCount > outputs.childCount -> {
-                TxDiagramColumnLayout.wrapColumn(inputs)
-                TxDiagramColumnLayout.stretchColumn(outputs)
-            }
-            outputs.childCount > inputs.childCount -> {
-                TxDiagramColumnLayout.wrapColumn(outputs)
-                TxDiagramColumnLayout.stretchColumn(inputs)
-            }
-            else -> {
-                TxDiagramColumnLayout.wrapColumn(inputs)
-                TxDiagramColumnLayout.wrapColumn(outputs)
-            }
-        }
-    }
-
     private fun diagramColumnWidthPx(body: LinearLayout, links: View): Int {
         val bodyWidth = body.width - body.paddingStart - body.paddingEnd
         if (bodyWidth <= 0) return 0
@@ -1831,13 +1805,10 @@ class SendFragment : Fragment() {
     private fun rowDisplayName(ctx: Context, row: TxDiagramRow): String = when (row.kind) {
         TxDiagramRow.Kind.INPUT ->
             row.label ?: ctx.getString(R.string.send_tx_diagram_input, row.ordinal)
-        // #729: an imported collection's name, the manual label, or
-        // both as "Label (Collection)"; the generic name only when
-        // the payment carries neither.
+        // #729: the manual label, or the generic Payment name. The
+        // collections it pays ride the row as chips, never the title.
         TxDiagramRow.Kind.DESTINATION ->
-            paymentRowName(row.label, row.collections) { label, collections ->
-                ctx.getString(R.string.send_tx_diagram_payment_label_collection, label, collections)
-            } ?: ctx.getString(R.string.send_tx_diagram_payment)
+            paymentRowTitle(row.label) ?: ctx.getString(R.string.send_tx_diagram_payment)
         TxDiagramRow.Kind.CHANGE ->
             row.label ?: ctx.getString(R.string.send_tx_diagram_change)
     }

@@ -3,6 +3,9 @@ package com.samourai.sentinel.ui.collectionDetails.send
 import android.app.Application
 import android.os.Looper
 import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ApplicationProvider
 import com.samourai.sentinel.R
 import com.samourai.sentinel.api.ApiService
@@ -37,6 +40,7 @@ import org.bitcoinj.core.TransactionOutput
 import org.bitcoinj.crypto.ChildNumber
 import org.bitcoinj.crypto.HDKeyDerivation
 import org.bouncycastle.util.encoders.Hex
+import org.junit.After
 import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -71,6 +75,28 @@ class TxDiagramOwnCollectionTest {
     private lateinit var params: NetworkParameters
     private lateinit var spending: Account
     private lateinit var savings: Account
+
+    /**
+     * Every ViewModel here is cleared after its test: SendViewModel
+     * observes the process-wide sync bus until onCleared, so an
+     * uncleared one (and everything it holds) outlives the test.
+     */
+    private val viewModels = ViewModelStore()
+    private var viewModelCount = 0
+
+    private fun sendViewModel(): SendViewModel =
+        ViewModelProvider(
+            viewModels,
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = SendViewModel() as T
+            },
+        )["send-${viewModelCount++}", SendViewModel::class.java]
+
+    @After
+    fun tearDown() {
+        viewModels.clear()
+    }
 
     @Before
     fun setUp() {
@@ -117,14 +143,11 @@ class TxDiagramOwnCollectionTest {
         val payment = diagram.rows.single { it.kind == TxDiagramRow.Kind.DESTINATION }
         assertEquals("Rent", payment.label)
         assertEquals(listOf("Savings"), payment.collections)
-        // through the screen's own string resource, as the row paints it
-        val ctx = ApplicationProvider.getApplicationContext<Application>()
-        assertEquals(
-            "Rent (Savings)",
-            paymentRowName(payment.label, payment.collections) { l, c ->
-                ctx.getString(R.string.send_tx_diagram_payment_label_collection, l, c)
-            },
-        )
+        // #729: the title is the label alone; the collection is a chip
+        // and a self-transfer, never folded into the title.
+        assertEquals("Rent", paymentRowTitle(payment.label))
+        assertTrue(payment.selfTransfer)
+        assertTrue(payment.collections.none { it in paymentRowTitle(payment.label)!! })
     }
 
     @Test
@@ -189,7 +212,7 @@ class TxDiagramOwnCollectionTest {
         // A pub never scanned before in this process, and an address it
         // does not hold, so the warm-up walks both chains' whole window.
         val fresh = Account(params, seedByte = 77, receive = 0, change = 0)
-        val vm = SendViewModel()
+        val vm = sendViewModel()
         vm.ownOutputCollections = { listOf(collection("fresh", "Fresh", fresh.pub)) }
         val before = OwnKeyHashCache.shared.size()
         vm.setDestinationAddress(outside)
@@ -204,6 +227,84 @@ class TxDiagramOwnCollectionTest {
         Thread.sleep(300)
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(before + 2 * OWN_OUTPUT_GAP, OwnKeyHashCache.shared.size())
+    }
+
+    // --- #729: the Whirlpool non-Deposit advisory, end to end ---
+
+    /** One paired wallet: Deposit plus the three Whirlpool accounts, all from one seed. */
+    private fun pairedWallet(name: String, seedByte: Int): Pair<PubKeyCollection, Map<WhirlpoolAccount?, Account>> {
+        val accounts = mapOf<WhirlpoolAccount?, Account>(
+            null to Account(params, seedByte, receive = 3, change = 1),
+            WhirlpoolAccount.PREMIX to Account(params, seedByte, receive = 3, change = 1, account = WhirlpoolAccount.PREMIX.number),
+            WhirlpoolAccount.POSTMIX to Account(params, seedByte, receive = 3, change = 1, account = WhirlpoolAccount.POSTMIX.number),
+            WhirlpoolAccount.BAD_BANK to Account(params, seedByte, receive = 3, change = 1, account = WhirlpoolAccount.BAD_BANK.number),
+        )
+        val pubs = accounts.values.map { it.pub }.toTypedArray()
+        return collection(name, name, *pubs) to accounts
+    }
+
+    @Test
+    fun `a pasted Premix, Postmix or Bad Bank address raises the Whirlpool advisory`() {
+        val (wallet, accounts) = pairedWallet("Desktop Hardware signer", seedByte = 41)
+        for (account in WhirlpoolAccount.values()) {
+            val destination = accounts.getValue(account).receiveAt(2)
+            val diagram = review(destination, collections = listOf(collection("spend", "Spending", spending.pub), wallet))
+            assertEquals(
+                "$account",
+                listOf(WhirlpoolAdvisory(account, listOf("Desktop Hardware signer"))),
+                diagram.whirlpoolAdvisories,
+            )
+            val payment = diagram.rows.single { it.kind == TxDiagramRow.Kind.DESTINATION }
+            assertTrue(payment.selfTransfer)
+            assertEquals(listOf("Desktop Hardware signer"), payment.collections)
+        }
+    }
+
+    @Test
+    fun `the Whirlpool advisory says the account and the collection`() {
+        val ctx = ApplicationProvider.getApplicationContext<Application>()
+        assertEquals(
+            "This pays a Whirlpool Postmix address in Desktop Hardware signer. " +
+                "Whirlpool accounts normally only receive through mixing.",
+            whirlpoolAdvisoryText(ctx, WhirlpoolAdvisory(WhirlpoolAccount.POSTMIX, listOf("Desktop Hardware signer"))),
+        )
+        assertEquals(
+            "This pays a Whirlpool Premix address in Phone, Desktop. " +
+                "Whirlpool accounts normally only receive through mixing.",
+            whirlpoolAdvisoryText(ctx, WhirlpoolAdvisory(WhirlpoolAccount.PREMIX, listOf("Phone", "Desktop"))),
+        )
+        assertEquals(
+            "This pays a Whirlpool Bad Bank address in one of your collections. " +
+                "Whirlpool accounts normally only receive through mixing.",
+            whirlpoolAdvisoryText(ctx, WhirlpoolAdvisory(WhirlpoolAccount.BAD_BANK, emptyList())),
+        )
+    }
+
+    @Test
+    fun `a pasted Deposit address or an outside address raises no Whirlpool advisory`() {
+        val (wallet, accounts) = pairedWallet("Desktop Hardware signer", seedByte = 42)
+        val deposit = review(accounts.getValue(null).receiveAt(2), collections = listOf(wallet))
+        assertEquals(emptyList<WhirlpoolAdvisory>(), deposit.whirlpoolAdvisories)
+        assertTrue(deposit.rows.single { it.kind == TxDiagramRow.Kind.DESTINATION }.selfTransfer)
+        val external = review(outside, collections = listOf(wallet))
+        assertEquals(emptyList<WhirlpoolAdvisory>(), external.whirlpoolAdvisories)
+        assertEquals(false, external.rows.single { it.kind == TxDiagramRow.Kind.DESTINATION }.selfTransfer)
+    }
+
+    @Test
+    fun `a picked destination never raises the Whirlpool advisory`() {
+        // The picker only walks a receive account; even an address that
+        // a Whirlpool account also holds stays quiet when it was picked.
+        val (wallet, accounts) = pairedWallet("Desktop Hardware signer", seedByte = 43)
+        for (account in WhirlpoolAccount.values()) {
+            val pub = accounts.getValue(account).pub
+            val destination = accounts.getValue(account).receiveAt(2)
+            val picked = review(destination, collections = listOf(wallet)) { vm ->
+                vm.setField("destination", Destination.Own(wallet.id, pub.pubKey, destination, true))
+            }
+            assertEquals("$account", emptyList<WhirlpoolAdvisory>(), picked.whirlpoolAdvisories)
+            assertTrue(picked.rows.single { it.kind == TxDiagramRow.Kind.DESTINATION }.selfTransfer)
+        }
     }
 
     // --- harness ---
@@ -238,7 +339,7 @@ class TxDiagramOwnCollectionTest {
                 fee.await()
             }
         }
-        val vm = SendViewModel()
+        val vm = sendViewModel()
         vm.setField("transactionComposer", composer)
         @Suppress("UNCHECKED_CAST")
         (vm.getField("_validSpend") as MutableLiveData<Boolean>).value = true
@@ -280,7 +381,13 @@ class TxDiagramOwnCollectionTest {
     }
 
     /** A BIP84 account built from a seed, with the app's own derivation for its addresses. */
-    private class Account(val params: NetworkParameters, seedByte: Int, receive: Int, change: Int) {
+    private class Account(
+        val params: NetworkParameters,
+        seedByte: Int,
+        receive: Int,
+        change: Int,
+        account: Int = 0,
+    ) {
         val pub: PubKeyModel
 
         init {
@@ -290,7 +397,7 @@ class TxDiagramOwnCollectionTest {
                     HDKeyDerivation.deriveChildKey(master, ChildNumber(84, true)),
                     ChildNumber(0, true),
                 ),
-                ChildNumber(0, true),
+                ChildNumber(account, true),
             )
             val zpub = XPUB.makeXPUB(
                 XPUB.MAGIC_ZPUB, key.depth.toByte(), key.parentFingerprint,
