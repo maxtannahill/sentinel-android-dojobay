@@ -26,7 +26,7 @@ import com.samourai.sentinel.data.whirlpool.WhirlpoolTxAdapter
 import com.samourai.sentinel.data.whirlpool.WhirlpoolTxView
 import com.samourai.sentinel.data.whirlpool.WhirlpoolLabelSink
 import com.samourai.sentinel.helpers.SafeJson
-import com.samourai.sentinel.helpers.fromJSON
+import com.samourai.sentinel.helpers.fromUntrustedJson
 import com.samourai.sentinel.ui.utils.logThreadInfo
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.wallet.util.XPUB
@@ -249,7 +249,11 @@ class TransactionsRepository {
                         val resString = it.string()
                         val pubKeyAssociated = collection.pubs[index]
                         val jsonObject = try {
-                            SafeJson.parseObject(resString)
+                            SafeJson.parseObject(
+                                resString,
+                                maxChars = SafeJson.WALLET_MAX_BYTES,
+                                maxValues = SafeJson.WALLET_MAX_VALUES,
+                            )
                         } catch (_: org.json.JSONException) {
                             if (res.isSuccessful) {
                                 Timber.e(
@@ -274,7 +278,11 @@ class TransactionsRepository {
                         if (!res.isSuccessful) {
                             throw UnusableWalletResponse()
                         }
-                        val response: WalletResponse = fromJSON<WalletResponse>(resString)
+                        val response: WalletResponse = fromUntrustedJson<WalletResponse>(
+                            resString,
+                            maxChars = SafeJson.WALLET_MAX_BYTES,
+                            maxValues = SafeJson.WALLET_MAX_VALUES,
+                        )
                             ?: run {
                                 Timber.e(
                                     "fetchFromServer: wallet response not usable for $collectionId " +
@@ -878,7 +886,11 @@ class TransactionsRepository {
                     res.body?.let { it ->
                         val resString = it.string()
                         val pubKeyAssociated = collection.pubs[index]
-                        val response: WalletResponse = fromJSON<WalletResponse>(resString)!!
+                        val response: WalletResponse = fromUntrustedJson<WalletResponse>(
+                            resString,
+                            maxChars = SafeJson.WALLET_MAX_BYTES,
+                            maxValues = SafeJson.WALLET_MAX_VALUES,
+                        )!!
 
                         response.unspent_outputs?.let {
                             sawUnspentField = true

@@ -17,7 +17,7 @@ import com.samourai.sentinel.data.Tx
 import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.data.repository.TransactionsRepository
 import com.samourai.sentinel.helpers.SafeJson
-import com.samourai.sentinel.helpers.fromJSON
+import com.samourai.sentinel.helpers.fromUntrustedJson
 import com.samourai.sentinel.tor.EnumTorState
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.ui.home.HomeActivity
@@ -33,6 +33,7 @@ import okhttp3.WebSocketListener
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import okio.ByteString
+import org.json.JSONException
 import org.json.JSONObject
 import org.koin.java.KoinJavaComponent.inject
 import timber.log.Timber
@@ -280,8 +281,12 @@ class WebSocketHandler : WebSocketListener() {
     }
 
     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-        super.onMessage(webSocket, bytes)
-        Timber.i("GOT MESSAGE ")
+        // Dojo sends text frames only. A binary message is dropped unread;
+        // one over the cap also closes the socket (see [readDojoWsFrame]).
+        if (bytes.size > WS_MAX_FRAME_CHARS) {
+            Timber.w("websocket binary message over the cap (%d bytes), closing", bytes.size)
+            webSocket.close(WS_CLOSE_MESSAGE_TOO_BIG, null)
+        }
     }
 
     override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
@@ -359,10 +364,7 @@ class WebSocketHandler : WebSocketListener() {
     }
 
     override fun onMessage(webSocket: WebSocket, text: String) {
-        val payload = runCatching { SafeJson.parseObject(text) }.getOrElse {
-            Timber.e(it, "Non-JSON websocket message, dropping")
-            return
-        }
+        val payload = readDojoWsFrame(webSocket, text) ?: return
         if (text.contains("Invalid JSON Web Token")) {
             // QA round 2 (PR #45): Dojo replies with one error frame PER
             // subscription, and every frame spawned its own auth+reset —
@@ -451,7 +453,7 @@ class WebSocketHandler : WebSocketListener() {
 
     private fun showTxNotification(payload: JSONObject) {
         try {
-            val tx = fromJSON<Tx>(payload.getString("x")) ?: return
+            val tx = fromUntrustedJson<Tx>(payload.getString("x"), maxChars = WS_MAX_FRAME_CHARS) ?: return
 
             var amount = 0L
 
@@ -541,5 +543,39 @@ class WebSocketHandler : WebSocketListener() {
         if (SentinelState.isDojoEnabled()) {
             put("at", prefsUtil.authorization)
         }
+    }
+}
+
+/**
+ * #575: largest websocket message read. A Dojo `utx` frame carries one
+ * transaction, so this is the `/tx` body cap ([SafeJson.TX_MAX_BYTES]).
+ */
+internal const val WS_MAX_FRAME_CHARS = SafeJson.TX_MAX_BYTES
+
+/** RFC 6455 close code 1009: message too big to process. */
+internal const val WS_CLOSE_MESSAGE_TOO_BIG = 1009
+
+/**
+ * #575: one Dojo frame, or null. OkHttp assembles a whole message
+ * before either onMessage runs and has no setting to cap it, so this
+ * is the first point app code can refuse one. A message over
+ * [WS_MAX_FRAME_CHARS] is dropped before it is scanned or parsed, and the
+ * socket is closed with 1009 (message too big) so a server cannot keep
+ * sending them; the reconnect policy then applies. A frame within the
+ * cap goes through [SafeJson] (iterative pre-scan, depth and value
+ * caps). Only [JSONException] is caught: no runCatching, which would
+ * also swallow an [Error].
+ */
+internal fun readDojoWsFrame(webSocket: WebSocket, text: String): JSONObject? {
+    if (text.length > WS_MAX_FRAME_CHARS) {
+        Timber.w("websocket message over the cap (%d chars), closing", text.length)
+        webSocket.close(WS_CLOSE_MESSAGE_TOO_BIG, null)
+        return null
+    }
+    return try {
+        SafeJson.parseObject(text, maxChars = WS_MAX_FRAME_CHARS)
+    } catch (e: JSONException) {
+        Timber.e("Non-JSON websocket message, dropping (%s)", e.javaClass.simpleName)
+        null
     }
 }

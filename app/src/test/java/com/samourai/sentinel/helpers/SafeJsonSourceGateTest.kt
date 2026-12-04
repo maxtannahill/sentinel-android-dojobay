@@ -12,7 +12,8 @@ import java.io.File
  *
  * Local import parsers that still construct org.json from a string
  * are named below. A new call in one of them, or in any other file,
- * fails the build.
+ * fails the build. [SafeJsonBytecodeGateTest] checks the same rule on the
+ * compiled classes (#575), which this text scan cannot be relied on for.
  */
 class SafeJsonSourceGateTest {
 
@@ -72,6 +73,14 @@ class SafeJsonSourceGateTest {
         assertTrue(callback.contains("catch (e: Exception)"))
         assertTrue(callback.contains("dojo pairing response was not usable") ||
             callback.contains("Dojo pairing response was not usable"))
+        // #575: the callback is the top-level PairingLoginCallback, and
+        // setDojoPost enqueues it with commitPairing behind mainHandler.
+        val callbackClass = sheet.substringAfter("internal class PairingLoginCallback(").substringBefore("\n}\n")
+        val classParse = callbackClass.indexOf("readPairingLogin(response)")
+        assertTrue(classParse >= 0 && classParse < callbackClass.indexOf("onLogin(login)"))
+        val post575 = sheet.substringAfter("private fun setDojoPost()").substringBefore("\n    }\n")
+        assertTrue(post575.contains("PairingLoginCallback("))
+        assertTrue(post575.contains("onLogin = { login -> mainHandler.post { commitPairing(pairing, login) } }"))
         val reader = sheet.substringAfter("internal fun readPairingLogin(").substringBefore("\n}\n")
         assertTrue(reader.contains("readUtf8Capped(SafeJson.AUTH_MAX_BYTES)"))
         assertTrue(reader.contains("readDojoAuthTokens(body)"))
@@ -84,6 +93,42 @@ class SafeJsonSourceGateTest {
         val txs = api.substringAfter("fun getTxs(").substringBefore("fun request(")
         assertTrue(wallet.contains("maxBodyBytes = SafeJson.WALLET_MAX_BYTES"))
         assertTrue(txs.contains("maxBodyBytes = SafeJson.WALLET_MAX_BYTES"))
+    }
+
+    /** #575: every POST /xpub reply is read under the 64 KiB cap. */
+    @Test
+    fun xpubPostsAreCappedAtSixtyFourKib() {
+        val api = readMain("com/samourai/sentinel/api/ApiService.kt")
+        val importXpub = api.substringAfter("suspend fun importXpub(").substringBefore("\n    }\n")
+        val rescan = api.substringAfter("suspend fun rescanPubKey(").substringBefore("fun dojoSegwitParam(")
+        val importAddress = api.substringAfter("suspend fun importAddress(").substringBefore("\n    }\n")
+        for (body in listOf(importXpub, rescan, importAddress)) {
+            assertTrue(body.contains("/xpub"))
+            assertTrue(body.contains("maxBodyBytes = SafeJson.SMALL_BODY_MAX_BYTES"))
+        }
+    }
+
+    /**
+     * #575: Dojo replies parsed by Gson go through the strict, screened
+     * fromUntrustedJson, never the lenient fromJSON; the websocket frame
+     * reader does not use runCatching.
+     */
+    @Test
+    fun dojoRepliesUseTheStrictGsonVariant() {
+        val root = mainJava().resolve("com/samourai/sentinel")
+        listOf(
+            "api/ApiService.kt",
+            "data/repository/TransactionsRepository.kt",
+            "data/repository/TxHistoryPaging.kt",
+            "service/WebSocketHandler.kt",
+        ).forEach { rel ->
+            val text = maskComments(root.resolve(rel).readText())
+            assertTrue("$rel: lenient fromJSON on a Dojo reply", !Regex("""\bfromJSON\s*[<(]""").containsMatchIn(text))
+            assertTrue("$rel: runCatching around SafeJson", !Regex("""runCatching\s*\{[^}]*SafeJson""").containsMatchIn(text))
+        }
+        val ws = maskComments(root.resolve("service/WebSocketHandler.kt").readText())
+        assertTrue(ws.contains("readDojoWsFrame(webSocket, text)"))
+        assertTrue(ws.contains("SafeJson.parseObject(text, maxChars = WS_MAX_FRAME_CHARS)"))
     }
 
     @Test

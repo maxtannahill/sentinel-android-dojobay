@@ -2,6 +2,8 @@ package com.samourai.wallet.crypto
 
 import com.samourai.wallet.util.CharSequenceX
 import org.bouncycastle.util.encoders.Base64
+import com.samourai.wallet.util.StrictJsonScreen
+import org.json.JSONException
 import org.json.JSONObject
 import java.security.SecureRandom
 
@@ -171,9 +173,15 @@ object BackupCodec {
         decryptEnvelopeDetailed(envelope, password).plaintext
 
     fun decryptEnvelopeDetailed(envelope: String, password: String): DecryptedEnvelope {
+        // #575: the envelope is the backup file itself. It is screened
+        // iteratively (size, depth, value count, strict syntax) before
+        // org.json sees it, so a crafted file cannot recurse the parser
+        // into a StackOverflowError, which no catch (Exception) stops.
         val json = try {
-            JSONObject(envelope)
-        } catch (e: Exception) {
+            StrictJsonScreen.parseObject(envelope, StrictJsonScreen.BACKUP_MAX_CHARS)
+        } catch (e: StrictJsonScreen.Rejected) {
+            throw BackupCorruptException("Invalid payload")
+        } catch (e: JSONException) {
             throw BackupCorruptException("Invalid payload", e)
         }
         validateEnvelope(json)

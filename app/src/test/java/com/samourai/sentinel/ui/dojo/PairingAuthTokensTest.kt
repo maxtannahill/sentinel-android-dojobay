@@ -10,6 +10,8 @@ import org.junit.Test
  * #567. These three bodies reach commitPairing only after
  * [readDojoAuthTokens] has already returned. A throw here is the
  * pairing sheet's failure toast, and no setting has been written yet.
+ * [PairingLoginCallbackTest] drives the same bodies through the real
+ * callback, a real OkHttp call, and the device's org.json (#575).
  */
 class PairingAuthTokensTest {
 

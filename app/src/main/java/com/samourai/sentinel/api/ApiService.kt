@@ -10,7 +10,7 @@ import com.samourai.sentinel.core.SentinelState
 import com.samourai.sentinel.core.dojoErrorEnvelope
 import com.samourai.sentinel.data.AddressTypes
 import com.samourai.sentinel.helpers.SafeJson
-import com.samourai.sentinel.helpers.fromJSON
+import com.samourai.sentinel.helpers.fromUntrustedJson
 import com.samourai.sentinel.tor.EnumTorState
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.ui.dojo.DojoUtility
@@ -579,7 +579,11 @@ open class ApiService {
 
     open suspend fun fetchAddressForSweep(address: String): MutableList<UnspentOutput> {
         val response = getWallet(address)
-        val items: WalletResponse = fromJSON<WalletResponse>(response.body!!.string())!!
+        val items: WalletResponse = fromUntrustedJson<WalletResponse>(
+            response.body!!.string(),
+            maxChars = SafeJson.WALLET_MAX_BYTES,
+            maxValues = SafeJson.WALLET_MAX_VALUES,
+        )!!
         return Arrays.asList(*items.unspent_outputs)
     }
 

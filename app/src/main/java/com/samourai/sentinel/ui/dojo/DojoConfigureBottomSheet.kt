@@ -179,6 +179,50 @@ internal fun readPairingLogin(response: Response): PairingLogin? {
     return PairingLogin(readDojoAuthTokens(body), DojoReportedVersion.headerOf(response.headers))
 }
 
+/**
+ * The pairing /auth/login callback. Top-level (#575) so a test can drive
+ * it with a real OkHttp call and the device's org.json, instead of only
+ * calling [readDojoAuthTokens] on a string.
+ *
+ * #293: this callback does not use Call.await. The capped read closes on
+ * the success path; the finally covers a throw before that, and a null
+ * body (close is a no-op). #567: the cap is applied while the socket is
+ * read, and the tokens are parsed (and must be non-empty strings) here,
+ * on the OkHttp thread, before [onLogin] can post anything to main. An
+ * unusable 200 throws in [readPairingLogin]; the catch is the same
+ * failure as a rejected key, and [onLogin] is not called.
+ */
+internal class PairingLoginCallback(
+    private val onRejected: () -> Unit,
+    private val onLogin: (PairingLogin) -> Unit,
+    private val onTransportFailure: () -> Unit,
+) : Callback {
+
+    override fun onResponse(call: Call, response: Response) {
+        try {
+            val login = readPairingLogin(response)
+            if (login == null) {
+                onRejected()
+            } else {
+                onLogin(login)
+            }
+        } catch (e: Exception) {
+            Timber.w(e, "Dojo pairing response was not usable")
+            onRejected()
+        } finally {
+            try {
+                response.body?.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    override fun onFailure(call: Call, e: IOException) {
+        // e.message can be null; `!!` here crashed inside the failure handler.
+        onTransportFailure()
+    }
+}
+
 // ---- #234/#261: the pairing decision, made pure ----
 //
 // (#234) The success arm of setDojoPost used to commit the pairing
@@ -947,60 +991,23 @@ class DojoConfigureBottomSheet : GenericBottomSheet() {
 
             val request = pairingLoginRequest(pairing)
 
-            client.newCall(request).enqueue(object : Callback {
-
-                override fun onResponse(call: Call, response: Response) {
-                    // #293: this callback does not use Call.await. The capped
-                    // read closes on the success path; the finally covers a
-                    // throw before that, and a null body (close is a no-op).
-                    // #567: the cap is applied while the socket is read.
-                    try {
-                        // #567: tokens are strings before anything is saved,
-                        // and before the main looper runs. An unusable 200
-                        // throws in readPairingLogin; the catch below is the
-                        // same failure toast as a rejected key, and
-                        // commitPairing is not called.
-                        val login = readPairingLogin(response)
-                        if (login == null) {
-                            // #261: newly reachable AFTER consent - the
-                            // deliberate wording lives in dismissAllOrToast.
-                            dismissAllOrToast(false)
-                        } else {
-                            // #261: consent is already spent - the Pair tap
-                            // preceded this response - so a 200 commits
-                            // directly. The gate has nothing left to decide
-                            // here (its old arm was the dialog, which now
-                            // opens on selection); the pairing, the auth
-                            // tokens and the Dojo's reported version ride the
-                            // mainHandler closure into commitPairing(), the
-                            // exact commit body #234 gated and #256 receipted.
-                            mainHandler.post { commitPairing(pairing, login) }
-                        }
-                    } catch (e: Exception) {
-                        Timber.w(e, "Dojo pairing response was not usable")
-                        dismissAllOrToast(false)
-                    } finally {
-                        try {
-                            response.body?.close()
-                        } catch (_: Exception) {
-                        }
-                    }
-                }
-
-                override fun onFailure(call: Call, e: IOException) {
-                    // e.message can be null; `!!` here crashed inside the failure handler.
-                    // #176: this arm decides nothing on the OkHttp dispatcher
-                    // thread anymore - everything routes through the main
-                    // looper. The old uncapped sleep-and-re-POST spin (5 s
-                    // on this very thread) was first capped by the
-                    // numRetries timer arm; #261 removes the auto-retry
-                    // entirely: a retry starts a fresh decision in a fresh
-                    // sheet, never a re-POST behind a spent gate.
-                    mainHandler.post {
-                        dismissAllOrToast(false)
-                    }
-                }
-            })
+            client.newCall(request).enqueue(
+                PairingLoginCallback(
+                    // #261: newly reachable AFTER consent - the deliberate
+                    // wording lives in dismissAllOrToast.
+                    onRejected = { dismissAllOrToast(false) },
+                    // #261: consent is already spent - the Pair tap preceded
+                    // this response - so a 200 commits directly. The
+                    // pairing, the auth tokens and the Dojo's reported
+                    // version ride the mainHandler closure into
+                    // commitPairing(), the exact commit body #234 gated and
+                    // #256 receipted.
+                    onLogin = { login -> mainHandler.post { commitPairing(pairing, login) } },
+                    // #176 / #261: nothing is decided on the OkHttp
+                    // dispatcher thread; no auto-retry.
+                    onTransportFailure = { mainHandler.post { dismissAllOrToast(false) } },
+                )
+            )
         } catch (e: Exception) {
             // #159: a failed pairing must not fire the listener - the
             // contract is "pairing live, endpoints set"; firing on a
