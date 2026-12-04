@@ -7,6 +7,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ApplicationProvider
 import com.samourai.sentinel.R
+import com.samourai.sentinel.test.LiveActivities
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.ui.views.LockScreenDialog
 import org.junit.After
@@ -35,6 +36,8 @@ import org.robolectric.shadows.ShadowLooper
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class PinGateUiTest {
+
+    private val activities = LiveActivities()
 
     private lateinit var prefs: PrefsUtil
     private var savedPinHash: String? = null
@@ -66,12 +69,16 @@ class PinGateUiTest {
 
     @After
     fun tearDown() {
-        prefs.pinHash = savedPinHash
-        prefs.pinKeyMaterial = savedPinKey
-        prefs.pinEnabled = savedPinEnabled
-        prefs.scramblePin = savedScramble
-        prefs.haptics = savedHaptics
-        if (GlobalContext.getOrNull() != null) stopKoin()
+        try {
+            activities.closeAll()
+        } finally {
+            prefs.pinHash = savedPinHash
+            prefs.pinKeyMaterial = savedPinKey
+            prefs.pinEnabled = savedPinEnabled
+            prefs.scramblePin = savedScramble
+            prefs.haptics = savedHaptics
+            if (GlobalContext.getOrNull() != null) stopKoin()
+        }
     }
 
     @Test
@@ -149,7 +156,7 @@ class PinGateUiTest {
     }
 
     private fun launch(): MainActivity {
-        val controller = Robolectric.buildActivity(MainActivity::class.java)
+        val controller = activities.track(Robolectric.buildActivity(MainActivity::class.java))
         controller.get().setTheme(R.style.AppThemeV3)
         val activity = controller.setup().get()
         ShadowLooper.idleMainLooper()

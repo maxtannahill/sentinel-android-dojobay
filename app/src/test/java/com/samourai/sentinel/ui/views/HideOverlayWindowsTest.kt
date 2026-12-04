@@ -11,6 +11,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.test.core.app.ApplicationProvider
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.samourai.sentinel.R
+import com.samourai.sentinel.test.LiveActivities
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -40,6 +41,8 @@ import java.lang.reflect.Field
 @Config(sdk = [34])
 class HideOverlayWindowsTest {
 
+    private val activities = LiveActivities()
+
     private lateinit var prefs: PrefsUtil
 
     @Before
@@ -55,12 +58,16 @@ class HideOverlayWindowsTest {
 
     @After
     fun tearDown() {
-        if (GlobalContext.getOrNull() != null) stopKoin()
+        try {
+            activities.closeAll()
+        } finally {
+            if (GlobalContext.getOrNull() != null) stopKoin()
+        }
     }
 
     @Test
     fun `hideUntrustedOverlays does not throw without a Robolectric grant`() {
-        val window = Robolectric.buildActivity(Activity::class.java).setup().get().window
+        val window = activities.track(Robolectric.buildActivity(Activity::class.java)).setup().get().window
         window.hideUntrustedOverlays()
         window.showUntrustedOverlays()
     }
@@ -69,7 +76,7 @@ class HideOverlayWindowsTest {
     fun `hideUntrustedOverlays sets the private flag once the permission is granted`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(app).grantPermissions(Manifest.permission.HIDE_OVERLAY_WINDOWS)
-        val window = Robolectric.buildActivity(Activity::class.java).setup().get().window
+        val window = activities.track(Robolectric.buildActivity(Activity::class.java)).setup().get().window
         assertFalse(window.untrustedOverlaysHidden())
         window.hideUntrustedOverlays()
         assertTrue(window.untrustedOverlaysHidden())
@@ -81,7 +88,7 @@ class HideOverlayWindowsTest {
     fun `releasing the last owner clears hide-overlays, a remaining owner keeps it`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(app).grantPermissions(Manifest.permission.HIDE_OVERLAY_WINDOWS)
-        val window = Robolectric.buildActivity(Activity::class.java).setup().get().window
+        val window = activities.track(Robolectric.buildActivity(Activity::class.java)).setup().get().window
         val first = Any()
         val second = Any()
         window.acquireHideUntrustedOverlays(first)
@@ -97,7 +104,7 @@ class HideOverlayWindowsTest {
     fun `the PIN pad hides overlays on the host window and restores when it leaves`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(app).grantPermissions(Manifest.permission.HIDE_OVERLAY_WINDOWS)
-        val controller = Robolectric.buildActivity(LockScreenHostActivity::class.java)
+        val controller = activities.track(Robolectric.buildActivity(LockScreenHostActivity::class.java))
         controller.get().setTheme(R.style.AppThemeV3)
         val activity = controller.setup().get()
         assertFalse(activity.window.untrustedOverlaysHidden())
@@ -125,7 +132,7 @@ class HideOverlayWindowsTest {
     fun `a pre-pair style dialog hides overlays and drops obscured taps on both buttons`() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(app).grantPermissions(Manifest.permission.HIDE_OVERLAY_WINDOWS)
-        val controller = Robolectric.buildActivity(LockScreenHostActivity::class.java)
+        val controller = activities.track(Robolectric.buildActivity(LockScreenHostActivity::class.java))
         controller.get().setTheme(R.style.AppThemeV3)
         val activity = controller.setup().get()
 
@@ -161,9 +168,16 @@ class HideOverlayWindowsTest {
 @Config(sdk = [34])
 class MoneyPathButtonFilterTest {
 
+    private val activities = LiveActivities()
+
+    @After
+    fun closeActivities() {
+        activities.closeAll()
+    }
+
     @Test
     fun `money-path confirm buttons in the layouts refuse obscured taps`() {
-        val controller = Robolectric.buildActivity(LockScreenHostActivity::class.java)
+        val controller = activities.track(Robolectric.buildActivity(LockScreenHostActivity::class.java))
         controller.get().setTheme(R.style.AppThemeV3)
         val activity = controller.setup().get()
         val inflater = activity.layoutInflater

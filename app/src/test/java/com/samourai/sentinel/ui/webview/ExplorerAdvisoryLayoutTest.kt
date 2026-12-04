@@ -11,6 +11,8 @@ import androidx.appcompat.R as AppCompatR
 import androidx.fragment.app.FragmentActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.samourai.sentinel.R
+import com.samourai.sentinel.test.LiveActivities
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -32,9 +34,16 @@ import java.io.File
 @Config(sdk = [34], application = Application::class)
 class ExplorerAdvisoryLayoutTest {
 
+    private val activities = LiveActivities()
+
+    @After
+    fun closeActivities() {
+        activities.closeAll()
+    }
+
     @Test
     fun checkboxStartsOnTheSameInsetAsTheAdvisoryBodyText() {
-        val activity = Robolectric.buildActivity(ExplorerAdvisoryHostActivity::class.java).setup().get()
+        val activity = activities.track(Robolectric.buildActivity(ExplorerAdvisoryHostActivity::class.java)).setup().get()
         val builder = MaterialAlertDialogBuilder(activity)
         val body = LayoutInflater.from(builder.context)
             .inflate(R.layout.dialog_explorer_advisory, null)

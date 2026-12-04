@@ -12,6 +12,7 @@ import com.samourai.sentinel.R
 import com.samourai.sentinel.api.ApiService
 import com.samourai.sentinel.data.db.SentinelCollectionStore
 import com.samourai.sentinel.data.repository.CollectionRepository
+import com.samourai.sentinel.test.LiveActivities
 import com.samourai.sentinel.tor.EnumTorState
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.tor.TorState
@@ -46,6 +47,8 @@ import org.robolectric.shadows.ShadowDialog
 @Config(sdk = [34], qualifiers = "w360dp-h400dp-xxhdpi")
 class CommunityDojoSelectListingTest {
 
+    private val activities = LiveActivities()
+
     private lateinit var prefs: PrefsUtil
     private val owner = ThrowawayPayNym(77)
 
@@ -76,7 +79,11 @@ class CommunityDojoSelectListingTest {
 
     @After
     fun tearDown() {
-        GlobalContext.getOrNull()?.let { stopKoin() }
+        try {
+            activities.closeAll()
+        } finally {
+            GlobalContext.getOrNull()?.let { stopKoin() }
+        }
     }
 
     private fun setTorReady() {
@@ -91,7 +98,7 @@ class CommunityDojoSelectListingTest {
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
     private fun openList(): Pair<DojoConfigureBottomSheet, CommunityDojoListBottomSheet> {
-        val controller = Robolectric.buildActivity(AppCompatActivity::class.java)
+        val controller = activities.track(Robolectric.buildActivity(AppCompatActivity::class.java))
         controller.get().setTheme(R.style.AppThemeV3)
         val activity = controller.setup().get()
         val sheet = DojoConfigureBottomSheet.newInstance("select_listing_test")

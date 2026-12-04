@@ -16,6 +16,7 @@ import com.samourai.sentinel.data.PubKeyCollection
 import com.samourai.sentinel.data.PubKeyModel
 import com.samourai.sentinel.data.db.SentinelCollectionStore
 import com.samourai.sentinel.data.repository.CollectionRepository
+import com.samourai.sentinel.test.LiveActivities
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.fragments.AddNewPubKeyBottomSheet
 import com.samourai.sentinel.ui.utils.PrefsUtil
@@ -47,6 +48,8 @@ import org.robolectric.shadows.ShadowLooper
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class CollectionEditDuplicateKeySnackBarTest {
+
+    private val activities = LiveActivities()
 
     private lateinit var repository: CollectionRepository
     private var savedAdmitted = false
@@ -83,16 +86,20 @@ class CollectionEditDuplicateKeySnackBarTest {
 
     @After
     fun tearDown() {
-        if (GlobalContext.getOrNull() != null) {
-            stopKoin()
-        }
-        PubKeyRequests.clear()
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        val access = AccessFactory.getInstance(app)
-        if (savedAdmitted) access.admitSession() else {
-            val field = AccessFactory::class.java.getDeclaredField("sessionAdmitted")
-            field.isAccessible = true
-            field.setBoolean(null, false)
+        try {
+            activities.closeAll()
+        } finally {
+            if (GlobalContext.getOrNull() != null) {
+                stopKoin()
+            }
+            PubKeyRequests.clear()
+            val app = ApplicationProvider.getApplicationContext<Application>()
+            val access = AccessFactory.getInstance(app)
+            if (savedAdmitted) access.admitSession() else {
+                val field = AccessFactory::class.java.getDeclaredField("sessionAdmitted")
+                field.isAccessible = true
+                field.setBoolean(null, false)
+            }
         }
     }
 
@@ -104,7 +111,7 @@ class CollectionEditDuplicateKeySnackBarTest {
         val intent = Intent()
             .putExtra("collection", id)
             .putExtra(CollectionEditActivity.EXTRA_PUBKEY_TOKEN, token)
-        val activity = Robolectric.buildActivity(CollectionEditActivity::class.java, intent).setup().get()
+        val activity = activities.track(Robolectric.buildActivity(CollectionEditActivity::class.java, intent)).setup().get()
         ShadowLooper.idleMainLooper()
 
         val bar = visibleFloatingSnackBar(activity)
@@ -164,7 +171,7 @@ class CollectionEditDuplicateKeySnackBarTest {
         val intent = Intent()
             .putExtra("collection", id)
             .putExtra(CollectionEditActivity.EXTRA_PUBKEY_TOKEN, token)
-        val activity = Robolectric.buildActivity(CollectionEditActivity::class.java, intent).setup().get()
+        val activity = activities.track(Robolectric.buildActivity(CollectionEditActivity::class.java, intent)).setup().get()
         ShadowLooper.idleMainLooper()
 
         // Import-from-wallet collections hide ADD NEW before the Intent
@@ -186,7 +193,7 @@ class CollectionEditDuplicateKeySnackBarTest {
 
     private fun launch(id: String): CollectionEditActivity {
         val intent = Intent().putExtra("collection", id)
-        val activity = Robolectric.buildActivity(CollectionEditActivity::class.java, intent).setup().get()
+        val activity = activities.track(Robolectric.buildActivity(CollectionEditActivity::class.java, intent)).setup().get()
         ShadowLooper.idleMainLooper()
         return activity
     }

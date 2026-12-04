@@ -8,6 +8,7 @@ import com.samourai.sentinel.api.ApiService
 import com.samourai.sentinel.core.access.AccessFactory
 import com.samourai.sentinel.data.db.SentinelCollectionStore
 import com.samourai.sentinel.data.repository.CollectionRepository
+import com.samourai.sentinel.test.LiveActivities
 import com.samourai.sentinel.ui.MainActivity
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.utils.PrefsUtil
@@ -39,6 +40,8 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class ExplorerWebViewSessionGateTest {
 
+    private val activities = LiveActivities()
+
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private lateinit var access: AccessFactory
 
@@ -65,13 +68,17 @@ class ExplorerWebViewSessionGateTest {
 
     @After
     fun tearDown() {
-        if (GlobalContext.getOrNull() != null) stopKoin()
-        setSessionAdmitted(false)
+        try {
+            activities.closeAll()
+        } finally {
+            if (GlobalContext.getOrNull() != null) stopKoin()
+            setSessionAdmitted(false)
+        }
     }
 
     @Test
     fun `an unadmitted process bounces to the lock and does not inflate the page`() {
-        val activity = Robolectric.buildActivity(ExplorerWebViewActivity::class.java, pageIntent()).setup().get()
+        val activity = activities.track(Robolectric.buildActivity(ExplorerWebViewActivity::class.java, pageIntent())).setup().get()
         assertTrue(activity.isFinishing)
         assertNull(activity.findViewById(R.id.webView))
         val started = shadowOf(activity).nextStartedActivity
@@ -83,7 +90,7 @@ class ExplorerWebViewSessionGateTest {
     @Test
     fun `an admitted process shows the explorer screen`() {
         access.admitSession()
-        val activity = Robolectric.buildActivity(ExplorerWebViewActivity::class.java, pageIntent()).setup().get()
+        val activity = activities.track(Robolectric.buildActivity(ExplorerWebViewActivity::class.java, pageIntent())).setup().get()
         assertFalse(activity.isFinishing)
         assertNotNull(activity.findViewById(R.id.webView))
         assertEquals("txid", activity.title.toString())

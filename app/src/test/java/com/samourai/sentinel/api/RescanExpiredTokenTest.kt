@@ -11,6 +11,7 @@ import com.samourai.sentinel.data.AddressTypes
 import com.samourai.sentinel.data.PubKeyModel
 import com.samourai.sentinel.data.db.SentinelCollectionStore
 import com.samourai.sentinel.data.repository.CollectionRepository
+import com.samourai.sentinel.test.LiveActivities
 import com.samourai.sentinel.tor.EnumTorState
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.tor.TorState
@@ -72,6 +73,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class RescanExpiredTokenTest {
+
+    private val activities = LiveActivities()
 
     private lateinit var server: MockWebServer
     private lateinit var prefs: PrefsUtil
@@ -135,16 +138,20 @@ class RescanExpiredTokenTest {
 
     @After
     fun tearDown() {
-        if (this::api.isInitialized) {
-            api.beforeNewCall = null
-            api.afterCall = null
-            api.onResponseClosed = null
-            runCatching { api.client.connectionPool.evictAll() }
+        try {
+            activities.closeAll()
+        } finally {
+            if (this::api.isInitialized) {
+                api.beforeNewCall = null
+                api.afterCall = null
+                api.onResponseClosed = null
+                runCatching { api.client.connectionPool.evictAll() }
+            }
+            restorePairingGate()
+            Timber.uproot(tree)
+            assertNoSecretsInLogs()
+            server.shutdown()
         }
-        restorePairingGate()
-        Timber.uproot(tree)
-        assertNoSecretsInLogs()
-        server.shutdown()
     }
 
     @Test
@@ -632,7 +639,7 @@ class RescanExpiredTokenTest {
     }
 
     private fun rescanActivity(): AppCompatActivity {
-        val controller = Robolectric.buildActivity(AppCompatActivity::class.java)
+        val controller = activities.track(Robolectric.buildActivity(AppCompatActivity::class.java))
         controller.get().setTheme(R.style.AppThemeV3)
         return controller.setup().get()
     }

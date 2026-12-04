@@ -11,6 +11,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.test.core.app.ApplicationProvider
 import com.samourai.sentinel.core.access.AccessFactory
 import com.samourai.sentinel.R
+import com.samourai.sentinel.test.LiveActivities
 import com.samourai.sentinel.ui.webview.ExplorerFollowup
 import com.samourai.sentinel.ui.webview.ExplorerLoadDecision
 import com.samourai.sentinel.ui.webview.ExplorerWebViewActivity
@@ -46,6 +47,8 @@ import org.robolectric.shadows.ShadowDialog
 @Config(sdk = [34])
 class PayNymPageTest {
 
+    private val activities = LiveActivities()
+
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val qa = "PM8TJUJHkfdjkb5g5XaJuvnC63rUz7LXHnVqsnCd17dhDRupn9gW3QrgJJdNNGxsR4LSe4kFBMwarLbJVRQur9ZQfY4rtTHWWgdjLeE1svskeNoCEoum"
     private val nym = "+91xTx93x3"
@@ -70,10 +73,14 @@ class PayNymPageTest {
 
     @After
     fun clearSession() {
-        if (GlobalContext.getOrNull() != null) stopKoin()
-        val field = AccessFactory::class.java.getDeclaredField("sessionAdmitted")
-        field.isAccessible = true
-        field.setBoolean(null, false)
+        try {
+            activities.closeAll()
+        } finally {
+            if (GlobalContext.getOrNull() != null) stopKoin()
+            val field = AccessFactory::class.java.getDeclaredField("sessionAdmitted")
+            field.isAccessible = true
+            field.setBoolean(null, false)
+        }
     }
 
     @Test
@@ -151,7 +158,7 @@ class PayNymPageTest {
     @Test
     fun `the screen loads nothing without the Tor proxy, and offers to copy the link`() {
         val intent = PayNymPage.intent(app, page)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val activity = Robolectric.buildActivity(ExplorerWebViewActivity::class.java, intent).setup().get()
+        val activity = activities.track(Robolectric.buildActivity(ExplorerWebViewActivity::class.java, intent)).setup().get()
         assertEquals("PayNym", activity.title.toString())
         val web = activity.findViewById<WebView>(R.id.webView)
         // Nothing was handed to the WebView.
@@ -177,7 +184,7 @@ class PayNymPageTest {
             .putExtra(ExplorerWebViewActivity.EXTRA_URL, "http://example.com/$nym")
             .putExtra(ExplorerWebViewActivity.EXTRA_TITLE, "PayNym")
             .putExtra(ExplorerWebViewActivity.EXTRA_PAGE, PayNymPage.PAGE_KIND)
-        val activity = Robolectric.buildActivity(ExplorerWebViewActivity::class.java, intent).setup().get()
+        val activity = activities.track(Robolectric.buildActivity(ExplorerWebViewActivity::class.java, intent)).setup().get()
         assertTrue(activity.isFinishing)
         assertNull(shadowOf(activity.findViewById<WebView>(R.id.webView)).lastLoadedUrl)
     }

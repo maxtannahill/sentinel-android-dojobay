@@ -18,6 +18,7 @@ import com.samourai.sentinel.data.db.SentinelCollectionStore
 import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.data.repository.ExchangeRateRepository
 import com.samourai.sentinel.data.repository.FeeRepository
+import com.samourai.sentinel.test.LiveActivities
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.wallet.api.backend.beans.UnspentOutput
 import org.junit.After
@@ -54,6 +55,8 @@ import java.util.concurrent.atomic.AtomicInteger
 @Config(sdk = [34], application = Application::class, qualifiers = "w411dp-h800dp-mdpi")
 class SweepCollectionRaceTest {
 
+    private val activities = LiveActivities()
+
     private lateinit var api: GatedSweepApi
 
     @Before
@@ -81,9 +84,13 @@ class SweepCollectionRaceTest {
 
     @After
     fun tearDown() {
-        if (::api.isInitialized) api.release.countDown()
-        idleMain()
-        if (GlobalContext.getOrNull() != null) stopKoin()
+        try {
+            activities.closeAll()
+        } finally {
+            if (::api.isInitialized) api.release.countDown()
+            idleMain()
+            if (GlobalContext.getOrNull() != null) stopKoin()
+        }
     }
 
     @Test
@@ -145,7 +152,7 @@ class SweepCollectionRaceTest {
     }
 
     private fun showSweep(): Pair<SweepLoadingHostActivity, SweepPrivKeyFragment> {
-        val activity = Robolectric.buildActivity(SweepLoadingHostActivity::class.java).setup().get()
+        val activity = activities.track(Robolectric.buildActivity(SweepLoadingHostActivity::class.java)).setup().get()
         val sheet = SweepPrivKeyFragment()
         activity.supportFragmentManager.beginTransaction()
             .add(android.R.id.content, sheet, "sweep")

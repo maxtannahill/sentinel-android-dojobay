@@ -6,6 +6,8 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.widget.Button
+import com.samourai.sentinel.test.LiveActivities
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,6 +28,13 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ObscuredTouchesTest {
+
+    private val activities = LiveActivities()
+
+    @After
+    fun closeActivities() {
+        activities.closeAll()
+    }
 
     @Test
     fun `a clean tap on a protected button still clicks`() {
@@ -68,7 +77,7 @@ class ObscuredTouchesTest {
     }
 
     private fun protectedButton(): Button {
-        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val activity = activities.track(Robolectric.buildActivity(Activity::class.java)).setup().get()
         val btn = Button(activity)
         btn.isClickable = true
         btn.isFocusable = true

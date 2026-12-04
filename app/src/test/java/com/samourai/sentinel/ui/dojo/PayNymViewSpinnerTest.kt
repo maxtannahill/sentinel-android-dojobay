@@ -17,6 +17,7 @@ import com.samourai.sentinel.R
 import com.samourai.sentinel.api.ApiService
 import com.samourai.sentinel.data.db.SentinelCollectionStore
 import com.samourai.sentinel.data.repository.CollectionRepository
+import com.samourai.sentinel.test.LiveActivities
 import com.samourai.sentinel.ui.dojo.DojoBayTestVectors.ThrowawayPayNym
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import kotlinx.coroutines.CancellationException
@@ -59,6 +60,8 @@ import org.robolectric.shadows.ShadowToast
 @Config(sdk = [34])
 class PayNymViewSpinnerTest {
 
+    private val activities = LiveActivities()
+
     private val context = ContextThemeWrapper(
         ApplicationProvider.getApplicationContext<Application>(), R.style.AppThemeV3,
     )
@@ -68,7 +71,11 @@ class PayNymViewSpinnerTest {
 
     @After
     fun tearDownKoin() {
-        GlobalContext.getOrNull()?.let { stopKoin() }
+        try {
+            activities.closeAll()
+        } finally {
+            GlobalContext.getOrNull()?.let { stopKoin() }
+        }
     }
 
     private fun startSheetKoin(): PrefsUtil {
@@ -233,7 +240,7 @@ class PayNymViewSpinnerTest {
         )
         val checked = CheckedDojo(node, DojoBaySignatures.checkNode(node)).also { assertNotNull(it.verified) }
 
-        val controller = Robolectric.buildActivity(AppCompatActivity::class.java)
+        val controller = activities.track(Robolectric.buildActivity(AppCompatActivity::class.java))
         controller.get().setTheme(R.style.AppThemeV3)
         val activity = controller.setup().get()
         val sheet = DojoConfigureBottomSheet.newInstance("spinner_sheet_test")

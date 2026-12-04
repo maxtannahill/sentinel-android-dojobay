@@ -16,6 +16,7 @@ import com.samourai.sentinel.api.ApiService
 import com.samourai.sentinel.data.db.SentinelCollectionStore
 import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.helpers.fromJSON
+import com.samourai.sentinel.test.LiveActivities
 import com.samourai.sentinel.tor.EnumTorState
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.tor.TorState
@@ -62,6 +63,8 @@ import java.util.Collections
 @Config(sdk = [34])
 class DojoConnectTorOffTest {
 
+    private val activities = LiveActivities()
+
     private lateinit var prefs: PrefsUtil
     private lateinit var app: Application
     private val listingOwner = ThrowawayPayNym(62)
@@ -104,16 +107,20 @@ class DojoConnectTorOffTest {
 
     @After
     fun tearDown() {
-        SentinelTorManager.onManualStart = null
-        startCount = 0
-        setTor(EnumTorState.OFF, 0, proxy = null)
-        prefs.enableTor = false
-        CommunityDojoCache.forDirectory(app.noBackupFilesDir).clear()
-        SentinelTorManager::class.java.getDeclaredField("runtime").apply {
-            isAccessible = true
-            set(SentinelTorManager, null)
+        try {
+            activities.closeAll()
+        } finally {
+            SentinelTorManager.onManualStart = null
+            startCount = 0
+            setTor(EnumTorState.OFF, 0, proxy = null)
+            prefs.enableTor = false
+            CommunityDojoCache.forDirectory(app.noBackupFilesDir).clear()
+            SentinelTorManager::class.java.getDeclaredField("runtime").apply {
+                isAccessible = true
+                set(SentinelTorManager, null)
+            }
+            GlobalContext.getOrNull()?.let { stopKoin() }
         }
-        GlobalContext.getOrNull()?.let { stopKoin() }
     }
 
     @Test
@@ -356,7 +363,7 @@ class DojoConnectTorOffTest {
     }
 
     private fun openListWithCache(): Pair<DojoConfigureBottomSheet, CommunityDojoListBottomSheet> {
-        val controller = Robolectric.buildActivity(AppCompatActivity::class.java)
+        val controller = activities.track(Robolectric.buildActivity(AppCompatActivity::class.java))
         controller.get().setTheme(R.style.AppThemeV3)
         val activity = controller.setup().get()
         val sheet = DojoConfigureBottomSheet.newInstance("dojo_connect_tor_off_test")
