@@ -94,6 +94,12 @@ jobs:
             :boltzmann-java:assemble \
             :hummingbird-android:assembleDebug \
             :xmanager-protocol:assemble
+          # Stop leftover JVMs before analysis. Other CI jobs keep
+          # the Gradle daemon (org.gradle.daemon=true), so this step
+          # uses --stop rather than --no-daemon. Gradle --stop does
+          # not always reap the Kotlin compile daemon.
+          ./gradlew --stop
+          pkill -f 'org.jetbrains.kotlin.daemon' || true
 
       - name: Perform CodeQL analysis
         # codeql-bundle-v2.27.6
@@ -101,3 +107,7 @@ jobs:
         with:
           category: "/language:java-kotlin"
           upload: true
+          # Auto budget on this 4-vCPU ubuntu-26.04 runner was 14301 MB,
+          # which leaves little headroom if a daemon is still resident.
+          ram: 12000
+          threads: 4
