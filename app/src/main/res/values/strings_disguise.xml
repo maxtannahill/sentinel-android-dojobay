@@ -19,9 +19,9 @@
     <string name="show_sentinel_confirm_message">The Sentinel icon and name come back, and Sentinel will close when the change is done.</string>
     <string name="show_sentinel_confirm">Show icon</string>
 
-    <string name="disguise_done_hidden">Done. Sentinel will close now. To open it again, tap the new icon, then tap the title five times.</string>
-    <string name="disguise_done_shown">Done. Sentinel will close now. To open it again, tap the Sentinel icon.</string>
-    <string name="disguise_done_ok">OK</string>
+    <string name="disguise_closing_hidden">Sentinel will close now. To open it again, tap the new icon, then tap the title five times.</string>
+    <string name="disguise_closing_shown">Sentinel will close now. To open it again, tap the Sentinel icon.</string>
+    <string name="disguise_closing_ok">OK</string>
     <string name="disguise_switch_failed">Couldn\'t change the app icon. Nothing was changed.</string>
 
     <string name="erase_tasks_warning">This also deletes your Tasks to-do list. It isn\'t included in Export Sentinel Backup and can\'t be restored afterward. To keep a copy, export it from Tasks first.</string>

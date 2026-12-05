@@ -37,6 +37,7 @@ import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.data.repository.ExchangeRateRepository
 import com.samourai.sentinel.disguise.DisguiseController
 import com.samourai.sentinel.disguise.DisguiseCoordinator
+import com.samourai.sentinel.disguise.TaskCloser
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.ui.SentinelActivity
 import com.samourai.sentinel.ui.dojo.CommunityDojoCache
@@ -118,6 +119,9 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
      */
     internal var disguiseCoordinatorProvider: () -> DisguiseCoordinator =
         { DisguiseCoordinator.forApp(requireContext(), prefsUtil) }
+
+    /** Closes Sentinel's task after the switch. Tests replace it. */
+    internal var taskCloser: (Activity) -> Unit = { TaskCloser.closeWholeTask(it) }
 
     /** The countdown on the first Hide as Tasks confirmation. */
     private val countdownHandler = Handler(Looper.getMainLooper())
@@ -765,8 +769,8 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
         when (action) {
             GatedAction.EXPORT -> export()
             GatedAction.ERASE -> clearWallet()
-            GatedAction.HIDE_ON -> applyHidden(true)
-            GatedAction.HIDE_OFF -> applyHidden(false)
+            GatedAction.HIDE_ON -> confirmClosing(true)
+            GatedAction.HIDE_OFF -> confirmClosing(false)
         }
     }
 
@@ -835,11 +839,31 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
     }
 
     /**
-     * Runs the switch off the main thread. The toggle ends in a known state
-     * on purpose: a dialog that can't be dismissed says Sentinel will close,
-     * and OK removes Sentinel's whole task. Closing the task may stop Tor.
+     * The last step before the switch: a dialog that can't be dismissed says
+     * Sentinel will close. OK runs the switch and closes Sentinel's task.
+     *
+     * It comes first because the switch can end the screen under the user:
+     * when Sentinel was opened from its own icon, disabling that launcher
+     * entry makes Android 11 and later finish the whole task, with no dialog
+     * to show afterwards. Asking first ends the toggle in a known state
+     * whichever icon started it. Cancelling earlier, or never getting here,
+     * leaves the icon and the setting as they were.
      */
-    private fun applyHidden(hidden: Boolean) {
+    private fun confirmClosing(hidden: Boolean) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setMessage(if (hidden) R.string.disguise_closing_hidden else R.string.disguise_closing_shown)
+            .setCancelable(false)
+            .setPositiveButton(R.string.disguise_closing_ok) { _, _ -> switchAndClose(hidden) }
+            .show()
+    }
+
+    /**
+     * Runs the switch off the main thread, then closes Sentinel's whole task.
+     * If the switch fails nothing changed and Sentinel stays open. Closing the
+     * task doesn't stop Tor or end the process.
+     */
+    private fun switchAndClose(hidden: Boolean) {
+        val host = requireActivity()
         val coordinator = disguiseCoordinatorProvider()
         settingsScope.launch {
             val result = withContext(Dispatchers.IO) {
@@ -850,22 +874,14 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
                     DisguiseController.Result.FAILED
                 }
             }
-            if (!isAdded) return@launch
             if (result == DisguiseController.Result.FAILED) {
-                Toast.makeText(requireContext(), R.string.disguise_switch_failed, Toast.LENGTH_LONG).show()
+                if (isAdded) Toast.makeText(requireContext(), R.string.disguise_switch_failed, Toast.LENGTH_LONG).show()
                 return@launch
             }
-            findPreference<CheckBoxPreference>("hideAsTasks")?.isChecked = hidden
-            showClosingDialog(hidden)
+            if (isAdded) findPreference<CheckBoxPreference>("hideAsTasks")?.isChecked = hidden
+            // The system may already have finished the screens; closing again is harmless.
+            taskCloser(host)
         }
-    }
-
-    private fun showClosingDialog(hidden: Boolean) {
-        MaterialAlertDialogBuilder(requireContext())
-            .setMessage(if (hidden) R.string.disguise_done_hidden else R.string.disguise_done_shown)
-            .setCancelable(false)
-            .setPositiveButton(R.string.disguise_done_ok) { _, _ -> requireActivity().finishAndRemoveTask() }
-            .show()
     }
 
     private fun onPinEntered(pin: String) {

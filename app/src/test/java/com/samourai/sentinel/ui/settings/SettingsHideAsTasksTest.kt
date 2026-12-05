@@ -80,6 +80,7 @@ class SettingsHideAsTasksTest {
     private lateinit var tasks: TaskStore
     private lateinit var states: FakeStates
     private var cleared = 0
+    private val closed = mutableListOf<android.app.Activity>()
     private var controller: ActivityController<SettingsActivity>? = null
 
     private val main = ComponentName("com.samourai.sentinel", DisguiseController.MAIN_ENTRY)
@@ -90,11 +91,13 @@ class SettingsHideAsTasksTest {
         var stealthState = COMPONENT_ENABLED_STATE_DEFAULT
         var ignoreWritesTo: ComponentName? = null
         var writes = 0
+        var onWrite: () -> Unit = {}
 
         override fun get(component: ComponentName) = if (component == main) mainState else stealthState
 
         override fun set(component: ComponentName, newState: Int) {
             writes++
+            onWrite()
             if (component == ignoreWritesTo) return
             if (component == main) mainState = newState else stealthState = newState
         }
@@ -124,6 +127,7 @@ class SettingsHideAsTasksTest {
         tasks = TaskStore(listFile)
         states = FakeStates()
         cleared = 0
+        closed.clear()
         startKoin {
             androidContext(app)
             modules(
@@ -247,30 +251,71 @@ class SettingsHideAsTasksTest {
     }
 
     @Test
-    fun `with no PIN set hiding runs after the final confirm and ends with the closing dialog`() {
+    fun `with no PIN set the closing dialog comes first and OK runs the switch and closes`() {
         assertFalse(prefs.isPinConfigured())
         val settings = openSettings()
         confirmHideThroughDialogs(settings)
 
         assertFalse("no PIN set, so no pad", gatePadVisible(settings))
-        waitUntil("closing dialog") { anyDialogContains(CLOSING_HIDDEN) }
+        // The dialog is up before anything has changed.
+        assertTrue(anyDialogContains(CLOSING_HIDDEN))
+        assertEquals(0, states.writes)
+        assertEquals(false, prefs.hideAsTasks)
+        assertTrue(closed.isEmpty())
+
+        // It can't be dismissed.
+        val closing = showingDialogs().first { dialogText(it).contains(CLOSING_HIDDEN) } as AlertDialog
+        closing.onBackPressed()
+        idle()
+        assertTrue(closing.isShowing)
+        assertEquals(0, states.writes)
+
+        closing.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        waitUntil("Sentinel closed") { closed.isNotEmpty() }
 
         assertEquals(true, prefs.hideAsTasks)
         assertEquals(COMPONENT_ENABLED_STATE_ENABLED, states.stealthState)
         assertEquals(COMPONENT_ENABLED_STATE_DISABLED, states.mainState)
         assertEquals(1, cleared)
         assertTrue(checkbox(settings).isChecked)
+        assertEquals(listOf<android.app.Activity>(settings), closed)
+    }
 
-        // The dialog can't be dismissed, and Sentinel stays open until OK.
-        val closing = showingDialogs().first { dialogText(it).contains(CLOSING_HIDDEN) }
-        closing.onBackPressed()
-        idle()
-        assertTrue(closing.isShowing)
-        assertFalse(settings.isFinishing)
+    @Test
+    fun `OK closes the whole task through the real closer`() {
+        val settings = openSettings(realCloser = true)
+        confirmHideThroughDialogs(settings)
+        topAlert().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        waitUntil("Settings finishing") { settings.isFinishing }
+        assertEquals(COMPONENT_ENABLED_STATE_ENABLED, states.stealthState)
+    }
 
-        (closing as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-        idle()
-        assertTrue("OK closes Sentinel's task", settings.isFinishing)
+    @Test
+    fun `the toggle still closes Sentinel when the system already finished the screens during the switch`() {
+        // Opened from the Sentinel icon, disabling that entry makes Android finish the task.
+        states.onWrite = {
+            android.os.Handler(Looper.getMainLooper()).post { controller?.get()?.finish() }
+        }
+        val settings = openSettings()
+        confirmHideThroughDialogs(settings)
+        topAlert().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        waitUntil("Sentinel closed") { closed.isNotEmpty() }
+
+        assertEquals(true, prefs.hideAsTasks)
+        assertEquals(COMPONENT_ENABLED_STATE_ENABLED, states.stealthState)
+        assertEquals(1, cleared)
+    }
+
+    @Test
+    fun `leaving the closing dialog unanswered changes nothing`() {
+        val settings = openSettings()
+        confirmHideThroughDialogs(settings)
+        assertTrue(anyDialogContains(CLOSING_HIDDEN))
+        closeActivity()
+        idleUntilQuiet()
+        assertEquals(0, states.writes)
+        assertEquals(false, prefs.hideAsTasks)
+        assertTrue(closed.isEmpty())
     }
 
     @Test
@@ -294,9 +339,12 @@ class SettingsHideAsTasksTest {
 
         enterGatePin(settings, RIGHT_PIN)
         waitUntil("closing dialog") { anyDialogContains(CLOSING_HIDDEN) }
+        assertFalse(gatePadVisible(settings))
+        assertEquals("the switch waits for OK", 0, states.writes)
+        topAlert().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        waitUntil("Sentinel closed") { closed.isNotEmpty() }
         assertEquals(true, prefs.hideAsTasks)
         assertEquals(COMPONENT_ENABLED_STATE_ENABLED, states.stealthState)
-        assertFalse(gatePadVisible(settings))
     }
 
     @Test
@@ -329,19 +377,19 @@ class SettingsHideAsTasksTest {
         confirm.performClick()
         idle()
 
-        waitUntil("closing dialog") { anyDialogContains(CLOSING_SHOWN) }
-        assertEquals(false, prefs.hideAsTasks)
-        assertEquals(COMPONENT_ENABLED_STATE_ENABLED, states.mainState)
-        assertEquals(COMPONENT_ENABLED_STATE_DISABLED, states.stealthState)
-        assertFalse(checkbox(settings).isChecked)
-
+        assertTrue(anyDialogContains(CLOSING_SHOWN))
+        assertEquals("nothing has changed yet", true, prefs.hideAsTasks)
         val closing = showingDialogs().first { dialogText(it).contains(CLOSING_SHOWN) } as AlertDialog
         closing.onBackPressed()
         idle()
         assertTrue(closing.isShowing)
         closing.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
-        idle()
-        assertTrue(settings.isFinishing)
+        waitUntil("Sentinel closed") { closed.isNotEmpty() }
+
+        assertEquals(false, prefs.hideAsTasks)
+        assertEquals(COMPONENT_ENABLED_STATE_ENABLED, states.mainState)
+        assertEquals(COMPONENT_ENABLED_STATE_DISABLED, states.stealthState)
+        assertFalse(checkbox(settings).isChecked)
     }
 
     @Test
@@ -357,6 +405,9 @@ class SettingsHideAsTasksTest {
 
         enterGatePin(settings, RIGHT_PIN)
         waitUntil("closing dialog") { anyDialogContains(CLOSING_SHOWN) }
+        assertEquals(true, prefs.hideAsTasks)
+        topAlert().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        waitUntil("Sentinel closed") { closed.isNotEmpty() }
         assertEquals(false, prefs.hideAsTasks)
     }
 
@@ -365,13 +416,14 @@ class SettingsHideAsTasksTest {
         states.ignoreWritesTo = stealth
         val settings = openSettings()
         confirmHideThroughDialogs(settings)
+        topAlert().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         idleUntilQuiet()
 
         assertEquals(false, prefs.hideAsTasks)
         assertFalse(checkbox(settings).isChecked)
         assertEquals(0, cleared)
         assertEquals(COMPONENT_ENABLED_STATE_DEFAULT, states.mainState)
-        assertFalse(anyDialogContains(CLOSING_HIDDEN))
+        assertTrue(closed.isEmpty())
         assertFalse(settings.isFinishing)
     }
 
@@ -462,7 +514,7 @@ class SettingsHideAsTasksTest {
         access.updatePin()
     }
 
-    private fun openSettings(): SettingsActivity {
+    private fun openSettings(realCloser: Boolean = false): SettingsActivity {
         closeActivity()
         val built = Robolectric.buildActivity(SettingsActivity::class.java)
         built.get().setTheme(R.style.AppThemeV3)
@@ -475,6 +527,7 @@ class SettingsHideAsTasksTest {
                 DisguiseController(states, main, stealth), prefs, tasks, { cleared++ }, {},
             )
         }
+        if (!realCloser) settingsFragment(activity).taskCloser = { closed += it }
         return activity
     }
 
@@ -602,9 +655,9 @@ class SettingsHideAsTasksTest {
         private const val RIGHT_PIN = "24680"
         private const val WRONG_PIN = "13579"
         private const val CLOSING_HIDDEN =
-            "Done. Sentinel will close now. To open it again, tap the new icon, then tap the title five times."
+            "Sentinel will close now. To open it again, tap the new icon, then tap the title five times."
         private const val CLOSING_SHOWN =
-            "Done. Sentinel will close now. To open it again, tap the Sentinel icon."
+            "Sentinel will close now. To open it again, tap the Sentinel icon."
         private const val ERASE_WARNING =
             "This also deletes your Tasks to-do list. It isn't included in Export Sentinel Backup and can't be restored afterward. To keep a copy, export it from Tasks first."
     }
