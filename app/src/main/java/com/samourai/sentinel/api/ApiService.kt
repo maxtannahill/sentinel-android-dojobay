@@ -756,7 +756,11 @@ open class ApiService {
             }
         } else {
             if (json.has("status") && json.getString("status").equals("error")) {
-                throw  Exception(json.getJSONObject("error").getString("message"))
+                val message = json.getJSONObject("error").getString("message")
+                if (isAlreadyKnownBroadcastMessage(message)) {
+                    throw TransactionAlreadyKnown(message)
+                }
+                throw Exception(message)
             } else {
                 throw InvalidResponse()
             }
@@ -765,6 +769,13 @@ open class ApiService {
 
     class ApiNotConfigured : Throwable(message = "Api endpoint is not configured")
     class InvalidResponse : Throwable(message = "Invalid response")
+
+    /**
+     * The node already has this transaction (mempool or chain). The
+     * push is not a success for labels or the success sheet, but the
+     * outputs can be recorded as recently paid: over-skipping is safe.
+     */
+    class TransactionAlreadyKnown(message: String) : Exception(message)
 
     /**
      * #522: a Dojo response envelope whose status is "error" - the

@@ -38,6 +38,7 @@ import com.samourai.sentinel.ui.dojo.CommunityDojoCache
 import com.samourai.sentinel.ui.dojo.PayNymCache
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.dojo.PubKeyRescanner
+import com.samourai.sentinel.ui.collectionDetails.send.RecentlyPaidOwnAddresses
 import com.samourai.sentinel.ui.home.HomeActivity
 import com.samourai.sentinel.ui.home.fiatDisabledPreference
 import com.samourai.sentinel.ui.utils.PrefsUtil
@@ -541,6 +542,10 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
                         val noBackupDir = requireContext().noBackupFilesDir
                         settingsScope.launch {
                             try {
+                                // Public output scripts only, but a wipe
+                                // must not leave the next wallet in this
+                                // process inheriting the previous skips.
+                                RecentlyPaidOwnAddresses.reset()
                                 SentinelTorManager.stop()
                                 withContext(Dispatchers.IO) {
                                     // The saved Community Dojos list goes
@@ -585,6 +590,10 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
                                     // after the observer's OFF and wedged the
                                     // state for process lifetime.
                                 }
+                                // Again after the wipe IO, so a broadcast
+                                // that finished during the erase cannot
+                                // leave skips for the next wallet.
+                                RecentlyPaidOwnAddresses.reset()
                                 startActivity(Intent(activity, HomeActivity::class.java).apply {
                                     // #528: CLEAR_TASK is ignored unless NEW_TASK is set too.
                                     addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)

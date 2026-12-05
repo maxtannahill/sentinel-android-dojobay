@@ -115,6 +115,7 @@ class ComposeLabelFinalizeTest {
     fun setUp() {
         ensureRuntime(server.url("/").toString())
         PendingDestinationLabel.reset()
+        RecentlyPaidOwnAddresses.reset()
         val suggested = SuggestedFee()
         suggested.defaultPerKB = BigInteger.valueOf(1000L)
         FeeUtil.getInstance().suggestedFee = suggested
@@ -129,6 +130,7 @@ class ComposeLabelFinalizeTest {
     fun tearDown() {
         viewModels.clear()
         PendingDestinationLabel.reset()
+        RecentlyPaidOwnAddresses.reset()
     }
 
     private val outside: String
@@ -152,6 +154,7 @@ class ComposeLabelFinalizeTest {
 
     /** What the Broadcast screen does after the node accepted [scripts]; waits for the write. */
     private fun broadcastAccepted(scripts: List<ByteArray>): Boolean {
+        RecentlyPaidOwnAddresses.recordBroadcast(scripts)
         val scope = CoroutineScope(Dispatchers.IO)
         val job = PendingDestinationLabel.commitOnBroadcast(scripts, scope, labels) ?: return false
         runBlocking { job.join() }
@@ -375,7 +378,12 @@ class ComposeLabelFinalizeTest {
         assertTrue(broadcastAccepted(broadcastScripts(first)))
         assertFalse(runBlocking { labels.labelledAddrRefs() }.contains(fresh))
 
-        // the next pick of the same collection walks to the same address
+        // The label is not a handed-out mark: once the list of recently
+        // paid addresses is gone (a restart), the walk lands on the same
+        // index again, so the label alone moved nothing. While the
+        // list holds the paid address the picker skips it
+        // (RecentlyPaidPickerWalkTest).
+        RecentlyPaidOwnAddresses.reset()
         val second = sendViewModel()
         assertEquals(fresh, pickOwn(second, spending))
         assertEquals(index, second.destinationWalkIndex())

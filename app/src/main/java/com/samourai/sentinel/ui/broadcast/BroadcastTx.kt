@@ -217,7 +217,12 @@ class BroadcastTx : SentinelActivity() {
             model.broadCast().invokeOnCompletion {
                 model.viewModelScope.launch(Dispatchers.Main) {
                     showLoading(false)
-                    if (it == null) {
+                    // The list update lives in BroadcastCompletion so a
+                    // failed push cannot record, and so an already-known
+                    // or timed-out push can record without committing a
+                    // label or showing the success sheet.
+                    val outcome = BroadcastCompletion.onFinished(it, outputScripts)
+                    if (outcome.commitLabelAndShowSuccess) {
                         onBroadcastSuccess?.invoke(hash)
                         // #729 (#644 follow-up): the node accepted the
                         // transaction - the one point a compose label is
@@ -234,10 +239,14 @@ class BroadcastTx : SentinelActivity() {
                         // #129: genuine scope teardown, not a broadcast failure -
                         // nothing to report. Pre-de-laundering this arrived as the
                         // laundered cause and toasted "Unable to broadcast".
-                    } else {
+                    } else if (it != null) {
                         Toast.makeText(
                                 applicationContext,
-                                "Unable to broadcast ${it.message}",
+                                BroadcastCompletion.failureToastMessage(
+                                    outcome,
+                                    it,
+                                    getString(R.string.broadcast_may_already_be_on_the_network),
+                                ),
                                 Toast.LENGTH_LONG
                         ).show()
                     }

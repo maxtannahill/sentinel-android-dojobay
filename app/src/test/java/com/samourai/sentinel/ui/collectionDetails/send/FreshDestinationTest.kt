@@ -13,17 +13,17 @@ class FreshDestinationTest {
 
     @Test
     fun historyMarksACandidateUsed() {
-        assertEquals(FreshnessReason.HISTORY, freshnessOf("c", setOf("c")) { false })
+        assertEquals(FreshnessReason.HISTORY, freshnessOf("c", setOf("c"), isLabelled = { false }))
     }
 
     @Test
     fun aLabelMarksACandidateUsedEvenWithNoHistory() {
-        assertEquals(FreshnessReason.LABEL, freshnessOf("c", emptySet()) { true })
+        assertEquals(FreshnessReason.LABEL, freshnessOf("c", emptySet(), isLabelled = { true }))
     }
 
     @Test
     fun anUnknownCandidateIsFresh() {
-        assertEquals(null, freshnessOf("c", emptySet()) { false })
+        assertEquals(null, freshnessOf("c", emptySet(), isLabelled = { false }))
     }
 
     @Test

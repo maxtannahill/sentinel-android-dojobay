@@ -52,7 +52,16 @@ sealed interface Destination {
 }
 
 /** #635: why one walk candidate was not fresh. */
-enum class FreshnessReason { HISTORY, LABEL }
+enum class FreshnessReason {
+    HISTORY,
+    LABEL,
+
+    /**
+     * Paid by a transaction this app broadcast, not yet in the synced
+     * history (see [RecentlyPaidOwnAddresses]).
+     */
+    RECENTLY_PAID,
+}
 
 /** #635: one skipped walk index and why. */
 data class FreshSkip(val index: Int, val reason: FreshnessReason)
@@ -75,15 +84,19 @@ internal const val RECEIVE_WALK_CEILING = 100
  * #635: the fresh verdict for one candidate, or null when it is fresh.
  * An address in the history is used; a labelled address is treated as
  * handed out even with no history on it yet (a label means a payer
- * already saw it). Both inputs are the caller's own reads.
+ * already saw it). An address a broadcast from this app just paid is
+ * used too, even before the next sync shows it ([isRecentlyPaid]).
+ * All inputs are the caller's own reads.
  */
 internal fun freshnessOf(
     candidate: String,
     usedAddresses: Set<String>,
     isLabelled: (String) -> Boolean,
+    isRecentlyPaid: (String) -> Boolean = { false },
 ): FreshnessReason? = when {
     isUsed(candidate, usedAddresses) -> FreshnessReason.HISTORY
     isLabelledAnyCase(candidate, isLabelled) -> FreshnessReason.LABEL
+    isRecentlyPaid(candidate) -> FreshnessReason.RECENTLY_PAID
     else -> null
 }
 
@@ -122,6 +135,7 @@ internal fun firstFresh(
     ceiling: Int,
     usedAddresses: Set<String>,
     isLabelled: (String) -> Boolean,
+    isRecentlyPaid: (String) -> Boolean = { false },
     derive: (Int) -> String?,
 ): FreshWalk {
     val skips = mutableListOf<FreshSkip>()
@@ -129,7 +143,7 @@ internal fun firstFresh(
     val last = first.coerceAtMost(Int.MAX_VALUE - ceiling) + ceiling
     for (index in first until last) {
         val candidate = derive(index) ?: return FreshWalk.Exhausted(skips.toList())
-        val reason = freshnessOf(candidate, usedAddresses, isLabelled)
+        val reason = freshnessOf(candidate, usedAddresses, isLabelled, isRecentlyPaid)
         if (reason == null) {
             return FreshWalk.Found(candidate, index, skips.toList())
         }

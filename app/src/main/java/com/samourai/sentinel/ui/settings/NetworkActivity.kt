@@ -29,6 +29,7 @@ import com.samourai.sentinel.ui.dojo.DojoCredentialsBottomSheet
 import com.samourai.sentinel.ui.dojo.DojoDisplaySnapshot
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.dojo.pairedExplorerOperator
+import com.samourai.sentinel.ui.collectionDetails.send.RecentlyPaidOwnAddresses
 import com.samourai.sentinel.ui.home.HomeActivity
 import com.samourai.sentinel.ui.utils.Preferences
 import com.samourai.sentinel.ui.utils.PrefsUtil
@@ -658,6 +659,9 @@ class NetworkActivity : SentinelActivity() {
      * Tor on the next launch whenever the user's own toggle is on.
      */
     private fun performNetworkSwitch(targetIsTestnet: Boolean) {
+        // The process survives the relaunch; drop in-memory skips so
+        // the other network (and a later switch back) starts clean.
+        RecentlyPaidOwnAddresses.reset()
         prefsUtil.testnet = targetIsTestnet
         dojoUtility.clearDojo()
         SentinelTorManager.stop()

@@ -1404,11 +1404,27 @@ class SendViewModel : ViewModel() {
                 .mapNotNull { it.addr }
                 .toSet()
             val labelled = labelRepository.labelledAddrRefs()
+            // A broadcast from this app that paid an address counts as
+            // used before the next sync shows it. An entry the history
+            // now shows is redundant and dropped; the rest stay.
+            val walkParams = SentinelState.getNetworkParam()
+            val network = RecentlyPaidOwnAddresses.networkName(activeIsTestnet)
+            if (walkParams != null) {
+                RecentlyPaidOwnAddresses.pruneSeen(network) { script ->
+                    val paid = addressOfScript(script, walkParams)
+                    paid != null &&
+                        freshnessOf(paid, historyAddresses, { false }) == FreshnessReason.HISTORY
+                }
+            }
             val walk = firstFresh(
                 start = pub.account_index,
                 ceiling = RECEIVE_WALK_CEILING,
                 usedAddresses = historyAddresses,
                 isLabelled = { it in labelled },
+                isRecentlyPaid = { candidate ->
+                    walkParams != null &&
+                        RecentlyPaidOwnAddresses.containsAddress(network, candidate, walkParams)
+                },
                 derive = { index -> derivedReceiveAddress(pub.pubKey, pub.type, index) },
             )
             // L5: the walk's address must pay the script an independent

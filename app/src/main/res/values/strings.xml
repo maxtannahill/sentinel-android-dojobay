@@ -799,6 +799,10 @@
          overflows its cap (8 inputs / 6 outputs), and the center node label. -->
     <string name="send_tx_diagram_more">%1$d more…</string>
     <string name="send_tx_diagram_transaction">Transaction</string>
+    <!-- #766: failure toast when a pushtx is already known to the
+         node, or timed out after a possible accept. A fixed sentence
+         with no address, amount, or error text. -->
+    <string name="broadcast_may_already_be_on_the_network">The transaction may already be on the network</string>
     <!-- #669: the compose progress note - shown while selection
          validation runs, so the button reads as busy, not dead. -->
     <string name="send_computing" translatable="false">Calculating…</string>
