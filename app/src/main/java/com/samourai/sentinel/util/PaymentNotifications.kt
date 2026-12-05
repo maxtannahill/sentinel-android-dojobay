@@ -140,7 +140,9 @@ object PaymentNotifications {
             }
         }
         forgetAll(context)
-        Timber.i("Payment notifications: cancelled %d (recorded %d, showing %d)", targets.size, recorded.size, listed)
-        return targets.size
+        val cancelled: Int = targets.size
+        val recordedCount: Int = recorded.size
+        Timber.i("Payment notifications: cancelled %d (recorded %d, showing %d)", cancelled, recordedCount, listed)
+        return cancelled
     }
 }
