@@ -67,7 +67,7 @@ class TasksActivityTest {
         times.forEach { now = it; title(activity).performClick() }
 
     @Test
-    fun `five taps hand off to the neutral entry in a fresh task and finish only this screen`() {
+    fun `five taps hand off to the neutral entry in a fresh task and close this one`() {
         store.save(listOf(TaskItem("a", "Call dentist", false, 0L, null, Priority.MEDIUM)))
         val activity = launch().get()
         tap(activity, 0, 200, 400, 600, 800)
@@ -112,12 +112,13 @@ class TasksActivityTest {
     }
 
     @Test
-    fun `the hand-off never removes the task`() {
+    fun `the hand-off removes the Tasks task`() {
         val source = listOf(
             File("app/src/main/java/com/samourai/sentinel/ui/tasks/TasksActivity.kt"),
             File("src/main/java/com/samourai/sentinel/ui/tasks/TasksActivity.kt"),
         ).first { it.isFile }.readText()
-        assertFalse(Regex("""finishAndRemoveTask\s*\(""").containsMatchIn(source))
+        assertTrue(Regex("""finishAndRemoveTask\s*\(""").containsMatchIn(source))
+        assertFalse(Regex("""^\s*finish\s*\(\s*\)""", RegexOption.MULTILINE).containsMatchIn(source))
     }
 
     @Test

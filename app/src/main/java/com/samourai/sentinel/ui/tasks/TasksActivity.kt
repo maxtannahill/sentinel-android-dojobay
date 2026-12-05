@@ -100,16 +100,17 @@ class TasksActivity : AppCompatActivity() {
     /**
      * The hand-off. Sentinel starts in a fresh task (or a cleared one), so
      * the gesture always lands on the PIN pad, or straight in when no PIN
-     * is set. Only this screen finishes: removing the task could stop Tor
-     * and end the process, and a Tasks entry left in Recents fits the
-     * disguise. The list is not touched.
+     * is set. The Tasks task is removed with it, so no Tasks card is left
+     * in Recents beside the Sentinel one. Device testing on API 24, 30 and
+     * 34 showed that removing the task does not stop Tor or end the
+     * process. The list is not touched.
      */
     private fun openSentinel() {
         startActivity(
             Intent(this, TasksEntryActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         )
-        finish()
+        finishAndRemoveTask()
     }
 
     private fun showSheet(sheet: TaskSheet) {
