@@ -65,13 +65,13 @@ class TaskStore(private val file: File) {
         fun forApp(context: Context): TaskStore =
             TaskStore(File(context.applicationContext.filesDir, FILE_NAME))
 
-        fun encode(items: List<TaskItem>): String {
+        /** [exportedAt] (epoch milliseconds) adds the `exported` field of an export file. */
+        fun encode(items: List<TaskItem>, exportedAt: Long? = null): String {
             val tasks = JSONArray()
             items.forEach { tasks.put(toJson(it)) }
-            return JSONObject()
-                .put("version", VERSION)
-                .put("tasks", tasks)
-                .toString()
+            val root = JSONObject().put("version", VERSION)
+            if (exportedAt != null) root.put("exported", formatInstant(exportedAt))
+            return root.put("tasks", tasks).toString()
         }
 
         fun toJson(item: TaskItem): JSONObject = JSONObject()

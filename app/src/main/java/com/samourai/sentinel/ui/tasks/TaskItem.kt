@@ -51,6 +51,23 @@ object TaskDays {
 
     fun isDay(value: String?): Boolean = value != null && DAY.matches(value)
 
+    /** [isDay] and a date that exists: 2026-02-30 is not one. */
+    fun isRealDay(value: String?): Boolean {
+        if (!isDay(value)) return false
+        val parts = value!!.split("-").map { it.toInt() }
+        val calendar = Calendar.getInstance().apply {
+            clear()
+            isLenient = false
+            set(parts[0], parts[1] - 1, parts[2])
+        }
+        return try {
+            calendar.timeInMillis
+            true
+        } catch (e: IllegalArgumentException) {
+            false
+        }
+    }
+
     fun of(calendar: Calendar): String = String.format(
         java.util.Locale.ROOT,
         "%04d-%02d-%02d",

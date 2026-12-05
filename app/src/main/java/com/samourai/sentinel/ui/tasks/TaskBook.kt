@@ -62,6 +62,26 @@ class TaskBook(initial: List<TaskItem> = emptyList()) {
         return before - items.size
     }
 
+    data class MergeResult(val added: Int, val skipped: Int)
+
+    /**
+     * Import. A task is added when its id is not already on the list. A
+     * task whose id is already here is skipped and the existing one wins:
+     * nothing on the list is replaced, edited or deleted. Tasks with the
+     * same title and different ids are both kept.
+     */
+    fun merge(imported: List<TaskItem>): MergeResult {
+        val known = items.mapTo(HashSet()) { it.id }
+        var added = 0
+        for (item in imported) {
+            if (known.add(item.id)) {
+                items.add(item)
+                added++
+            }
+        }
+        return MergeResult(added, imported.size - added)
+    }
+
     fun inView(view: TaskView, today: String): List<TaskItem> =
         sorted(items.filter { viewOf(it, today) == view })
 

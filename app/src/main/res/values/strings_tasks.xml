@@ -28,6 +28,22 @@
     <string name="tasks_clear_completed">Clear completed</string>
     <string name="tasks_cleared">Cleared %1$d completed</string>
     <string name="tasks_overdue">Due %1$s</string>
+    <string name="tasks_import">Import tasks</string>
+    <string name="tasks_export">Export tasks</string>
+    <plurals name="tasks_exported">
+        <item quantity="one">Exported %1$d task</item>
+        <item quantity="other">Exported %1$d tasks</item>
+    </plurals>
+    <plurals name="tasks_imported">
+        <item quantity="one">Imported %1$d task.</item>
+        <item quantity="other">Imported %1$d tasks.</item>
+    </plurals>
+    <plurals name="tasks_import_skipped">
+        <item quantity="one">Skipped %1$d that was already on the list.</item>
+        <item quantity="other">Skipped %1$d that were already on the list.</item>
+    </plurals>
+    <string name="tasks_import_failed">Couldn\'t import this file</string>
+    <string name="tasks_export_failed">Couldn\'t export tasks</string>
     <string name="tasks_mark_done">Mark done</string>
     <string name="tasks_mark_not_done">Mark not done</string>
 </resources>
