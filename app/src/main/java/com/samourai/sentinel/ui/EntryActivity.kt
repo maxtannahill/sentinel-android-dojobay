@@ -26,11 +26,12 @@ import timber.log.Timber
 import java.io.File
 
 /**
- * sentinel-android
- *
+ * The lock / no-PIN entry. Launchers reach it through the
+ * `.ui.MainActivity` activity-alias in the manifest, which keeps the
+ * component name existing home-screen icons point at. Open so
+ * [TasksEntryActivity] can reuse it with a neutral theme.
  */
-
-class MainActivity : AppCompatActivity() {
+open class EntryActivity : AppCompatActivity() {
 
     private val prefsUtil: PrefsUtil by inject(PrefsUtil::class.java);
     private val dojoUtil: DojoUtility by inject(DojoUtility::class.java);
@@ -120,7 +121,7 @@ class MainActivity : AppCompatActivity() {
                     // The PIN was never judged. The pad says so in red
                     // and the toast repeats the same words.
                     dialog.resetPad(message)
-                    Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@EntryActivity, message, Toast.LENGTH_LONG).show()
                 },
                 onSuccess = {
                     delay(100)
@@ -225,7 +226,7 @@ class MainActivity : AppCompatActivity() {
 
         /** No CLEAR_TASK: the expired activity stays underneath, covered. */
         internal fun relockIntent(context: Context): Intent =
-            Intent(context, MainActivity::class.java).putExtra(EXTRA_RELOCK, true)
+            Intent(context, EntryActivity::class.java).putExtra(EXTRA_RELOCK, true)
 
         const val TAG_UNLOCK_PIN = "lock_screen_unlock"
         const val REQUEST_KEY_UNLOCK_PIN = "lock_screen_unlock_result"

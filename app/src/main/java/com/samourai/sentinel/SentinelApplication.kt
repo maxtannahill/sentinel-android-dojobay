@@ -20,6 +20,7 @@ import com.samourai.sentinel.data.repository.LabelRepository
 import com.samourai.sentinel.data.repository.ExchangeRateRepository
 import com.samourai.sentinel.data.repository.FeeRepository
 import com.samourai.sentinel.data.repository.TransactionsRepository
+import com.samourai.sentinel.disguise.DisguiseController
 import com.samourai.sentinel.service.WebSocketHandler
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.tor.TorForegroundObserver
@@ -61,6 +62,7 @@ class SentinelApplication : Application() {
 
         setUpChannels()
         initializeDI()
+        repairLauncherEntries()
         setUpTor()
         registerTorForegroundObserver()
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
@@ -80,6 +82,20 @@ class SentinelApplication : Application() {
             Timber.plant(CrashReportingTree(cacheDir))
         }
         scheduleAutoOriginMigration()
+    }
+
+    /**
+     * Hide as Tasks: brings the launcher entries back in line with the
+     * stored setting after a lost write, a crash mid-switch or cleared
+     * app data. Writes nothing when they already agree, which is always
+     * the case for a user who never hid. Off the main thread: on API 30+
+     * the write is synchronous to disk.
+     */
+    private fun repairLauncherEntries() {
+        apiScope.launch {
+            DisguiseController.forApp(this@SentinelApplication)
+                .repair(prefsUtil.hideAsTasks == true)
+        }
     }
 
     /**

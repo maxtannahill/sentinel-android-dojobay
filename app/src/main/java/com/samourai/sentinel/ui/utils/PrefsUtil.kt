@@ -39,6 +39,8 @@ private const val LEGACY_REFRESH_TOKEN_KEY = "refreshToken"
  * The custom Dojo Bay address and its operator code decide which directory
  * the app trusts, so a restored backup (possibly someone else's) must not
  * change them silently; they stay on the device.
+ * Hide as Tasks is device-local: a backup never says whether the icon
+ * was hidden, and importing one can never hide it.
  */
 val PREFS_OMITTED_FROM_BACKUP = setOf(
     "pinHash",
@@ -51,6 +53,7 @@ val PREFS_OMITTED_FROM_BACKUP = setOf(
     "dojoBayUrl",
     "dojoBayPinnedCode",
     "dojoReportedVersion",
+    "hideAsTasks",
 )
 const val XPUB = "xpub"
 const val SCRAMBLE_PIN = "scramblePin"
@@ -69,6 +72,9 @@ class PrefsUtil(context: Context) : Preferences(context, "${context.packageName}
     var currentFeeType by intPref(defaultValue = 0)
     var haptics by booleanPref(defaultValue = false)
     var streetMode by booleanPref(defaultValue = false)
+    // Hide as Tasks. The launcher entries in PackageManager follow this at
+    // startup (DisguiseController.repair). Not in backups.
+    var hideAsTasks by booleanPref(defaultValue = false, commitWrite = true)
     var balanceDisplayMode by stringPref(defaultValue = "BTC")
     // commitWrite: the wrapped key has to be durable before payload files
     // are rewritten, and apply() can still be sitting in a buffer if the

@@ -155,17 +155,32 @@ class PinGateUiTest {
         assertTrue(activity.window.isSecure())
     }
 
-    private fun launch(): MainActivity {
-        val controller = activities.track(Robolectric.buildActivity(MainActivity::class.java))
+    @Test
+    fun `the Tasks hand-off entry shows the same PIN pad`() {
+        val controller = activities.track(Robolectric.buildActivity(TasksEntryActivity::class.java))
+        controller.get().setTheme(R.style.Theme_TasksEntry)
+        val activity = controller.setup().get()
+        ShadowLooper.idleMainLooper()
+        val pad = pad(activity)
+        assertEquals(
+            "Enter pin code",
+            pad.requireView().findViewById<TextView>(R.id.lockScreenText).text.toString(),
+        )
+        assertTrue(activity.window.isSecure())
+        assertFalse("the gesture must not skip the PIN", activity.isFinishing)
+    }
+
+    private fun launch(): EntryActivity {
+        val controller = activities.track(Robolectric.buildActivity(EntryActivity::class.java))
         controller.get().setTheme(R.style.AppThemeV3)
         val activity = controller.setup().get()
         ShadowLooper.idleMainLooper()
         return activity
     }
 
-    private fun pad(activity: MainActivity): LockScreenDialog {
+    private fun pad(activity: EntryActivity): LockScreenDialog {
         val pad = activity.supportFragmentManager
-            .findFragmentByTag(MainActivity.TAG_UNLOCK_PIN) as LockScreenDialog
+            .findFragmentByTag(EntryActivity.TAG_UNLOCK_PIN) as LockScreenDialog
         assertNotNull(pad.view)
         return pad
     }

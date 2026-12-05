@@ -9,7 +9,7 @@ import com.samourai.sentinel.core.access.AccessFactory
 import com.samourai.sentinel.data.db.SentinelCollectionStore
 import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.test.LiveActivities
-import com.samourai.sentinel.ui.MainActivity
+import com.samourai.sentinel.ui.EntryActivity
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import org.junit.After
@@ -82,7 +82,7 @@ class ExplorerWebViewSessionGateTest {
         assertTrue(activity.isFinishing)
         assertNull(activity.findViewById(R.id.webView))
         val started = shadowOf(activity).nextStartedActivity
-        assertEquals(MainActivity::class.java.name, started.component?.className)
+        assertEquals(EntryActivity::class.java.name, started.component?.className)
         assertTrue(started.flags and Intent.FLAG_ACTIVITY_CLEAR_TASK != 0)
         assertTrue(started.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
     }

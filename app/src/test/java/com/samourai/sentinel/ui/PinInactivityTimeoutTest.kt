@@ -126,7 +126,7 @@ class PinInactivityTimeoutTest {
         assertFalse(body.contains("CLEAR_TASK"))
         assertFalse(body.contains("finish()"))
         val lock = activity.substring(activity.indexOf("private fun lockInPlace()"), activity.indexOf("override fun onUserInteraction()"))
-        assertTrue(lock.contains("MainActivity.relockIntent(this)"))
+        assertTrue(lock.contains("EntryActivity.relockIntent(this)"))
         assertFalse(lock.contains("CLEAR_TASK"))
         // Locked: bail out before the admitted hook. Admitted: the hook runs last.
         val bail = body.indexOf("return", body.indexOf("lockInPlace()"))
@@ -171,7 +171,7 @@ class PinInactivityTimeoutTest {
     fun `relock intent does not clear the task and a correct pin only closes it`() {
         val flags = Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK
         assertTrue(flags != 0)
-        val main = source("app/src/main/java/com/samourai/sentinel/ui/MainActivity.kt")
+        val main = source("app/src/main/java/com/samourai/sentinel/ui/EntryActivity.kt")
         val factory = main.substring(main.indexOf("internal fun relockIntent"), main.indexOf("const val TAG_UNLOCK_PIN"))
         assertTrue(factory.contains("EXTRA_RELOCK, true"))
         assertFalse(factory.contains("addFlags"))
@@ -186,7 +186,7 @@ class PinInactivityTimeoutTest {
 
     @Test
     fun `backing out of the relock pad still removes the task`() {
-        val main = source("app/src/main/java/com/samourai/sentinel/ui/MainActivity.kt")
+        val main = source("app/src/main/java/com/samourai/sentinel/ui/EntryActivity.kt")
         val back = main.substring(main.indexOf("override fun onBackPressed()"), main.indexOf("companion object"))
         assertTrue(back.contains("finishAndRemoveTask()"))
         assertEquals(1, Regex("finishAndRemoveTask\\(\\)").findAll(back).count())

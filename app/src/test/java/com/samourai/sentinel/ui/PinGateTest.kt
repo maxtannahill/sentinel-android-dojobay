@@ -43,7 +43,7 @@ class PinGateTest {
                 }
             }
         assertTrue(offenders.joinToString("\n"), offenders.isEmpty())
-        assertTrue(pairedFlagCount("app/src/main/java/com/samourai/sentinel/ui/MainActivity.kt") >= 1)
+        assertTrue(pairedFlagCount("app/src/main/java/com/samourai/sentinel/ui/EntryActivity.kt") >= 1)
         assertTrue(pairedFlagCount("app/src/main/java/com/samourai/sentinel/ui/SentinelActivity.kt") >= 1)
         assertTrue(pairedFlagCount("app/src/main/java/com/samourai/sentinel/ui/settings/NetworkActivity.kt") >= 1)
         assertTrue(pairedFlagCount("app/src/main/java/com/samourai/sentinel/ui/settings/SettingsActivity.kt") >= 1)
@@ -149,7 +149,7 @@ class PinGateTest {
 
     @Test
     fun `the pin screen wires the latch, the verdict, and the task exit`() {
-        val main = source("app/src/main/java/com/samourai/sentinel/ui/MainActivity.kt")
+        val main = source("app/src/main/java/com/samourai/sentinel/ui/EntryActivity.kt")
         val unlock = functionBody(main, "private fun onUnlockPin(pin: String)")
         assertTrue(unlock.contains("if (unlockBusy)"))
         assertTrue(unlock.contains("unlockBusy = true"))
@@ -158,7 +158,7 @@ class PinGateTest {
         assertEquals(1, Regex("unlockBusy = false").findAll(unlock).count())
         assertTrue(unlock.contains("dialog.showError()"))
         assertTrue(unlock.contains("dialog.resetPad(message)"))
-        assertTrue(unlock.contains("Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()"))
+        assertTrue(unlock.contains("Toast.makeText(this@EntryActivity, message, Toast.LENGTH_LONG).show()"))
         assertTrue(unlock.contains("navigate()"))
         val debug = unlock.substring(
             unlock.indexOf("if (BuildConfig.DEBUG)"),

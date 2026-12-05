@@ -113,7 +113,7 @@ public class AccessFactory {
     }
 
     /**
-     * #300: true only after this process has passed MainActivity's
+     * #300: true only after this process has passed EntryActivity's
      * unlock (or the no-PIN path). A new process starts false, so an
      * activity Android restores before the PIN cannot read payloads.
      * Static on purpose: the Koin instance and getInstance() must agree,
