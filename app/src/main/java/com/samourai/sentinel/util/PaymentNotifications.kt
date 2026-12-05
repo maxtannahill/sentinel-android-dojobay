@@ -4,6 +4,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.os.Build
+import android.service.notification.StatusBarNotification
+import timber.log.Timber
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.samourai.sentinel.R
@@ -62,28 +64,83 @@ object PaymentNotifications {
         )
         builder.setContentIntent(contentIntent())
         NotificationManagerCompat.from(context).notify(TAG, id, builder.build())
+        record(context, id)
         return true
     }
 
+    private const val IDS_PREFS = "payment_notification_ids"
+    private const val IDS_KEY = "ids"
+
+    /** Enough for any run of unread payments; the oldest ids drop first. */
+    private const val MAX_RECORDED_IDS = 100
+
     /**
-     * Cancels every payment notification still showing.
+     * Ids of the payment notifications this version posted. Clearing on hide
+     * cancels these by tag and id, so it doesn't depend on the system
+     * listing them back (API 24 didn't, on a device, even for ones carrying
+     * the tag).
+     */
+    private fun recordedIds(context: Context): List<Int> {
+        val raw = context.getSharedPreferences(IDS_PREFS, Context.MODE_PRIVATE).getString(IDS_KEY, null)
+            ?: return emptyList()
+        return raw.split(',').mapNotNull { it.toIntOrNull() }
+    }
+
+    private fun record(context: Context, id: Int) {
+        val ids = (recordedIds(context).filter { it != id } + id).takeLast(MAX_RECORDED_IDS)
+        context.getSharedPreferences(IDS_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(IDS_KEY, ids.joinToString(","))
+            .apply()
+    }
+
+    private fun forgetAll(context: Context) {
+        context.getSharedPreferences(IDS_PREFS, Context.MODE_PRIVATE).edit().remove(IDS_KEY).apply()
+    }
+
+    /**
+     * Cancels every payment notification still showing: the ones this
+     * version recorded, plus any the system lists as payment ones (tag, or
+     * the payments channel on API 26+). The listing is best effort.
      * @return how many were cancelled
      */
     fun clearPosted(context: Context): Int {
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             ?: return 0
-        var cleared = 0
-        for (active in manager.activeNotifications) {
-            val channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                active.notification.channelId
-            } else {
-                null
+        return clearPosted(context, manager) { manager.activeNotifications }
+    }
+
+    /** [listShowing] is a seam for tests: it stands in for the system's listing. */
+    internal fun clearPosted(
+        context: Context,
+        manager: NotificationManager,
+        listShowing: () -> Array<StatusBarNotification>,
+    ): Int {
+        val targets = LinkedHashSet<Pair<String?, Int>>()
+        val recorded = recordedIds(context)
+        recorded.forEach { targets += TAG to it }
+        var listed = 0
+        try {
+            for (active in listShowing()) {
+                listed++
+                val channel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    active.notification.channelId
+                } else {
+                    null
+                }
+                if (isPayment(active.tag, channel)) targets += active.tag to active.id
             }
-            if (isPayment(active.tag, channel)) {
-                manager.cancel(active.tag, active.id)
-                cleared++
+        } catch (e: RuntimeException) {
+            Timber.w(e, "Payment notifications: couldn't list the showing ones")
+        }
+        for ((tag, id) in targets) {
+            try {
+                manager.cancel(tag, id)
+            } catch (e: RuntimeException) {
+                Timber.w(e, "Payment notifications: couldn't cancel one")
             }
         }
-        return cleared
+        forgetAll(context)
+        Timber.i("Payment notifications: cancelled %d (recorded %d, showing %d)", targets.size, recorded.size, listed)
+        return targets.size
     }
 }
