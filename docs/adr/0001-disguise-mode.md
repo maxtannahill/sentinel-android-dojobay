@@ -1,0 +1,265 @@
+# ADR 0001: Disguise mode (Hide as Tasks)
+
+- Status: Accepted.
+- Date: 2026-12-05
+- Target release: 6.1. This isn't part of 6.0.0.
+- Code reviewed: `master` at `f715a59b9465209eefc995055d75a3a66d186a2e` (#765, committed 2026-12-04)
+- Source: the Sentinel Watch disguise mode design spec, version 2 of 5 December 2026 (referred to below as "the spec")
+- Scope of this change: documentation only. No product code changes.
+
+## Context
+
+Some users want the phone's home screen to stop advertising a Bitcoin wallet. The usual cases are a border check, a theft, or someone else picking up the phone for a moment. Sentinel is watch-only, but its collections still show balances, addresses and transaction history, so a quick look can still reveal a lot.
+
+The proposal is a setting called **Hide as Tasks**. It replaces Sentinel's launcher icon and label with a generic Tasks icon. Tapping that icon opens a small to-do app that actually works. Five quick taps on the Tasks title open Sentinel. If a User PIN is set, the PIN pad still appears.
+
+This is plausible deniability against a quick look. It isn't forensic hiding. The package name `com.samourai.sentinel` and the application label Sentinel still show in Settings > Apps, in ADB and anywhere else the system lists installed apps.
+
+Disguise mode only covers the app while it isn't open or running. Hiding anything about Sentinel while it is open or running is an explicit non-goal. That includes the Tor foreground notification.
+
+### What the code looks like today
+
+These points were checked against the commit above:
+
+- **Build targets.** `app/build.gradle` sets `minSdkVersion 24`, `targetSdkVersion 33` and `compileSdkVersion 35` for both flavors. The production `applicationId` is `com.samourai.sentinel`, with the label Sentinel. Staging uses `com.samourai.sentinel.staging`, with the label Sentinel Beta.
+- **Launcher.** MAIN/LAUNCHER sits on `com.samourai.sentinel.ui.MainActivity`, which is `exported="true"` and uses the `AppTheme.Splash` theme with the Sentinel splash logo. There's no `activity-alias` and no icon-switch code. `HomeActivity` still has its old launcher entry commented out.
+- **PIN lock.** When `PrefsUtil.isPinConfigured()` is true, `MainActivity.onCreate` adds `LockScreenDialog` with `PURPOSE_UNLOCK` and the message "Enter pin code". Otherwise it goes straight on. The pad sets `FLAG_SECURE` on its host window while it shows.
+- **Idle timeout.** `AccessFactory.TIMEOUT_DELAY` is 15 minutes. `SentinelActivity.onUserInteraction` refreshes it (#290, #408). `MainActivity` is a plain `AppCompatActivity`, so the pad itself never refreshes the timer.
+- **Settings PIN gate.** `MainSettingsFragment.requirePin` already gates on `prefsUtil.isPinConfigured()` and checks the PIN through `PinVault.verify`. See "Status of the Export/Erase PIN gate" below.
+- **Settings layout.** `res/xml/main_preferences.xml` has a Wallet category containing User PIN code, scramble, haptics, Street mode and Whirlpool auto labels.
+- **Sentinel backup.** `PrefsUtil.export()` and `import()` use reflection over declared prefs and skip anything named in `PREFS_OMITTED_FROM_BACKUP`. A new pref goes into the backup unless it's added to that set.
+- **System backup.** System backup and device-to-device transfer are already off. Since #695 the app sets `allowBackup="false"` and `fullBackupContent="false"`, and its `dataExtractionRules` exclude every domain.
+- **Erase all Sentinel data.** This runs behind the PIN gate. It stops Tor, clears the Community Dojos list, the PayNym cache, database rows, Dojo state, prefs, PIN state and payload files, then restarts at `HomeActivity` with `NEW_TASK | CLEAR_TASK`.
+- **Shortcuts and widgets.** The app publishes no static or dynamic shortcuts (no `shortcuts.xml` and no `ShortcutManager` calls) and has no app widgets.
+- **kmp-tor and task removal.** `app/src/main/res/values/attrs_tor_kmp.xml` sets `tor_service_stop_service_on_task_removed` and `tor_service_if_foreground_exit_process_on_destroy_when_task_removed` to true. `app/src/main/AndroidManifest.xml` wires those values as kmp-tor meta-data (`io.matthewnelson.kmp.tor.stop_service_on_task_removed` and `io.matthewnelson.kmp.tor.if_foreground_exit_process_on_destroy_when_task_removed`). Removing a task of the app can therefore stop Tor and then end the process. See "Mismatches and risks found in review".
+- **Other components.** A `FileProvider` exists at `${applicationId}.provider` for existing share flows. `POST_NOTIFICATIONS` is already declared.
+
+### Status of the Export/Erase PIN gate
+
+The spec describes a bug in `requirePin`: it checked only `prefsUtil.pinHash`, so a PIN stored the newer way (after #317) skipped the pad for Export Sentinel Backup and Erase all Sentinel data. **That bug is fixed on `master`.**
+
+- Issue #288 was addressed by #627, "Settings: ask for the PIN when it is stored in PinVault", merged in `8e13a6b4` on 2026-11-23. `requirePin` and the result handler now check `isPinConfigured()`, and they verify through `PinVault.verify`.
+- #663, merged 2026-11-29, guards a dismissed gate pad and adds review tests.
+- #752, for #708, merged 2026-12-03, ignores a late remove-PIN result after the pad is dismissed.
+
+The release-order condition in the spec ("after the Export/Erase PIN-gate fix") is therefore already met. The first draft of the spec described the code as it was before #627; version 2 of the spec already records the fix.
+
+## Decision
+
+The following is the accepted design. The maintainer decisions that settle the review points are listed at the end of this ADR.
+
+### Two launcher aliases, keeping the existing component name
+
+- The real activity is renamed to `EntryActivity`. That's the existing `MainActivity` code, still using `AppTheme.Splash`, still portrait, and now `exported="false"`. Call sites that start the lock screen by class name (`SentinelActivity`, `MainActivity.relockIntent`, and the tests that name it) are updated to the new class name.
+- MAIN/LAUNCHER sits on an activity-alias named `com.samourai.sentinel.ui.MainActivity`. That alias targets `EntryActivity`, is enabled by default, is exported, and keeps the Sentinel icon and label, with no overriding icon or label of its own. Launchers and pinned shortcuts store the component name, so existing home-screen icons keep working on the 6.1 update, including for users who never hide.
+- A `StealthLauncher` alias (`com.samourai.sentinel.StealthLauncher`), disabled by default and exported, targets a new Tasks activity. It has a generic round-check icon and the label Tasks.
+- The Tasks activity is not exported, is portrait, uses its own neutral theme, and declares its own `android:taskAffinity` (the application ID plus `.tasks`). It has no Sentinel branding in the window, status bar or task description.
+- `TasksEntryActivity` is a tiny non-exported subclass of `EntryActivity` with a neutral theme (a plain window background in light and dark, and on API 31 and later a neutral system splash icon), the label Tasks and the generic icon. Only the Tasks hand-off starts it, so the Sentinel splash logo and the Android 12 system splash icon don't show before the PIN pad. Normal launches through the main alias are unchanged and still use `EntryActivity` with `AppTheme.Splash`.
+- A small `DisguiseController` owns the switch. It reads each entry with `getComponentEnabledSetting`, treating the default state as the manifest value (main enabled, stealth disabled). It writes only when the state actually differs, including in the startup repair, so users who never hide cause no writes. It enables the destination alias first, reads that state back, and only then disables the other alias. It always passes `DONT_KILL_APP`. On API 30 and later it also passes `PackageManager.SYNCHRONOUS` and runs off the main thread. API 33 adds `setComponentEnabledSettings`, which can apply both changes atomically, but because older versions have no batch call, the same enable-then-disable order is used on every API level. If the read-back doesn't match, it stops without disabling anything. On startup it repairs any mismatch with the stored preference, for example after an upgrade, a crash mid-switch, a power loss before an asynchronous write finished, or a user who clears app data. Both aliases are never disabled at the same time.
+- The toggle ends in a known state. After the confirmation and the PIN check, the switch runs as above, then a dialog that can't be dismissed by a tap outside it tells the user that Sentinel will close now. When the user taps OK, Settings calls `finishAndRemoveTask()`. That closes Sentinel's task on purpose, rather than leaving the effect of disabling the current launcher entry to the platform. Closing the task can stop Tor and end the process; that's accepted (see the kmp-tor risk below).
+- The code is written fresh. The pattern is well known, for example from Photok's [PR #52](https://github.com/leonlatsch/Photok/pull/52), but no files are copied, which keeps Apache 2.0 code out of this tree.
+
+### A Tasks app rather than a Phone, calculator or notepad disguise
+
+Other apps already use the obvious decoys. Photok hides behind a Phone icon and a dialer code. Samourai's stealth mode, which Ashigaru inherits, offers a calculator, a VPN, a QR scanner and a notepad. Signal offers icon and name changes, but they still open Signal.
+
+A dialer code depends on the phone delivering the code, which not every phone does. Copying Ashigaru's decoys would make Sentinel look like a known wallet disguise. A to-do list is ordinary on a home screen and needs no dialer or other system APIs. It has to stay a to-do app: one-line titles with a check, a due date and a priority. There's no notes field or free-text body, so it can't be mistaken for Ashigaru's notepad.
+
+The Tasks screen is built with the Material Components already in the app (`com.google.android.material:material:1.4.0-beta01`), styled to look like Material You. There's no app-wide bump to Material 3.
+
+### The five-tap title gesture, with no user-set code
+
+- Five taps on the title "Tasks" in the top app bar open Sentinel, as long as the fifth tap lands within 3 seconds of the first. Those constants are final.
+- The count is kept in memory only. It resets after 3 seconds, when the screen pauses, and on a match.
+- The taps give no ripple, pressed state, sound, haptic or toast.
+- Touches and accessibility click actions count toward the same five taps. A small custom title view overrides `performClick` and calls `super`, and it turns off its sound effect so a click stays silent. When a screen reader or switch access is on, the window is 10 seconds instead of 3, because five double-taps take longer. TalkBack will read the title as actionable; that's accepted.
+- A match starts `TasksEntryActivity` with `FLAG_ACTIVITY_NEW_TASK` and `FLAG_ACTIVITY_CLEAR_TASK`, so Sentinel opens in its own task (or a cleared existing one) and the normal lock flow runs. The Tasks activity then calls `finish()`, not `finishAndRemoveTask()`. A leftover Tasks entry in Recents is harmless and fits the disguise. Device testing with Tor on checks whether `finishAndRemoveTask()` stops Tor or ends the process; the hand-off switches to it only if that's safe.
+- There's no setup screen, no stored code and no Settings entry beyond the confirmation text.
+
+Without a user-set code there's nothing to forget, nothing to store, and no new secret that needs protecting or backing up. The gesture is the same on every install and will be in the user docs, so it should be treated as public. The User PIN is still what unlocks the wallet.
+
+### Features in scope and features left out
+
+In scope:
+
+- Four views by due date. Today shows tasks due today plus open overdue tasks. Tomorrow and Upcoming cover later dates, and Backlog holds tasks with no due date.
+- An add and edit bottom sheet with a title (one line, up to 200 characters), a due date (Today, Tomorrow, Pick date or None) and a priority (High, Medium or Low, with Medium as the default).
+- Round checks. Completed tasks are struck through and stay until cleared.
+- Sorting puts open tasks first, then by priority, then oldest first.
+- Each view shows "N of M done" with a progress indicator.
+- Swipe to delete, with a 5-second Undo.
+- An overflow menu with Import tasks, Export tasks and Clear completed.
+- Light and dark themes that follow the system, using a static neutral palette with no Sentinel colors or typography.
+
+Left out: sub-tasks, tags, repeating tasks, focus mode, streaks, keyboard shortcuts, drag-and-drop or custom sort, other bulk actions, a deleted-task view, reminders or notifications, accounts or sync, network access, widgets, notes, sharing, search and an in-app theme switch. The Tasks app posts no notifications, requests no permissions and makes no network calls.
+
+### A separate to-do store
+
+Tasks are stored in their own app-private file, written atomically. The file isn't in `PrefsUtil` and isn't a payload file. It is never part of Export Sentinel Backup or Import Sentinel Backup. System backup is already disabled app-wide, so no extra backup rule is needed.
+
+### JSON file format and the import-merge rule
+
+Export uses `ACTION_CREATE_DOCUMENT` with the type `application/json` and the suggested name `tasks-export-YYYY-MM-DD.json`. Import uses `ACTION_OPEN_DOCUMENT` and accepts `application/json` and `text/plain`. Neither needs a storage permission, a `FileProvider` or a share intent. JSON uses the platform's `org.json`. The export format is version 1, as specified, and is treated as a stable public format.
+
+```json
+{
+  "version": 1,
+  "exported": "2026-11-27T06:13:00Z",
+  "tasks": [
+    {
+      "id": "7b0f2c9e-3d41-4a8e-9f6a-2c1d5e8b7a10",
+      "title": "Call dentist",
+      "done": false,
+      "created": "2026-11-26T02:10:00Z",
+      "due": "2026-11-26",
+      "priority": "high"
+    }
+  ]
+}
+```
+
+| Field | Type | Rule |
+|---|---|---|
+| `version` | number | Required. Must be 1 |
+| `exported` | string | Written on export, ignored on import. ISO 8601 UTC |
+| `tasks` | array | Required. Up to 2,000 items |
+| `id` | string | Required. A UUID, unique within the file |
+| `title` | string | Required. 1 to 200 characters after trimming |
+| `done` | boolean | Required |
+| `created` | string | Required. ISO 8601 UTC with a trailing Z |
+| `due` | string or null | Optional. `YYYY-MM-DD`, or null for Backlog |
+| `priority` | string | Optional. `high`, `medium` or `low`. Medium when missing |
+
+- **Import merges.** A task is added only if its `id` isn't already on the list. Existing tasks are never replaced, edited or deleted. Two tasks with the same title but different ids are both kept.
+- **Rejection.** The whole file is rejected, with "Couldn't import this file" and no change to the list, when any of these is true:
+  - it isn't valid JSON;
+  - `version` isn't 1;
+  - it's over 1 MB;
+  - it holds more than 2,000 tasks;
+  - any task is missing a required field or has a wrong type or format.
+- **Cleanup.** Unknown fields are ignored and never written back. Line breaks in a title become spaces.
+- **No Sentinel traces.** The file, its name and its MIME type carry no Sentinel string, package name or version. The file is plain, unencrypted text.
+
+### PIN interaction
+
+- The gesture always starts `TasksEntryActivity`, so `LockScreenDialog`, `PinVault` and the 15-minute timeout apply unchanged. The gesture isn't a second PIN.
+- Turning Hide as Tasks on or off is PIN-gated when `isPinConfigured()` is true. The gate uses the existing unlock pad and `PinVault` check. It never reads `pinHash` alone and doesn't add a third "is a PIN set" check.
+- Hiding without a PIN is allowed. The confirmation warns that anyone who knows the gesture will open the wallet and suggests setting a PIN first.
+- From the first frame of the hand-off until the PIN is accepted, the task reads as Tasks in Recents, because the label and icon are set on `TasksEntryActivity` in the manifest. After unlock it reads as Sentinel.
+
+### Settings
+
+Hide as Tasks goes in the Wallet category after Street mode and is off by default. Turning it on shows a confirmation that covers:
+
+- the icon change and launcher delay;
+- that Sentinel will close when the change is done;
+- that Tasks opens a to-do app;
+- the gesture, which the user must acknowledge;
+- the User PIN reminder;
+- that long-press, App info and the uninstall prompt still say Sentinel, as does Settings > Apps;
+- that payment notifications are off while Hide as Tasks is on;
+- that pinned shortcuts should be removed;
+- that there's no hidden recovery gesture, and the way back is to uninstall and restore from a backup.
+
+The confirm button has a 5-second countdown, followed by a final confirm. Turning it off uses a shorter confirm. Both directions end with the closing dialog described above. Street mode is unchanged and can be on at the same time.
+
+### Erase
+
+Erase all Sentinel data first restores the main alias, disables `StealthLauncher` and deletes the to-do list. Only then does it run the existing wipe. If the icon switch fails, the wipe doesn't run and the to-do list stays as it was, so the user is never left with a hidden, empty install.
+
+When Hide as Tasks is on, or when the to-do list has items, the confirmation adds this warning:
+
+> This also deletes your Tasks to-do list. It isn't included in Export Sentinel Backup and can't be restored afterward. To keep a copy, export it from Tasks first.
+
+When Hide as Tasks is off and the list is empty, the extra warning isn't shown.
+
+### Backup
+
+The Hide as Tasks pref is added to `PREFS_OMITTED_FROM_BACKUP`. The to-do list is a separate file, so it stays out without a special case. Export Sentinel Backup holds nothing about disguise mode. Import Sentinel Backup never hides the icon and leaves the device's setting as it is. A new install, or a wipe, starts with Hide as Tasks off and an empty list.
+
+### Notifications while hidden
+
+- Payment notifications are not posted while Hide as Tasks is on, and any that are already posted are cleared when the user hides. The system prints the application name, Sentinel, above every notification, so even a neutral "Payment received" line would give the app away. Users lose payment alerts while hidden.
+- Import notifications are unchanged. They come from a foreground service the user starts inside the app, and the service stops with the task.
+- The Tor foreground notification is unchanged. Changing it is an explicit non-goal.
+
+### Size budget
+
+The feature should take about 750 to 1,100 lines of new Kotlin and XML, excluding tests and docs, with no new dependencies. The work after this ADR splits into three product-code PRs and a device-testing follow-up. The first product-code PR is not split further.
+
+| PR | Covers | Estimate |
+|---|---|---|
+| 1 | Aliases, the hand-off, the Tasks app and the gesture | 550 to 750 lines |
+| 2 | JSON import and export | 120 to 180 lines |
+| 3 | Settings, PIN, Erase, backup, the toggle end state and payment notifications | 90 to 150 lines |
+| 4 | Device testing and user docs | No product code |
+
+If a PR runs over its estimate, scope gets cut rather than the budget raised. That means nothing from the left-out list, no second disguise, no secret-code receiver and no Tor-notification work.
+
+### Decisions carried over from the spec
+
+1. The user taps the title five times to open Sentinel. There is no code to set.
+2. The Sentinel backup carries nothing about disguise mode, and a restore never hides the icon.
+3. Erase clears the to-do list and restores the Sentinel icon first. It aborts if the switch fails, and it shows the to-do warning under the conditions above.
+4. There's no hidden recovery gesture. If the gesture doesn't work, the way back is to uninstall and restore from a backup.
+5. The Tor notification doesn't change. See "Non-goals".
+6. The feature ships in 6.1, after 6.0.0 and after the Export/Erase PIN-gate fix. The fix is already merged (#627). The feature doesn't depend on in-app updates.
+7. The Tasks app is a lightweight to-do app with JSON import and export through the system file picker, built with the Material Components already in the app.
+
+## Non-goals
+
+- **The Tor foreground notification is unchanged, and changing it is a non-goal.** Disguise mode only covers the app while it isn't open or running, and while Tor is on, the app is running. The notification isn't retitled, restyled or suppressed, and Tor isn't stopped to hide it. No follow-up work is planned for it. The import notification is treated the same way.
+- Hiding anything while Sentinel is open or running, other than the payment-notification rule above.
+- Hiding the package name, the application label in Settings > Apps, or anything visible over ADB or to a forensic inspection.
+- A user-set code, a dialer or secret-code entry point, or a second disguise.
+- Any feature from the left-out list above.
+
+## Consequences
+
+- Every user gets a main launcher alias, not only users who turn the feature on. Because that alias keeps the existing component name `com.samourai.sentinel.ui.MainActivity`, home-screen icons should survive the 6.1 update.
+- Two exported launcher components exist. Only one is enabled at a time.
+- Settings gains one row with a PIN gate built on the existing `requirePin` pattern. After a confirmed switch, Sentinel's task is closed on purpose, which can stop Tor and end the process.
+- Erase gains a step before the wipe, plus a conditional warning.
+- `PREFS_OMITTED_FROM_BACKUP` gains one entry.
+- Payment notifications are off while the icon is hidden.
+- A device with Play Protect may warn about icon switching. That has to be tested on a sideloaded build before release.
+- Users who rely on the gesture lose access if it fails on their device. The documented recovery is to uninstall and restore from a backup.
+
+## Mismatches and risks found in review
+
+1. **The launcher component name would have changed on upgrade for everyone.** Today's launcher component is `com.samourai.sentinel.ui.MainActivity`. Moving MAIN/LAUNCHER to a new name such as `com.samourai.sentinel.MainLauncher` would change the component every launcher has stored, even for users who never turn the feature on. Many launchers drop or break home-screen icons when the stored component disappears. This is settled by keeping the old name: `com.samourai.sentinel.ui.MainActivity` becomes the main alias, and the real activity class moves to `EntryActivity`.
+2. **Task affinity, `NEW_TASK` and `finishAndRemoveTask()`.** If the Tasks activity and the lock activity shared the default task affinity, starting the lock activity with `FLAG_ACTIVITY_NEW_TASK` from inside the Tasks task could put it into that same task. `finishAndRemoveTask()` would then close Sentinel along with it. This is settled by giving the Tasks activity its own `taskAffinity` and starting the hand-off with `NEW_TASK | CLEAR_TASK`, then calling `finish()` on the Tasks activity. Device testing still confirms the hand-off on API 24 and API 33, including with a Sentinel task already in the background.
+3. **kmp-tor and task removal.** In the app's kmp-tor config, `stop_service_on_task_removed` and `if_foreground_exit_process_on_destroy_when_task_removed` are both true. Those flags are set in `app/src/main/res/values/attrs_tor_kmp.xml` and declared as meta-data in `app/src/main/AndroidManifest.xml`. Removing a task of the app, whether by `finishAndRemoveTask()` or by a swipe from Recents, can therefore stop Tor and then end the process once the foreground service is destroyed. The hand-off uses `finish()` for now for that reason. Closing Sentinel's task after the Hide as Tasks toggle does use `finishAndRemoveTask()`, and that can stop Tor and end the process; that's accepted, because the user is about to reopen the app and a Sentinel-labeled Recents entry would otherwise remain at the moment of hiding. Device testing with Tor on records what closing the task does, and checks whether the hand-off can later switch to `finishAndRemoveTask()` safely.
+4. **Disabling the alias behind the current task.** Users normally turn Hide as Tasks on from Settings, inside a task the system started through the main alias. Disabling that component, even with `DONT_KILL_APP`, can make some Android versions and launchers close the task or remove it from Recents. This is settled by ending the toggle on purpose: after the switch, show the closing dialog and call `finishAndRemoveTask()` from Settings, rather than leaving that to the platform. See also the kmp-tor risk above.
+5. **Write order and read-back.** Before API 30, `setComponentEnabledSetting` updates the live state at once but persists the change to disk asynchronously, so a power loss in that window can undo it. `PackageManager.SYNCHRONOUS` arrived in API 30 (`PackageManager.DONT_KILL_APP` / `SYNCHRONOUS` flags). It writes the package-restriction state to disk before returning, and because that's synchronous disk I/O it must run off the main thread. API 33 only added `setComponentEnabledSettings`, the atomic batch call. Read the state back with `getComponentEnabledSetting`, write only when the state actually differs (including in the startup repair), use `SYNCHRONOUS` from API 30, and keep enable-then-disable on every API level.
+6. **Launcher caching.** Launchers redraw icons and labels on their own schedule, sometimes only after a restart or reboot. The confirmation already says so. Tests should cover at least two launchers.
+7. **Recents and the splash before the PIN pad.** `EntryActivity` (today's `MainActivity`) uses `AppTheme.Splash`, whose window background is the Sentinel splash logo. On API 31 and later, the system starting window may also use the Sentinel icon. Both appear before any of the activity's own code runs. This is settled for the Tasks hand-off by `TasksEntryActivity`, whose theme uses a plain window background and, on API 31 and later, a neutral system splash icon, and whose manifest label and icon are Tasks from the first frame. Normal launches through the main alias are unchanged. The pad's `FLAG_SECURE` blanks the Recents thumbnail while it shows. With no PIN set, the lock activity goes straight to `HomeActivity`, so "Tasks until unlock" only matters when a PIN is set. Device testing confirms that no Sentinel logo flashes before the pad.
+8. **Material 3 isn't available at the current library version.** The app uses `com.google.android.material:material:1.4.0-beta01`, and Material 3 themes and components first shipped in 1.5.0. A bump isn't a new dependency, but it affects the whole app and needs its own review. This is settled by building the Tasks screen on the Material Components already in the app, styled to look like Material You. There's no Material 3 bump in this work.
+9. **`ShortcutManager` has nothing to drop today.** The app publishes no static or dynamic shortcuts, so "drop app shortcuts before a switch" does nothing on current code. `ShortcutManager` is API 25 and later, so minSdk 24 needs a version check or `ShortcutManagerCompat` if that ever changes. Pinned shortcuts that a launcher created can't be removed by the app; a disabled target only leaves them broken. The confirmation text is the only real mitigation. No shortcut-management code is added.
+10. **App info and uninstall still say Sentinel.** Most launchers offer App info on a long press of any icon, and it opens the system page titled Sentinel. Uninstall prompts also use the application label. This is a quick-look leak in the same category as Settings > Apps. The confirmation and the docs name it.
+11. **The Storage Access Framework fits.** `ACTION_CREATE_DOCUMENT` and `ACTION_OPEN_DOCUMENT` exist on every supported API level and need no permission. The Tasks code must not use the existing `FileProvider`. Whether the system file picker or the media store records the creating app's name for an exported file wasn't checked in this review and is left for device testing.
+12. **Gesture and accessibility.** A touch-only title that ignored accessibility actions would mean TalkBack and switch-access users couldn't open Sentinel while it was hidden, and it would also trigger the `ClickableViewAccessibility` lint check. This is settled by counting accessibility clicks toward the same five taps, with a 10-second window when a screen reader or switch access is on. TalkBack will read the title as actionable.
+13. **Exported components on targetSdk 31 and later.** Both aliases carry intent filters, so each needs an explicit `android:exported`. A non-exported `EntryActivity` (and a non-exported `TasksEntryActivity`) behind an exported alias is the standard pattern, but it should be confirmed on device at both ends of the API range.
+14. **Other platform rules.** None of these block the design:
+    - Android 13 notification permission: the Tasks app posts no notifications, and `POST_NOTIFICATIONS` is already declared for the rest of the app.
+    - Package visibility: only the app's own components are queried, so no `<queries>` entry is needed.
+    - Staging: the staging flavor uses the same component class names under its own package.
+15. **Other notifications posted while running.** Payment and import notifications are posted while the app runs and open `HomeActivity`. Payment notifications are not posted while hidden, and posted ones are cleared when hiding, because the system prints the application name on every notification. Import notifications stay as they are, in the same category as the Tor notification: the app is open or running. The Tor notification remains an explicit non-goal.
+16. **Play Protect.** Play Protect's behavior can't be settled in review. It has to be tested on a sideloaded build with Play Protect on before release, along with picker and media-store traces of the exported file, launcher differences, and what closing the task does to Tor.
+
+## Maintainer decisions
+
+These points were open for review and are now decided:
+
+1. **Main launcher entry.** Do the rename. The real activity is renamed to `EntryActivity`, and an activity-alias named `.ui.MainActivity` points to it, so existing launcher icons keep working.
+2. **Hand-off and Recents.** Keep `finish()` for the hand-off for now. The Tasks activity has its own task affinity, and the hand-off starts Sentinel with `NEW_TASK | CLEAR_TASK`. Device testing checks whether `finishAndRemoveTask()` stops Tor or ends the process with Tor on, and the hand-off switches to it only if that's safe.
+3. **Closing Sentinel after the toggle.** The toggle ends by closing Sentinel's task.
+4. **Material.** Stay on Material Components 1.4. There's no Material 3 bump.
+5. **Splash before the PIN pad.** Keep `TasksEntryActivity` as specified: a tiny non-exported subclass of `EntryActivity` with a neutral theme, used only by the Tasks hand-off. Normal launches through the main alias are unchanged.
+6. **Accessibility.** Accessibility clicks count toward the same five taps, with a 10-second window when a screen reader or switch access is on.
+7. **Payment notifications while hidden.** Don't post payment notifications while hidden, and clear any that are already posted when the user hides.
+8. **Import and Tor notifications.** Import and Tor notifications stay unchanged. The Tor notification remains an explicit non-goal.
+9. **Gesture constants.** Five taps within 3 seconds is final.
+10. **File format.** The to-do store and the JSON export format are version 1, as specified, and are treated as a stable public format.
+11. **Size and split.** The first product-code PR (aliases, the hand-off, the Tasks app and the gesture) is one PR, not split. The later JSON, Settings and device-testing work stay in their own follow-up PRs, as in the size-budget table above.
+12. **Left for device testing.** Picker and media-store traces of the exported file, Play Protect behavior, launcher differences, and what closing the task does to Tor are not settled in this review. They stay for device testing.
