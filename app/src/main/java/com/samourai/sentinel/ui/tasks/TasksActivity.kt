@@ -316,9 +316,13 @@ class TasksActivity : AppCompatActivity() {
             }
         }
 
-        /** Waits for queued saves. Tests only. */
+        /** Waits up to 10 seconds for queued saves (tests, and Erase before it deletes the list). */
         internal fun awaitWrites() {
-            writer.submit {}.get(10, TimeUnit.SECONDS)
+            try {
+                writer.submit {}.get(10, TimeUnit.SECONDS)
+            } catch (e: java.util.concurrent.TimeoutException) {
+                // Best effort: the caller goes on.
+            }
         }
 
         fun today(): String = TaskDays.today()

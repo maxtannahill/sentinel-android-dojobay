@@ -7,10 +7,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import androidx.core.app.NotificationCompat
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.net.toUri
-import com.samourai.sentinel.R
 import com.samourai.sentinel.api.ApiService
 import com.samourai.sentinel.core.SentinelState
 import com.samourai.sentinel.data.Tx
@@ -23,7 +20,7 @@ import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.ui.home.HomeActivity
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.util.MonetaryUtil
-import com.samourai.sentinel.util.PaymentNotificationPrivacy
+import com.samourai.sentinel.util.PaymentNotifications
 import kotlinx.coroutines.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
@@ -471,32 +468,20 @@ class WebSocketHandler : WebSocketListener() {
             if (amount <= 0)
                 return
 
-            val formattedAmount = "${monetaryUtil.formatToBtc(amount)} BTC"
-            val contentText = PaymentNotificationPrivacy.privateText(
-                formattedAmount,
-                prefsUtil.streetMode == true,
+            // Not posted while Hide as Tasks is on: the system prints the
+            // app name above every notification. The refresh below still runs.
+            PaymentNotifications.post(
+                context = context,
+                id = tx.locktime,
+                formattedAmount = "${monetaryUtil.formatToBtc(amount)} BTC",
+                streetMode = prefsUtil.streetMode == true,
+                hideAsTasks = prefsUtil.hideAsTasks == true,
+                contentIntent = {
+                    PendingIntent.getActivity(
+                        context, 0, Intent(context, HomeActivity::class.java),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                },
             )
-            val notificationManager = NotificationManagerCompat.from(context)
-            val mBuilder = NotificationCompat.Builder(context, "PAYMENTS_CHANNEL")
-                .setSmallIcon(R.drawable.ic_sentinel)
-                .setContentTitle(PaymentNotificationPrivacy.TITLE)
-                .setContentText(contentText)
-                .setTicker(PaymentNotificationPrivacy.TICKER)
-                .setAutoCancel(true)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-            PaymentNotificationPrivacy.applyLockScreenPrivacy(
-                mBuilder,
-                context,
-                "PAYMENTS_CHANNEL",
-                R.drawable.ic_sentinel,
-                PaymentNotificationPrivacy.TITLE,
-            )
-            val notifyIntent: Intent = Intent(context, HomeActivity::class.java)
-            val intent = PendingIntent.getActivity(
-                context, 0, notifyIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            mBuilder.setContentIntent(intent)
-            notificationManager.notify(tx.locktime, mBuilder.build())
 
             //Get all associated keys with current tx
             //Collection that associated with any of these keys will refreshed

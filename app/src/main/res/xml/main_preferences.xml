@@ -34,6 +34,13 @@
             android:defaultValue="false"
             android:key="streetMode" />
 
+        <CheckBoxPreference
+            app:title="@string/hide_as_tasks_title"
+            android:summary="@string/hide_as_tasks_summary"
+            app:persistent="false"
+            android:defaultValue="false"
+            android:key="hideAsTasks" />
+
         <com.samourai.sentinel.ui.settings.WhirlpoolAutoLabelsPreference
             app:key="whirlpoolAutoLabels"
             app:persistent="false"
