@@ -77,7 +77,6 @@ import com.samourai.wallet.segwit.SegwitAddress
 import com.samourai.wallet.send.MyTransactionOutPoint
 import com.samourai.wallet.send.SendFactoryGeneric
 import com.samourai.wallet.send.beans.SweepPreview
-import com.samourai.wallet.util.FeeUtil
 import com.samourai.wallet.util.PrivKeyReader
 import com.samourai.wallet.util.TxUtil
 import com.samourai.wallet.util.XPUB
@@ -925,7 +924,7 @@ class PreviewBottomSheet : GenericBottomSheet() {
             val totalValue = UnspentOutput.sumValue(utxoList)
             val address: String? = bipFormat.getToAddress(privKeyReader.key, privKeyReader.params)
             var feePerKb = MathUtils.lerp(feeLow.toFloat(), feeHigh.toFloat(), feeRange ?: 0f).coerceAtLeast(1f)
-            var fee: Long = computeFee(bipFormat, utxoList, selectedFee.div(1000.0).toLong())
+            var fee: Long = computeFee(bipFormat, utxoList, SweepFee.feePerVb(selectedFee))
             var amount = totalValue - fee
             //Check if the amount too low for a tx or miner fee is high
             // #77: never for a typed rate - the field already refused one
@@ -936,7 +935,7 @@ class PreviewBottomSheet : GenericBottomSheet() {
                 //check if the tx is possible with 1sat/b rate
                 feeRange = 0.1f
                 feePerKb = MathUtils.lerp(feeLow.toFloat(), feeHigh.toFloat(), 0.0f).coerceAtLeast(1f)
-                fee = computeFee(bipFormat, utxoList, feePerKb.div(1000.0).toLong())
+                fee = computeFee(bipFormat, utxoList, SweepFee.feePerVb(feePerKb.toLong()))
                 amount = totalValue - fee
             }
             val sweepPreview = SweepPreview(amount, address, bipFormat, fee, utxoList, privKeyReader.key, privKeyReader.params)
@@ -1023,6 +1022,7 @@ class PreviewBottomSheet : GenericBottomSheet() {
     fun setPrivKeyReader(privKeyReader: PrivKeyReader) {
         val key = privKeyReader.key ?: return
         editArgs { putString(ARG_WIF, key.getPrivateKeyAsWiF(privKeyReader.params)) }
+        refreshUncompressedKey()
     }
 
     fun setUTXOList(utxoList: MutableList<UnspentOutput>) {
@@ -1034,6 +1034,7 @@ class PreviewBottomSheet : GenericBottomSheet() {
     }
 
     private fun preparePreview() {
+        refreshUncompressedKey()
         val pub = selectedPubKey ?: return
         val collection = selectedCollection ?: return
         val utxos = utxoList
@@ -1155,12 +1156,12 @@ class PreviewBottomSheet : GenericBottomSheet() {
             }
             setFeeLabels()
             selectedFee = (value * 1000).toLong()
-            showCost(computeFee(bipFormat, utxoList, selectedFee.div(1000.0).toLong()))
+            showCost(computeFee(bipFormat, utxoList, SweepFee.feePerVb(selectedFee)))
             feeRange = sliderVal
             view?.findViewById<ConstraintLayout>(R.id.sweepPreviewCircularProgress)?.visibility = View.GONE
         }
         binding.feeSelector.estBlockTime.text = "$nbBlocks blocks"
-        showCost(computeFee(bipFormat, utxoList, selectedFee.div(1000.0).toLong()))
+        showCost(computeFee(bipFormat, utxoList, SweepFee.feePerVb(selectedFee)))
         setUpCustomFee(multiplier)
     }
 
@@ -1179,7 +1180,7 @@ class PreviewBottomSheet : GenericBottomSheet() {
             sliderRate = sliderRate,
             onRate = { perKb ->
                 selectedFee = perKb.toLong()
-                val fee = computeFee(bipFormat, utxoList, selectedFee.div(1000.0).toLong())
+                val fee = computeFee(bipFormat, utxoList, SweepFee.feePerVb(selectedFee))
                 showCost(fee)
                 val left = UnspentOutput.sumValue(utxoList) - fee
                 if (left <= SamouraiWalletConst.bDust.toLong()) {
@@ -1197,7 +1198,7 @@ class PreviewBottomSheet : GenericBottomSheet() {
             onBackToSlider = {
                 setFeeLabels()
                 selectedFee = (sliderRate() * 1000).toLong()
-                showCost(computeFee(bipFormat, utxoList, selectedFee.div(1000.0).toLong()))
+                showCost(computeFee(bipFormat, utxoList, SweepFee.feePerVb(selectedFee)))
                 setSweepEnabled(true)
             },
         ).also {
@@ -1236,21 +1237,38 @@ class PreviewBottomSheet : GenericBottomSheet() {
         }
     }
 
-    private fun computeFee(bipFormat: BipFormat, unspentOutputs: Collection<UnspentOutput?>, feePerB: Long): Long {
-        var inputsP2PKH = 0
-        var inputsP2WPKH = 0
-        var inputsP2SH_P2WPKH = 0
-        if (bipFormat === BIP_FORMAT.SEGWIT_COMPAT) {
-            inputsP2SH_P2WPKH = unspentOutputs.size
-        } else if (bipFormat === BIP_FORMAT.SEGWIT_NATIVE) {
-            inputsP2WPKH = unspentOutputs.size
-        } else if (bipFormat === BIP_FORMAT.TAPROOT) {
-            inputsP2WPKH = unspentOutputs.size
-        } else {
-            inputsP2PKH = unspentOutputs.size
-        }
+    /**
+     * #722: whether the swept key is uncompressed, resolved once when the
+     * sheet is set up so the slider does not decode the WIF on every tick.
+     * An unknown or unreadable key is treated as uncompressed (the larger
+     * estimate), never as a crash.
+     */
+    private var uncompressedKey: Boolean = true
 
-        return FeeUtil.getInstance().estimatedFeeSegwit(inputsP2PKH, inputsP2SH_P2WPKH, inputsP2WPKH, 1, 0, feePerB)
+    private fun refreshUncompressedKey() {
+        uncompressedKey = privKeyReader.key?.isCompressed != true
+    }
+
+    private fun computeFee(bipFormat: BipFormat, unspentOutputs: Collection<UnspentOutput?>, feePerB: Long): Long =
+        SweepFee.fee(
+            bipFormat, unspentOutputs.size, sweepDestinationScript(), feePerB,
+            uncompressedKey = uncompressedKey,
+        )
+
+    /**
+     * #722: the script the sweep pays, so the fee counts that output by its
+     * type. Read once per chosen collection address; null until one is chosen.
+     */
+    private var destinationScriptCache: Pair<PubKeyModel, ByteArray?>? = null
+
+    private fun sweepDestinationScript(): ByteArray? {
+        val pub = selectedPubKey ?: return null
+        destinationScriptCache?.let { (cachedFor, script) ->
+            if (cachedFor === pub) return script
+        }
+        val script = SweepFee.destinationScript(getAddress(pub))
+        destinationScriptCache = pub to script
+        return script
     }
 
     private fun getBipFormatSupplier(bipFormat: BipFormat?): BipFormatSupplier {

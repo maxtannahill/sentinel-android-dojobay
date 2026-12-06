@@ -183,7 +183,7 @@ class TransactionComposer {
             selectedFee = inputFee
             var totalValueSelected = 0L
             var change: Long
-            var fee: BigInteger? = BigInteger.ZERO
+            var fee = 0L
 
             val xpub = XPUB(this.selectPubKeyModel[0]!!.pubKey)
             xpub.decode()
@@ -224,6 +224,25 @@ class TransactionComposer {
                     }
                 }
             }
+            // #722: every fee below counts each output by its own script
+            // type (a Taproot or P2WSH payment is 43 vB, not 33), so the
+            // payment script and the change script are known first. A change
+            // address that cannot be built is still refused where it always
+            // was, after the amount checks; until then it counts as a
+            // standard output.
+            val paymentScript = outputScriptFor(address)
+            val changeAddressForFee = getNextChangeAddress(accountIdx1, changeTypeFor(address))
+            val changeScriptForFee = changeAddressForFee?.takeIf { it.isNotEmpty() }
+                ?.let { outputScriptFor(it) }
+            fun feeForOutputs(types: Triple<Int, Int, Int>, withChange: Boolean): Long =
+                feeSats(
+                    FeeUtil.getInstance().estimatedFeeForOutputs(
+                        types.left,
+                        types.middle,
+                        types.right,
+                        outputScriptsForFee(paymentScript, changeScriptForFee, withChange)
+                    )
+                )
             receivers[address] = BigInteger.valueOf(amount)
             if (explicitSelection) {
                 // #190: the pinned set is the selection. No threshold loops.
@@ -243,12 +262,8 @@ class TransactionComposer {
                 if (explicitSelection || spendAll) break
                 val outpointTypes: Triple<Int, Int, Int> =
                     FeeUtil.getInstance().getOutpointCount(Vector(u.outpoints))
-                if (u.value >= amount + bDust.toLong() + FeeUtil.getInstance().estimatedFeeSegwit(
-                        outpointTypes.left,
-                        outpointTypes.middle,
-                        outpointTypes.right,
-                        2
-                    ).toLong()
+                if (u.value >= amount + bDust.toLong() +
+                    feeForOutputs(outpointTypes, withChange = true)
                 ) {
                     selectedUtxos.add(u)
                     totalValueSelected += u.value
@@ -282,8 +297,8 @@ class TransactionComposer {
                     p2pkh += outpointTypes.left
                     p2sh_p2wpkh += outpointTypes.middle
                     p2wpkh += outpointTypes.right
-                    if (totalValueSelected >= amount + bDust.toLong() + FeeUtil.getInstance()
-                            .estimatedFeeSegwit(p2pkh, p2sh_p2wpkh, p2wpkh, 2).toLong()
+                    if (totalValueSelected >= amount + bDust.toLong() +
+                        feeForOutputs(Triple.of(p2pkh, p2sh_p2wpkh, p2wpkh), withChange = true)
                     ) {
 
                         break
@@ -291,7 +306,7 @@ class TransactionComposer {
                 }
             }
 
-            change = totalValueSelected - (amount + fee!!.toLong())
+            change = totalValueSelected - (amount + fee)
 
             // #190: this pre-fee check is skipped for a pinned set - a set
             // that covers the amount but not the fee would read as "dust"
@@ -311,20 +326,10 @@ class TransactionComposer {
                 outpoints.addAll(utxo.outpoints)
             }
             val outpointTypes = FeeUtil.getInstance().getOutpointCount(Vector(outpoints))
-            fee = FeeUtil.getInstance().estimatedFeeSegwit(
-                outpointTypes.left,
-                outpointTypes.middle,
-                outpointTypes.right,
-                2
-            )
+            fee = feeForOutputs(outpointTypes, withChange = true)
             if (spendAll || amount == balance) {
-                fee = FeeUtil.getInstance().estimatedFeeSegwit(
-                    outpointTypes.left,
-                    outpointTypes.middle,
-                    outpointTypes.right,
-                    1
-                )
-                amount -= fee.toLong()
+                fee = feeForOutputs(outpointTypes, withChange = false)
+                amount -= fee
                 if (amount < bDust.toLong()) {
                     throw ComposeException("Amount after fee is dust")
                 }
@@ -338,7 +343,7 @@ class TransactionComposer {
                 // otherwise surface as dust or a stray change output in a
                 // PSBT whose numbers no longer match what was reviewed.
                 val spendAllRemainder =
-                    totalValueSelected - (amount.toLong() + fee.toLong()) +
+                    totalValueSelected - (amount + fee) +
                         remainderDriftForTest
                 if (spendAllRemainder != 0L) {
                     throw ComposeException(
@@ -348,13 +353,13 @@ class TransactionComposer {
 
             }
 
-            change = totalValueSelected - (amount + fee.toLong())
+            change = totalValueSelected - (amount + fee)
             if (explicitSelection && change < 0L) {
                 // #190: the auto passes can always reach for another coin;
                 // a pinned set cannot. Say so rather than reporting dust.
                 throw InsufficientSelectionException(
                     totalValueSelected,
-                    amount + fee.toLong()
+                    amount + fee
                 )
             }
             //
@@ -363,13 +368,7 @@ class TransactionComposer {
             if (change < bDust.toLong() && change != 0L) { // allow change to be 0 to make full UTXO spends.
                 throw ComposeException("Change is dust 2")
             }
-            var changeType = "P2PKH"
-            if (FormatsUtilGeneric.getInstance().isValidBech32(address))
-                changeType = "P2WPKH"
-            else if (Address.fromBase58(SentinelState.getNetworkParam(), address).isP2SHAddress)
-                changeType = "P2SH"
-
-            val changeAddress = getNextChangeAddress(accountIdx1, changeType)
+            val changeAddress = changeAddressForFee
                 ?: throw ComposeException("Change address is invalid");
 
             // #635: receivers is keyed by address, so a change address
@@ -586,18 +585,16 @@ class TransactionComposer {
             }
 
             if (psbt != null) {
-                fee?.let {
-                    Timber.i("compose: ${fee} ${feeCallBack.hashCode()}")
-                }
+                Timber.i("compose: ${fee} ${feeCallBack.hashCode()}")
             }
 
             composedAmountSats = amount
-            composedFeeSats = fee.toLong()
+            composedFeeSats = fee
             // #612: the fee is announced only once the PSBT exists. It used
             // to go out before the prev-tx fetches, so Total miner fee could
             // show next to a button that was still waiting on the Dojo, or
             // that the compose then failed.
-            minerFeeChannel.send(fee.toLong())
+            minerFeeChannel.send(fee)
             return true
         }
     }
@@ -739,6 +736,17 @@ class TransactionComposer {
         }
     }
 
+    /**
+     * The address type the change is asked for, which follows the payment
+     * (only a Postmix account reads it; the other account types derive the
+     * change from their own purpose). Unchanged from before #722.
+     */
+    private fun changeTypeFor(destination: String): String {
+        if (FormatsUtilGeneric.getInstance().isValidBech32(destination)) return "P2WPKH"
+        if (Address.fromBase58(SentinelState.getNetworkParam(), destination).isP2SHAddress) return "P2SH"
+        return "P2PKH"
+    }
+
     private fun getNextChangeAddress(accountIdx: Long = 0L, toAddrType: String = ""): String? {
         val pubKey = this.selectPubKeyModel[0];
         changeIndex = pubKey?.change_index!!
@@ -815,6 +823,30 @@ class TransactionComposer {
                 ).program
             }
         }
+
+        /**
+         * #722: a fee in sats, or a compose refusal if it would overflow
+         * a signed long (BigInteger.longValue() would wrap to a negative).
+         */
+        internal fun feeSats(fee: BigInteger): Long = try {
+            FeeUtil.feeSats(fee)
+        } catch (e: ArithmeticException) {
+            throw ComposeException("Fee is too large")
+        }
+
+        /**
+         * #722: the output scripts the fee is sized for: the payment, plus
+         * the change when there is one. A change script that is not known
+         * is passed as an empty script, which counts as a standard output
+         * (the old flat size).
+         */
+        internal fun outputScriptsForFee(
+            paymentScript: ByteArray,
+            changeScript: ByteArray?,
+            withChange: Boolean,
+        ): List<ByteArray> =
+            if (withChange) listOf(paymentScript, changeScript ?: ByteArray(0))
+            else listOf(paymentScript)
 
         /**
          * #635: two addresses are the same destination when they pay the

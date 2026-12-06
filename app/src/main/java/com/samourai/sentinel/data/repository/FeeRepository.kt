@@ -237,25 +237,6 @@ class FeeRepository : FeeUtil() {
         }
     }
 
-    fun estimatedFee(inputs: Int, outputs: Int): BigInteger? {
-        val size = estimatedSize(inputs, outputs)
-        return calculateFee(size, getSuggested().defaultPerKB)
-    }
-
-    fun estimatedFeeSegwit(inputsP2PKH: Int, inputsP2SHP2WPKH: Int, inputsP2WPKH: Int, outputs: Int): BigInteger? {
-        val size: Int = estimatedSizeSegwit(inputsP2PKH, inputsP2SHP2WPKH, inputsP2WPKH, outputs, 0)
-        return calculateFee(size, getSuggested().defaultPerKB)
-    }
-
-    fun estimatedSize(inputs: Int, outputs: Int): Int {
-        return estimatedSizeSegwit(inputs, 0, 0, outputs, 0)
-    }
-
-    fun estimatedFee(inputs: Int, outputs: Int, feePerKb: BigInteger): BigInteger? {
-        val size = estimatedSize(inputs, outputs)
-        return calculateFee(size, feePerKb)
-    }
-
     override fun calculateFee(txSize: Int, feePerKb: BigInteger): BigInteger {
         val feePerB: Long = toFeePerB(feePerKb)
         val fee: Long = calculateFee(txSize, feePerB)

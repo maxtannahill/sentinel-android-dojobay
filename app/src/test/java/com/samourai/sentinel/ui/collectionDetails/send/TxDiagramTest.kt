@@ -321,6 +321,60 @@ class TxDiagramTest {
         assertEquals("Rent, Desktop, Hardware signer", rowSpokenName("Rent", listOf("Desktop", "Hardware signer")))
     }
 
+    private val taprootAddress = "bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0"
+
+    private fun taprootDiagram(destination: String, outputs: List<String>): TxDiagram =
+        diagramFor(
+            inputs = listOf(TxDiagramInput(outpoint = "tx-a:0", sats = 100_000L)),
+            outputs = outputs.mapIndexed { i, a -> TxDiagramOutput(scriptOf(a), 40_000L - i) },
+            destinationAddress = destination,
+            params = params,
+            coinLabels = emptyMap(),
+            addressLabels = emptyMap(),
+        )
+
+    @Test
+    fun `#722 a Taproot payment row is flagged, change and inputs never are`() {
+        val diagram = taprootDiagram(taprootAddress, listOf(taprootAddress, addressOf(changeKey)))
+        val payment = diagram.rows.first { it.kind == TxDiagramRow.Kind.DESTINATION }
+        assertTrue(payment.taproot)
+        assertTrue(diagram.rows.filter { it.kind != TxDiagramRow.Kind.DESTINATION }.none { it.taproot })
+    }
+
+    @Test
+    fun `#722 a native SegWit payment is not flagged, and neither is P2WSH`() {
+        val segwit = addressOf(destinationKey)
+        assertFalse(
+            taprootDiagram(segwit, listOf(segwit, addressOf(changeKey))).rows.any { it.taproot }
+        )
+        // P2WSH is also a 34-byte program but is not Taproot
+        val p2wsh = "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3"
+        assertFalse(taprootDiagram(p2wsh, listOf(p2wsh, segwit)).rows.any { it.taproot })
+    }
+
+    @Test
+    fun `#722 only a P2TR script is Taproot`() {
+        assertTrue(isTaprootScript(scriptOf(taprootAddress)))
+        assertFalse(isTaprootScript(scriptOf(addressOf(destinationKey))))
+        assertFalse(isTaprootScript(ByteArray(0)))
+        assertFalse(isTaprootScript(byteArrayOf(0x51, 0x20) + ByteArray(31)))
+        assertFalse(isTaprootScript(byteArrayOf(0x00, 0x20) + ByteArray(32)))
+    }
+
+    @Test
+    fun `#722 the Taproot chip follows the collection chips and is spoken with the row`() {
+        val taproot = TxDiagramRow(
+            TxDiagramRow.Kind.DESTINATION, null, 0, 1_000L,
+            collections = listOf("Desktop"), taproot = true,
+        )
+        assertEquals(listOf("Desktop", "Taproot"), rowChips(taproot, "Taproot"))
+        assertEquals("Payment, Desktop, Taproot", rowSpokenName("Payment", rowChips(taproot, "Taproot")))
+        assertEquals(listOf("Taproot"), rowChips(taproot.copy(collections = emptyList()), "Taproot"))
+        assertEquals(emptyList<String>(), rowChips(taproot.copy(collections = emptyList(), taproot = false), "Taproot"))
+        // the address caption still names collections only
+        assertEquals("Payment, Desktop", addressCaptionSubject("Payment", taproot.collections))
+    }
+
     private fun whirlpoolMatch(id: String, label: String, account: Int?) =
         OwnOutputMatch(collectionId = id, collectionLabel = label, pubKey = "pub-$id", chain = 0, index = 0, account = account)
 

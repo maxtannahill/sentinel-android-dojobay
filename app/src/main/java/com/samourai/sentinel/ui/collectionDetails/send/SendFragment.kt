@@ -1660,7 +1660,10 @@ class SendFragment : Fragment() {
             val value = satsText(row.sats)
             // #729: the collection names are said with the row - the
             // chips are hidden from TalkBack, the row names them.
-            val said = rowSpokenName(name, row.collections)
+            // #722: a Taproot payment also wears a Taproot chip, said the
+            // same way. The address caption keeps naming collections only.
+            val chips = rowChips(row, ctx.getString(R.string.send_tx_diagram_taproot))
+            val said = rowSpokenName(name, chips)
             spoken += "$said $value"
             val glyph = glyphOf(row)
             val caption = row.address?.let {
@@ -1677,7 +1680,7 @@ class SendFragment : Fragment() {
                     tint = zebra.takeIf { index % 2 == 1 },
                     // #699: every real output row carries its own marker.
                     glyph = glyph,
-                    chips = row.collections,
+                    chips = chips,
                     address = row.address,
                     caption = caption,
                     spoken = "$said $value",

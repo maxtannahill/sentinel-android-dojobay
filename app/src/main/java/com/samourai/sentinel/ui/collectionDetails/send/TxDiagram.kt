@@ -70,6 +70,12 @@ internal data class TxDiagramRow(
      * Always false for input and change rows.
      */
     val selfTransfer: Boolean = false,
+    /**
+     * #722: true when a payment row pays a Taproot (P2TR) script. The
+     * review shows a quiet Taproot chip on it. Taproot is payments only,
+     * so this is always false for input and change rows.
+     */
+    val taproot: Boolean = false,
 ) {
     enum class Kind { INPUT, DESTINATION, CHANGE }
 }
@@ -186,6 +192,7 @@ internal fun diagramFor(
                 address = rowAddress,
                 collections = collectionNamesOf(matches),
                 selfTransfer = !matches.isNullOrEmpty(),
+                taproot = isDestination && isTaprootScript(output.script),
             )
         )
     }
@@ -247,6 +254,18 @@ internal fun collectionNamesOf(matches: List<OwnOutputMatch>?): List<String> =
  */
 internal fun paymentRowTitle(label: String?): String? =
     label?.trim()?.takeIf { it.isNotEmpty() }
+
+/** #722: a P2TR script: OP_1 then a 32-byte push (BIP341), 34 bytes in all. */
+internal fun isTaprootScript(script: ByteArray): Boolean =
+    script.size == 34 && script[0] == 0x51.toByte() && script[1] == 0x20.toByte()
+
+/**
+ * #722: the chips a row wears, in order: the collection names it pays,
+ * then the Taproot tag when the payment is Taproot. [taprootLabel] is the
+ * screen's string, so this stays JVM-testable.
+ */
+internal fun rowChips(row: TxDiagramRow, taprootLabel: String): List<String> =
+    if (row.taproot) row.collections + taprootLabel else row.collections
 
 /** #729: the decorative marker a diagram row wears in its icon slot. */
 internal enum class TxDiagramGlyph { NONE, PAYMENT, SELF_TRANSFER, CHANGE, FEE }

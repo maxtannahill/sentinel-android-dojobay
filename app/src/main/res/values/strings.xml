@@ -771,6 +771,7 @@
     <string name="send_destination_cross_network_mainnet">Can\'t send to a Testnet collection from Mainnet</string>
     <string name="send_destination_cross_network_testnet">Can\'t send to a Mainnet collection from Testnet</string>
     <string name="send_tx_diagram_payment">Payment</string>
+    <string name="send_tx_diagram_taproot">Taproot</string>
     <!-- #729: the full-width address panel under the diagram. The
          caption names whose address it is: the matched collection
          names for a payment to the user's own collections, otherwise
