@@ -1,10 +1,20 @@
 package com.samourai.sentinel.ui.settings
 
 import android.app.Application
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.os.Looper
 import android.view.View
 import android.widget.TextView
+import androidx.lifecycle.MutableLiveData
 import androidx.test.core.app.ApplicationProvider
+import com.samourai.sentinel.core.DojoContact
+import com.samourai.sentinel.core.DojoReachability
+import com.samourai.sentinel.tor.EnumTorState
+import com.samourai.sentinel.tor.SentinelTorManager
+import com.samourai.sentinel.tor.TorState
+import java.net.InetSocketAddress
+import java.net.Proxy
 import com.samourai.sentinel.R
 import com.samourai.sentinel.api.ApiService
 import com.samourai.sentinel.core.access.AccessFactory
@@ -18,6 +28,8 @@ import com.samourai.sentinel.helpers.fromJSON
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import java.io.File
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -60,6 +72,8 @@ class NetworkActivityDojoRowWiringTest {
         prefs.pinKeyMaterial = ""
         prefs.pinEnabled = false
         KeyRegistrationBurst.markFinished()
+        DojoReachability.reset()
+        setTor(EnumTorState.OFF, 0, proxy = false)
         startKoin {
             androidContext(app)
             modules(
@@ -83,6 +97,8 @@ class NetworkActivityDojoRowWiringTest {
         controller = null
         KeyRegistrationBurst.markFinished()
         setPairing(null)
+        DojoReachability.reset()
+        setTor(EnumTorState.OFF, 0, proxy = false)
         if (GlobalContext.getOrNull() != null) stopKoin()
         val access = AccessFactory.getInstance(ApplicationProvider.getApplicationContext<Application>())
         if (savedAdmitted) access.admitSession() else {
@@ -148,5 +164,115 @@ class NetworkActivityDojoRowWiringTest {
         KeyRegistrationBurst.markFinished()
         activity.setDojoStatus()
         assertSame(activity.titleBlock(), activity.parentOfStatus())
+    }
+
+    @Test
+    fun `the activity passes the burst state so the dot holds amber mid-round`() {
+        // #719: the tone hold lives in DojoStatusRow.present (pinned in
+        // DojoStatusRowTest); this pins the wiring - setDojoStatus feeds
+        // KeyRegistrationBurst.inFlight into present, so a transient
+        // reachability event cannot repaint the dot while paths tick.
+        val source = sequenceOf(
+            File("src/main/java"),
+            File("app/src/main/java"),
+        ).firstOrNull { it.isDirectory }?.resolve(
+            "com/samourai/sentinel/ui/settings/NetworkActivity.kt"
+        ) ?: error("missing src/main/java")
+        val text = source.readText()
+        val call = text.substringAfter("val row = DojoStatusRow.present(").substringBefore(")")
+        assertTrue(
+            "setDojoStatus feeds the burst state into the row",
+            "registrationInFlight = KeyRegistrationBurst.inFlight" in call,
+        )
+    }
+
+    @Test
+    fun `a progress tick paints the dot amber through present, even on a red contact`() {
+        // #719: Progress used to rewrite only the text, so the dot kept
+        // its pre-burst colour until the next setDojoStatus. A tick now
+        // goes through present(), and the hold applies at once.
+        setTor(EnumTorState.ON, 100, proxy = true)
+        DojoReachability.recordTransport(java.io.IOException("socks"), now = 10L)
+        assertTrue(DojoReachability.current is DojoContact.Unreachable)
+        setPairing(fromJSON<DojoPairing>("""{"pairing":{"type":"dojo.api","version":"1.27.0","apikey":"k","url":"http://dojo.example/v2"}}""")!!)
+        val activity = launch()
+        shadowOf(Looper.getMainLooper()).idle()
+        // Paired, Tor up, Unreachable: the rest row is red before the burst.
+        assertEquals(
+            PorterDuffColorFilter(activity.disabledColor, PorterDuff.Mode.SRC_ATOP),
+            activity.dojoConnectionIcon!!.colorFilter,
+        )
+
+        KeyRegistrationBurst.markStarted()
+        KeyRegistrationBurst.begin(3)
+        KeyRegistrationBurst.onItemStarted(1)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(KeyRegistrationBurst.progressText(1, 3), activity.status().text.toString())
+        assertEquals(
+            "the first progress tick holds the dot amber, not red",
+            PorterDuffColorFilter(activity.waiting, PorterDuff.Mode.SRC_ATOP),
+            activity.dojoConnectionIcon!!.colorFilter,
+        )
+        assertSame(activity.titleBlock(), activity.parentOfStatus())
+    }
+
+    @Test
+    fun `tor down mid-burst keeps the quiet not-checked row, with no progress overlay`() {
+        // #719: present() already lets Tor down win the tone. The
+        // activity must not then overlay "Registering paths..." on that
+        // quiet not-checked text.
+        setTor(EnumTorState.ON, 100, proxy = true)
+        setPairing(fromJSON<DojoPairing>("""{"pairing":{"type":"dojo.api","version":"1.27.0","apikey":"k","url":"http://dojo.example/v2"}}""")!!)
+        val activity = launch()
+        KeyRegistrationBurst.markStarted()
+        KeyRegistrationBurst.begin(3)
+        KeyRegistrationBurst.onItemStarted(1)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(KeyRegistrationBurst.progressText(1, 3), activity.status().text.toString())
+        assertEquals(
+            PorterDuffColorFilter(activity.waiting, PorterDuff.Mode.SRC_ATOP),
+            activity.dojoConnectionIcon!!.colorFilter,
+        )
+
+        setTor(EnumTorState.OFF, 0, proxy = false)
+        assertEquals(
+            "the activity reads the new Tor snapshot",
+            EnumTorState.OFF,
+            SentinelTorManager.getTorState().state,
+        )
+        // The production path: the Tor LiveData observer calls setDojoStatus.
+        // A later progress tick must not put the progress line back.
+        KeyRegistrationBurst.onItemStarted(2)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(DojoStatusRow.NOT_CHECKED, activity.status().text.toString())
+        assertTrue(
+            "the in-flight progress line is not overlaid on the quiet row",
+            "Registering paths" !in activity.status().text.toString(),
+        )
+        assertEquals(
+            PorterDuffColorFilter(activity.quietColor, PorterDuff.Mode.SRC_ATOP),
+            activity.dojoConnectionIcon!!.colorFilter,
+        )
+    }
+
+    private fun setTor(state: EnumTorState, progress: Int, proxy: Boolean) {
+        // setValue on the main thread delivers the snapshot at once, so a
+        // mid-activity change is visible to getTorState() and observers
+        // without a postValue flush. getTorStateLiveData() is the public
+        // handle to the same MutableLiveData; proxy has only a getter, so
+        // the field is still set by reflection (no production hook added).
+        // Idle afterwards only to drain observer side-effects, which can
+        // otherwise leak into the next test in this class.
+        @Suppress("UNCHECKED_CAST")
+        (SentinelTorManager.getTorStateLiveData() as MutableLiveData<TorState>).value =
+            TorState().apply { this.state = state; progressIndicator = progress }
+        val proxyField = SentinelTorManager::class.java.getDeclaredField("proxy").apply { isAccessible = true }
+        proxyField.set(
+            SentinelTorManager,
+            if (proxy) Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", 9)) else null,
+        )
+        shadowOf(Looper.getMainLooper()).idle()
     }
 }

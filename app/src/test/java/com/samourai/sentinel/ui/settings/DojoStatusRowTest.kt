@@ -341,4 +341,62 @@ class DojoStatusRowTest {
         assertEquals(DojoRowTone.GREEN, row.tone)
         assertFalse(row.showRetry)
     }
+
+    // ---- #719: registration burst tone hold ----
+
+    @Test
+    fun aBurstInFlightHoldsAmberAgainstEveryTransientContact() {
+        // A transient Unreachable mid-round paints amber, never red.
+        val unreachable = DojoStatusRow.present(
+            DojoContact.Unreachable(now, "socks"), now,
+            torReady = true, checking = false,
+            registrationInFlight = true,
+        )
+        assertEquals(DojoStatusRow.CHECKING, unreachable.text)
+        assertEquals(DojoRowTone.AMBER, unreachable.tone)
+        assertFalse(unreachable.showRetry)
+
+        // A DojoError, a stale Reachable, a fresh Reachable (the usual
+        // mid-burst contact), and an Unknown contact all hold the same
+        // amber while paths tick.
+        for (contact in listOf(
+            DojoContact.DojoError(now, 500, "http"),
+            DojoContact.Reachable(now - NetworkRowLiveliness.GRACE_MS - 1),
+            DojoContact.Reachable(now),
+            DojoContact.Unknown,
+        )) {
+            val row = DojoStatusRow.present(
+                contact, now, torReady = true, checking = false,
+                registrationInFlight = true,
+            )
+            assertEquals(DojoStatusRow.CHECKING, row.text)
+            assertEquals(DojoRowTone.AMBER, row.tone)
+            assertFalse(row.showRetry)
+        }
+
+        // The burst ends: the row returns to the real contact at once.
+        val restored = DojoStatusRow.present(
+            DojoContact.Reachable(now - 1_000), now,
+            torReady = true, checking = false,
+            registrationInFlight = false,
+        )
+        assertEquals(DojoStatusRow.CONNECTED, restored.text)
+        assertEquals(DojoRowTone.GREEN, restored.tone)
+    }
+
+    @Test
+    fun torDownStillWinsOverABurstInFlight() {
+        // #719: Tor down is the one state that beats the hold - the
+        // registration cannot run without it, and the quiet not-checked
+        // row is the fail-closed answer.
+        val row = DojoStatusRow.present(
+            DojoContact.Unreachable(now, "io"), now,
+            torReady = false, checking = false,
+            torDown = true,
+            registrationInFlight = true,
+        )
+        assertEquals(DojoStatusRow.NOT_CHECKED, row.text)
+        assertEquals(DojoRowTone.QUIET, row.tone)
+        assertFalse(row.showRetry)
+    }
 }

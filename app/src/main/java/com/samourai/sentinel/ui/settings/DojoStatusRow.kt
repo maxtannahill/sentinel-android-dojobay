@@ -30,6 +30,13 @@ internal data class DojoRowPresentation(
  * down, STARTING, or a 1–99 bootstrap never paints green: the check
  * is Tor-only and fail-closed. An ON-but-not-ready gap can keep the
  * last green only while its gap clock is inside 60s.
+ *
+ * #719: while a derivation-path registration burst is in flight, the
+ * tone is held amber no matter what transient reachability arrives -
+ * the row's text already belongs to the burst (its progress or
+ * residue), so a transient Unreachable or a stale contact must not
+ * repaint the dot while paths are still ticking. The row returns to
+ * the real contact once the burst finishes.
  */
 internal object DojoStatusRow {
     const val CONNECTED = "Connected"
@@ -78,7 +85,15 @@ internal object DojoStatusRow {
         retrying: Boolean = false,
         torBootstrapping: Boolean = false,
         torVerifying: Boolean = false,
+        registrationInFlight: Boolean = false,
     ): DojoRowPresentation {
+        // #719: a registration burst owns the row while it runs. Tor
+        // down still wins (the registration cannot run without it);
+        // anything else transient - Unreachable, DojoError, a stale
+        // Reachable - is held amber, never red, until the burst ends.
+        if (registrationInFlight && !torDown) {
+            return DojoRowPresentation(CHECKING, DojoRowTone.AMBER)
+        }
         // #648: Tor is being verified (resume) or its circuits rotate
         // (Renew). Whatever contact is in memory is from before that,
         // so a leftover Unreachable or DojoError is unknown here: never

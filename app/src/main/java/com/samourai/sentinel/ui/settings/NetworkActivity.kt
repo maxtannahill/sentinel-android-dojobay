@@ -411,10 +411,20 @@ class NetworkActivity : SentinelActivity() {
             if (isFinishing || isDestroyed) return@runOnUiThread
             when (event) {
                 is BurstEvent.Progress -> {
-                    // #720: shortened progress stays in the title column.
-                    placeDojoStatus(wide = false)
-                    dojoConnectionStatus?.text =
-                        KeyRegistrationBurst.progressText(event.done, event.total)
+                    // #719: a tick (and the burst-start Progress from
+                    // begin()) must repaint the dot through present(),
+                    // so the amber hold applies at once, not on the
+                    // next reachability event. #720: progress stays in
+                    // the title column. When Dojo is off, setDojoStatus
+                    // would paint "disabled", so the progress line is
+                    // written directly in that case.
+                    if (dojoUtility.isDojoEnabled()) {
+                        setDojoStatus()
+                    } else {
+                        placeDojoStatus(wide = false)
+                        dojoConnectionStatus?.text =
+                            KeyRegistrationBurst.progressText(event.done, event.total)
+                    }
                 }
                 is BurstEvent.Finished -> {
                     // #98/#158: restore the row from holder state, then the
@@ -447,8 +457,11 @@ class NetworkActivity : SentinelActivity() {
     fun setDojoStatus() {
         if (dojoUtility.isDojoEnabled()) {
             // #158: a burst in flight or a partial registration still
-            // owns the text. The color and the rest label come from the
-            // last real Dojo contact, not from the pairing existing.
+            // owns the text. #719: while the burst runs, the dot is
+            // held amber too - a transient reachability flip must not
+            // repaint it mid-round. The color and the rest label come
+            // from the last real Dojo contact once the burst ends,
+            // not from the pairing existing.
             val tor = SentinelTorManager.getTorState()
             val torDown = tor.state == EnumTorState.OFF || tor.state == EnumTorState.STOPPING
             val torBootstrapping = tor.state == EnumTorState.STARTING ||
@@ -478,8 +491,17 @@ class NetworkActivity : SentinelActivity() {
                 retrying = dojoRetrying,
                 torBootstrapping = torBootstrapping,
                 torVerifying = torVerifying,
+                registrationInFlight = KeyRegistrationBurst.inFlight,
             )
-            val text = KeyRegistrationBurst.statusText(row.text)
+            // #719: Tor down owns the quiet not-checked row while a
+            // burst is still in flight. Do not overlay "Registering
+            // paths..." on that fail-closed state. Residue after a
+            // finished round still comes from statusText.
+            val text = if (torDown && KeyRegistrationBurst.inFlight) {
+                row.text
+            } else {
+                KeyRegistrationBurst.statusText(row.text)
+            }
             // #720: progress and residue stay in the title column, like
             // the rest label, so there is no gap under the title.
             placeDojoStatus(wide = false)
