@@ -5,6 +5,7 @@ import com.samourai.sentinel.api.ApiService
 import com.samourai.sentinel.api.isAlreadyKnownBroadcastMessage
 import com.samourai.sentinel.ui.collectionDetails.send.RecentlyPaidOwnAddresses
 import kotlinx.coroutines.CancellationException
+import timber.log.Timber
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 
@@ -25,6 +26,20 @@ import java.net.SocketTimeoutException
  */
 internal val BROADCAST_MAY_ALREADY_BE_ON_THE_NETWORK =
     R.string.broadcast_may_already_be_on_the_network
+
+internal val BROADCAST_UNABLE_TO_SEND =
+    R.string.broadcast_unable_to_send
+
+/**
+ * #768: the raw error text never reaches the UI. The toast is a
+ * fixed sentence. The full throwable is logged at debug priority so
+ * MaskingDebugTree still masks it in a debug build, while
+ * CrashReportingTree (which writes any throwable at INFO or above
+ * to cacheDir/error_dump.log) drops it on a release build.
+ */
+internal fun logBroadcastFailure(error: Throwable) {
+    Timber.d(error, "pushtx failed")
+}
 
 internal data class BroadcastCompletionOutcome(
     val recordRecentlyPaid: Boolean,
@@ -59,21 +74,25 @@ internal object BroadcastCompletion {
     }
 
     /**
-     * The Broadcast screen's failure toast. [alreadyOnTheNetworkMessage]
-     * is the resolved [BROADCAST_MAY_ALREADY_BE_ON_THE_NETWORK] string
-     * (the activity calls getString). An already-known or timed-out
-     * push is not a visible success, but the node may already hold
-     * the transaction.
+     * The Broadcast screen's failure toast. Both arguments are resolved
+     * strings (the activity calls getString): [alreadyOnTheNetworkMessage]
+     * is [BROADCAST_MAY_ALREADY_BE_ON_THE_NETWORK], and
+     * [unableToBroadcastMessage] is [BROADCAST_UNABLE_TO_SEND]. An
+     * already-known or timed-out push is not a visible success, but the
+     * node may already hold the transaction. #768: any other failure is
+     * a fixed sentence - the raw server error text is logged at
+     * debug priority by [logBroadcastFailure], never toasted, and
+     * never written to the release crash dump.
      */
     fun failureToastMessage(
         outcome: BroadcastCompletionOutcome,
-        error: Throwable,
         alreadyOnTheNetworkMessage: String,
+        unableToBroadcastMessage: String,
     ): String =
         if (outcome.mayAlreadyBeOnTheNetwork) {
             alreadyOnTheNetworkMessage
         } else {
-            "Unable to broadcast ${error.message}"
+            unableToBroadcastMessage
         }
 
     /**

@@ -58,6 +58,19 @@ class ComposeLabelCommitPointTest {
             "the English toast is not hardcoded on the screen",
             "The transaction may already be on the network" !in text,
         )
+        assertTrue(
+            "#768: the raw server error is logged, not toasted - the log call sits inside the failure branch",
+            "logBroadcastFailure(it)" in text.substring(failure),
+        )
+        assertTrue(
+            "#768: the generic failure toast is resolved from the string resource",
+            "getString(R.string.broadcast_unable_to_send)" in text.substring(hook),
+        )
+        assertTrue(
+            "#768: no hardcoded English failure sentence on the screen",
+            "Unable to broadcast \${it.message}" !in text &&
+                "Unable to broadcast the transaction" !in text,
+        )
     }
 
     @Test
@@ -84,6 +97,25 @@ class ComposeLabelCommitPointTest {
         assertTrue(
             "English toast is not hardcoded in the helper",
             "The transaction may already be on the network" !in helper,
+        )
+    }
+
+    @Test
+    fun `logBroadcastFailure uses debug priority so release builds drop the raw error`() {
+        val helper = source("com/samourai/sentinel/ui/broadcast/BroadcastCompletion.kt")
+        val start = helper.indexOf("internal fun logBroadcastFailure")
+        assertTrue("logBroadcastFailure is present", start >= 0)
+        val bodyStart = helper.indexOf('{', start)
+        val bodyEnd = helper.indexOf('}', bodyStart)
+        assertTrue("logBroadcastFailure body is present", bodyStart > start && bodyEnd > bodyStart)
+        val body = helper.substring(bodyStart, bodyEnd + 1)
+        assertTrue(
+            "#768: debug priority is ignored by CrashReportingTree, so the raw error does not land in error_dump.log",
+            "Timber.d(error," in body,
+        )
+        assertTrue(
+            "#768: must not use e, w, or i, which CrashReportingTree writes to the crash dump",
+            "Timber.e(" !in body && "Timber.w(" !in body && "Timber.i(" !in body,
         )
     }
 

@@ -43,25 +43,31 @@ class BroadcastCompletionTest {
 
     // Resolved from strings.xml, not via Context.getString, so this
     // suite stays a plain JVM test of the completion helper.
-    private val alreadyOnTheNetworkToast: String by lazy {
+    private fun fixedSentence(key: String): String {
         val file = sequenceOf(
             File("src/main/res/values/strings.xml"),
             File("app/src/main/res/values/strings.xml"),
         ).firstOrNull { it.isFile } ?: error("strings.xml not found from ${File(".").absolutePath}")
         val xml = file.readText()
-        val key = "broadcast_may_already_be_on_the_network"
         val at = xml.indexOf("name=\"$key\"")
         check(at >= 0) { "missing string $key" }
         val open = xml.indexOf('>', at)
         val close = xml.indexOf("</string>", open)
         check(open > at && close > open)
         val value = xml.substring(open + 1, close)
-        check("%" !in value) { "toast must be a fixed sentence, no format args" }
-        value
+        check("%" !in value) { "$key must be a fixed sentence, no format args" }
+        return value
     }
 
+    private val alreadyOnTheNetworkToast: String by lazy { fixedSentence("broadcast_may_already_be_on_the_network") }
+    private val unableToBroadcastToast: String by lazy { fixedSentence("broadcast_unable_to_send") }
+
     private fun toastOf(outcome: BroadcastCompletionOutcome, error: Throwable): String =
-        BroadcastCompletion.failureToastMessage(outcome, error, alreadyOnTheNetworkToast)
+        BroadcastCompletion.failureToastMessage(
+            outcome,
+            alreadyOnTheNetworkToast,
+            unableToBroadcastToast,
+        )
 
     @Test
     fun `a successful broadcast records the outputs and is a visible success`() {
@@ -80,7 +86,8 @@ class BroadcastCompletionTest {
         assertFalse(outcome.commitLabelAndShowSuccess)
         assertFalse(outcome.mayAlreadyBeOnTheNetwork)
         assertEquals(
-            "Unable to broadcast min relay fee not met",
+            "the generic failure toast is a fixed sentence, not the error text",
+            unableToBroadcastToast,
             toastOf(outcome, Exception("min relay fee not met")),
         )
         assertFalse(held())
@@ -128,7 +135,11 @@ class BroadcastCompletionTest {
         val failOutcome = BroadcastCompletion.outcomeFor(fail)
         assertFalse(failOutcome.mayAlreadyBeOnTheNetwork)
         assertFalse(failOutcome.commitLabelAndShowSuccess)
-        assertEquals("Unable to broadcast min relay fee not met", toastOf(failOutcome, fail))
+        assertEquals(
+            "the generic failure toast is a fixed sentence, not the error text",
+            unableToBroadcastToast,
+            toastOf(failOutcome, fail),
+        )
     }
 
     @Test
@@ -240,7 +251,7 @@ class BroadcastCompletionTest {
             assertEquals(error.toString(), 0, RecentlyPaidOwnAddresses.size())
             assertTrue(
                 error.toString(),
-                toastOf(outcome, error).startsWith("Unable to broadcast "),
+                toastOf(outcome, error) == unableToBroadcastToast,
             )
         }
     }

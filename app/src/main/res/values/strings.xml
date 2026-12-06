@@ -832,6 +832,11 @@
          node, or timed out after a possible accept. A fixed sentence
          with no address, amount, or error text. -->
     <string name="broadcast_may_already_be_on_the_network">The transaction may already be on the network</string>
+    <!-- #768: the generic pushtx failure toast. A fixed sentence:
+         the raw node/server error text is never echoed into the UI.
+         The full error is logged at debug priority, so a release
+         build does not write it to the crash dump. -->
+    <string name="broadcast_unable_to_send">Unable to broadcast the transaction</string>
     <!-- #669: the compose progress note - shown while selection
          validation runs, so the button reads as busy, not dead. -->
     <string name="send_computing" translatable="false">Calculating…</string>

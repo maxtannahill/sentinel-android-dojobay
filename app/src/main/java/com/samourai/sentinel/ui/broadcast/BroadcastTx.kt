@@ -240,12 +240,18 @@ class BroadcastTx : SentinelActivity() {
                         // nothing to report. Pre-de-laundering this arrived as the
                         // laundered cause and toasted "Unable to broadcast".
                     } else if (it != null) {
+                        // #768: fixed sentence only - the raw server
+                        // error text is never echoed into the UI.
+                        // logBroadcastFailure uses debug priority so
+                        // a release build does not write it to the
+                        // crash dump.
+                        logBroadcastFailure(it)
                         Toast.makeText(
                                 applicationContext,
                                 BroadcastCompletion.failureToastMessage(
                                     outcome,
-                                    it,
                                     getString(R.string.broadcast_may_already_be_on_the_network),
+                                    getString(R.string.broadcast_unable_to_send),
                                 ),
                                 Toast.LENGTH_LONG
                         ).show()
