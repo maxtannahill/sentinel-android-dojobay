@@ -384,6 +384,9 @@ class ComposeLabelFinalizeTest {
         // list holds the paid address the picker skips it
         // (RecentlyPaidPickerWalkTest).
         RecentlyPaidOwnAddresses.reset()
+        // the first Send screen is closed: it holds no address any more
+        viewModels.clear()
+        viewModels = ViewModelStore()
         val second = sendViewModel()
         assertEquals(fresh, pickOwn(second, spending))
         assertEquals(index, second.destinationWalkIndex())

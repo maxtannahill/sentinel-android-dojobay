@@ -270,6 +270,7 @@ internal fun resolveDestinationPubIndex(
     isImportFromWallet: Boolean,
     labels: List<String?>,
     types: List<AddressTypes?>,
+    accounts: List<Int?> = emptyList(),
 ): Int? {
     if (isImportFromWallet) {
         val bip84 = labels.indexOfFirst { it == "Deposit BIP84" }
@@ -277,6 +278,14 @@ internal fun resolveDestinationPubIndex(
         val deposit = labels.indexOfFirst { it == "Deposit" }
         return if (deposit >= 0) deposit else null
     }
-    val first = types.indexOfFirst { it != AddressTypes.ADDRESS }
+    // #729: a manually imported Premix, Postmix or Bad Bank xpub is
+    // never a destination: those accounts only receive through mixing.
+    // [accounts] is each pub's own BIP32 account number
+    // ([accountNumberOf]); a key whose number cannot be read counts as
+    // unknown and is refused too. A collection holding only such pubs
+    // has no receive pub and the picker refuses it.
+    val first = types.indices.indexOfFirst { i ->
+        types[i] != AddressTypes.ADDRESS && isPlainAccount(accounts.getOrNull(i))
+    }
     return if (first >= 0) first else null
 }

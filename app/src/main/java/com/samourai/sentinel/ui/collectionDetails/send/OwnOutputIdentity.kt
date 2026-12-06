@@ -117,6 +117,60 @@ internal fun ownScanRange(
     return start until end
 }
 
+/**
+ * #729: the BIP32 account number a serialized xpub (any SLIP-132
+ * prefix) carries in its own child-number field, hardened bit
+ * cleared; null when it does not decode. No network and no Dojo: the
+ * number is read from the key's own bytes, the same value
+ * [OwnOutputMatch.account] carries.
+ */
+internal fun accountNumberOf(pubKey: String): Int? =
+    try {
+        val raw = Base58.decodeChecked(pubKey.trim())
+        if (raw.size != 78) {
+            null
+        } else {
+            val child = ((raw[9].toInt() and 0xff) shl 24) or ((raw[10].toInt() and 0xff) shl 16) or
+                ((raw[11].toInt() and 0xff) shl 8) or (raw[12].toInt() and 0xff)
+            child and 0x7fffffff
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+/**
+ * #729: true only for a key whose account number was read and is not a
+ * Premix, Postmix or Bad Bank account. A key that does not decode is
+ * unknown, and unknown is not plain: it is never a destination and
+ * never a swap target (fail safe, not fail open).
+ */
+internal fun isPlainAccount(account: Int?): Boolean =
+    account != null && WhirlpoolAccount.of(account) == null
+
+/** #729: the output script shapes the wallet derives. */
+internal enum class OwnScriptForm { P2WPKH, P2SH_P2WPKH, P2PKH }
+
+/** #729: the shape of [script], or null for any other (Taproot included). */
+internal fun ownScriptFormOf(script: ByteArray): OwnScriptForm? = when {
+    script.size == 22 && script[0] == 0x00.toByte() && script[1] == 0x14.toByte() -> OwnScriptForm.P2WPKH
+    script.size == 23 && script[0] == 0xa9.toByte() && script[1] == 0x14.toByte() &&
+        script[22] == 0x87.toByte() -> OwnScriptForm.P2SH_P2WPKH
+    script.size == 25 && script[0] == 0x76.toByte() && script[1] == 0xa9.toByte() &&
+        script[2] == 0x14.toByte() && script[23] == 0x88.toByte() && script[24] == 0xac.toByte() ->
+        OwnScriptForm.P2PKH
+    else -> null
+}
+
+/** #729: the shape a receive address of [type] has, or null for a type the wallet does not derive. */
+internal fun ownScriptFormOf(type: AddressTypes?): OwnScriptForm? = when (type) {
+    AddressTypes.BIP84 -> OwnScriptForm.P2WPKH
+    AddressTypes.BIP49 -> OwnScriptForm.P2SH_P2WPKH
+    AddressTypes.BIP44 -> OwnScriptForm.P2PKH
+    else -> null
+}
+
 /** #729: the lookup key for an output script. */
 internal fun ownScriptKey(script: ByteArray): String = Hex.toHexString(script)
 

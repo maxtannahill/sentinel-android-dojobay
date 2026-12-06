@@ -101,6 +101,7 @@ class DestinationPickerBottomSheet : GenericBottomSheet() {
             collection.isImportFromWallet,
             collection.pubs.map { it.label },
             collection.pubs.map { it.type },
+            collection.pubs.map { accountNumberOf(it.pubKey) },
         )
         if (index == null) {
             Toast.makeText(
@@ -200,6 +201,7 @@ class DestinationPickerBottomSheet : GenericBottomSheet() {
                 collection.isImportFromWallet,
                 collection.pubs.map { it.label },
                 collection.pubs.map { it.type },
+                collection.pubs.map { accountNumberOf(it.pubKey) },
             )?.let { idx ->
                 receivePathFor(collection.pubs[idx], SentinelState.isTestNet())
             }

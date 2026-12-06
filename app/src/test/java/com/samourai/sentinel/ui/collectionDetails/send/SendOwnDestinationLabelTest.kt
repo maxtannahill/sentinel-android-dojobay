@@ -60,7 +60,7 @@ class SendOwnDestinationLabelTest {
      * observes the process-wide sync bus until onCleared, so an
      * uncleared one (and everything it holds) outlives the test.
      */
-    private val viewModels = ViewModelStore()
+    private var viewModels = ViewModelStore()
     private var viewModelCount = 0
 
     private fun sendViewModel(): SendViewModel =
@@ -176,6 +176,9 @@ class SendOwnDestinationLabelTest {
 
         // The next pick of the same collection walks to the very same
         // address and index: nothing was burned.
+        // (the first Send screen is closed: it holds no address any more)
+        viewModels.clear()
+        viewModels = ViewModelStore()
         val (second, secondIndex) = pick(pub)
         assertEquals(firstIndex, secondIndex)
         assertEquals(fresh, second.destinationAddress())

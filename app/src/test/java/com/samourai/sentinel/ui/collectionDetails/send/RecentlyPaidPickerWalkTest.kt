@@ -272,6 +272,9 @@ class RecentlyPaidPickerWalkTest {
         compose(first, fresh, "Consolidation")
         first.clearReviewedPsbt()
         assertEquals(0, RecentlyPaidOwnAddresses.size())
+        // the first Send screen is closed: it holds no address any more
+        viewModels.clear()
+        viewModels = ViewModelStore()
         val second = sendViewModel()
         assertEquals(fresh, pickOwn(second, spending))
         assertEquals(index, second.destinationWalkIndex())
@@ -315,6 +318,9 @@ class RecentlyPaidPickerWalkTest {
         val paid = pickOwn(first, spending)
         RecentlyPaidOwnAddresses.recordBroadcast(listOf(scriptOf(paid)))
         RecentlyPaidOwnAddresses.reset()
+        // the first Send screen is closed: it holds no address any more
+        viewModels.clear()
+        viewModels = ViewModelStore()
         val second = sendViewModel()
         assertEquals(paid, pickOwn(second, spending))
     }

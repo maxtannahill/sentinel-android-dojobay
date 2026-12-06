@@ -48,6 +48,7 @@ class DestinationPickerTest {
             isImportFromWallet = false,
             labels = listOf("an address", "Deposit", "Bad Bank"),
             types = listOf(AddressTypes.ADDRESS, AddressTypes.BIP84, AddressTypes.BIP44),
+            accounts = listOf(null, 0, 2147483644),
         )
         assertEquals(1, idx)
     }
@@ -70,6 +71,54 @@ class DestinationPickerTest {
                 isImportFromWallet = false,
                 labels = emptyList(),
                 types = emptyList(),
+            )
+        )
+    }
+
+    @Test
+    fun `a manual collection skips whirlpool accounts and walks a plain one`() {
+        // #762 note I4: a Premix, Postmix or Bad Bank key imported by hand
+        // was offered as a destination.
+        val idx = resolveDestinationPubIndex(
+            isImportFromWallet = false,
+            labels = listOf("my postmix", "my premix", "savings"),
+            types = listOf(AddressTypes.BIP84, AddressTypes.BIP84, AddressTypes.BIP84),
+            accounts = listOf(2147483646, 2147483645, 0),
+        )
+        assertEquals(2, idx)
+    }
+
+    @Test
+    fun `a whirlpool-only manual collection fails closed`() {
+        assertNull(
+            resolveDestinationPubIndex(
+                isImportFromWallet = false,
+                labels = listOf("my postmix", "my bad bank"),
+                types = listOf(AddressTypes.BIP84, AddressTypes.BIP84),
+                accounts = listOf(2147483646, 2147483644),
+            )
+        )
+    }
+
+    @Test
+    fun `a manual key whose account number cannot be read is unknown, never a destination`() {
+        // fail safe: an unparseable key is not assumed to be a plain account
+        assertNull(
+            resolveDestinationPubIndex(
+                isImportFromWallet = false,
+                labels = listOf("garbled"),
+                types = listOf(AddressTypes.BIP84),
+                accounts = listOf(null),
+            )
+        )
+        assertEquals(
+            "the readable plain key after it is still offered",
+            1,
+            resolveDestinationPubIndex(
+                isImportFromWallet = false,
+                labels = listOf("garbled", "savings"),
+                types = listOf(AddressTypes.BIP84, AddressTypes.BIP84),
+                accounts = listOf(null, 0),
             )
         )
     }

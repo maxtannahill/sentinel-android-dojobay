@@ -787,6 +787,34 @@
     <string name="send_tx_diagram_whirlpool_premix">Premix</string>
     <string name="send_tx_diagram_whirlpool_postmix">Postmix</string>
     <string name="send_tx_diagram_whirlpool_badbank">Bad Bank</string>
+    <!-- #729 item 3: the used own address card on Send, and its line on the review. -->
+    <string name="send_reuse_title">This address was already used</string>
+    <string name="send_reuse_body_received">It belongs to %1$s (%2$s) and has received funds before. Paying it again links those payments together on chain and weakens your privacy.</string>
+    <string name="send_reuse_body_handed_out">It belongs to %1$s (%2$s) and was already handed out. Paying it again can link payments together on chain and weaken your privacy.</string>
+    <string name="send_reuse_unnamed_collection">one of your collections</string>
+    <string name="send_reuse_position_receive">receive #%1$d</string>
+    <string name="send_reuse_position_change">change #%1$d</string>
+    <string name="send_reuse_position_single">a single watched address</string>
+    <string name="send_reuse_position_whirlpool">%1$s %2$s</string>
+    <string name="send_reuse_used_caption">Used (%1$s)</string>
+    <string name="send_reuse_fresh_caption">Fresh in %1$s (receive #%2$d, never used)</string>
+    <string name="send_reuse_no_swap_single">This is a single watched address, so there is no fresh address to swap in. Ask the wallet that holds this key for a new address.</string>
+    <string name="send_reuse_no_swap_deposit">%1$s has no Deposit account of this address type here, so there is no fresh address to swap in. Premix, Postmix and Bad Bank addresses are never offered.</string>
+    <string name="send_reuse_no_fresh">No fresh address was found in %1$s within the next 100 addresses.</string>
+    <string name="send_reuse_sync_never">never</string>
+    <!-- #729: one message when Sentinel cannot confirm an own address is unused: on the picked address, the swap card and the review. %1$s is the collection, %2$s the last time it synced. -->
+    <string name="send_freshness_syncing">Sentinel couldn\'t confirm this address is unused yet: %1$s is syncing now. Last synced: %2$s.</string>
+    <string name="send_freshness_failed">Sentinel couldn\'t confirm this address is unused: the last sync of %1$s failed. Last synced: %2$s.</string>
+    <string name="send_freshness_incomplete">Sentinel couldn\'t confirm this address is unused: the last sync of %1$s did not read all of its history. Last synced: %2$s.</string>
+    <string name="send_freshness_not_synced">Sentinel couldn\'t confirm this address is unused yet: %1$s has not synced since the app started. Last synced: %2$s.</string>
+    <string name="send_freshness_changed">A sync of %1$s finished after this address was picked, and it may have been used since. Pick again for a fresh one. Last synced: %2$s.</string>
+    <string name="send_destination_fresh_unconfirmed_index">Fresh address found - receive index %1$d, no known use, not confirmed</string>
+    <string name="send_reuse_fresh_caption_unconfirmed">Fresh in %1$s (receive #%2$d, no known use)</string>
+    <string name="send_reuse_swap_changed">The fresh address changed since it was shown. Check the new one, then tap again.</string>
+    <string name="send_reuse_keep">Keep this one</string>
+    <string name="send_reuse_swap">Use fresh address</string>
+    <string name="send_tx_diagram_reuse_received">This pays an address in %1$s that has received funds before (%2$s). Reusing an address links payments together on chain.</string>
+    <string name="send_tx_diagram_reuse_handed_out">This pays an address in %1$s that was already handed out (%2$s). Reusing an address can link payments together on chain.</string>
     <string name="send_tx_diagram_change">Change</string>
     <string name="send_tx_diagram_input">Input %1$d</string>
     <string name="send_tx_diagram_fee">Fee</string>
