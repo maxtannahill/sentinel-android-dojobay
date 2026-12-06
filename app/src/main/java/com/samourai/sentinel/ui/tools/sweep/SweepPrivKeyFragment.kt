@@ -813,9 +813,11 @@ class PreviewBottomSheet : GenericBottomSheet() {
                     // Both extend Throwable, so the Exception wall below is blind and
                     // apiScope has no CEH (Scopes.kt:12): process death. Degrade by
                     // leaving response null, so the existing :571 branch fires.
-                    Timber.e(e, "Sweep broadcast aborted: no API endpoint configured")
+                    // #777: debug priority so a release build does not
+                    // write the throwable to the crash dump.
+                    Timber.d(e, "Sweep broadcast aborted: no API endpoint configured")
                 } catch (e: ApiService.InvalidResponse) {
-                    Timber.e(e, "Sweep broadcast got an invalid response")
+                    Timber.d(e, "Sweep broadcast got an invalid response")
                 } catch (e: Exception) {
                     Timber.d(e, "Error broadcasting tx")
                 }
