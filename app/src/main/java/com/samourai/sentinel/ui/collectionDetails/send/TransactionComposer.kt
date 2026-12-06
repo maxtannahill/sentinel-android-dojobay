@@ -30,10 +30,12 @@ import kotlinx.coroutines.sync.withLock
 import org.apache.commons.codec.binary.Hex
 import org.apache.commons.lang3.tuple.Triple
 import org.bitcoinj.core.Address
+import org.bitcoinj.core.WrongNetworkException
 import org.bitcoinj.core.ECKey
 import org.bitcoinj.core.NetworkParameters
 import org.bitcoinj.core.Transaction
 import org.bitcoinj.params.MainNetParams
+import org.bitcoinj.params.TestNet3Params
 import org.bitcoinj.script.ScriptBuilder
 import com.samourai.sentinel.helpers.SafeJson
 import org.koin.java.KoinJavaComponent
@@ -78,13 +80,32 @@ class TransactionComposer {
     class InsufficientSelectionException(val selectedSats: Long, val requiredSats: Long) :
         Exception("Selected coins ($selectedSats sats) do not cover amount + fee ($requiredSats sats)")
 
+    /**
+     * #722: two payments of one batch pay the same output script. The
+     * receivers map is keyed by address, so one would overwrite the
+     * other; a batch pays each destination once.
+     */
+    class DuplicateDestinationException :
+        ComposeException("Two payments go to the same destination")
+
+    /**
+     * #722: one output of a batch. [amountSats] is whole sats. With
+     * [spendAll] true, [amountSats] is ignored and the output takes
+     * whatever the coins hold after the other payments and the fee; a
+     * batch has at most one such output.
+     */
+    data class Payment(
+        val address: String,
+        val amountSats: Long,
+        val spendAll: Boolean = false,
+    )
+
     private var changeECKey: ECKey? = null
     private var changeIndex: Int? = null
     private var psbt: PSBT? = null
     private var balance: Long = 0L
     private var selectedUtxos: ArrayList<UTXO> = arrayListOf()
     private var selectPubKeyModel: List<PubKeyModel?> = listOf();
-    private var address: String = ""
     private var amount: Long = 0L
     private var selectedFee = 0L;
     private var receivers: HashMap<String, BigInteger> = hashMapOf()
@@ -124,6 +145,16 @@ class TransactionComposer {
 
     fun getComposedAmountSats(): Long? = composedAmountSats
 
+    /**
+     * #722: the payments of the last successful compose, in the order they
+     * were given, with a spend-all output (or a single payment whose typed
+     * amount was the whole selection) at the value actually sent. Null
+     * until a compose succeeds.
+     */
+    private var composedPayments: List<Payment>? = null
+
+    fun getComposedPayments(): List<Payment>? = composedPayments
+
     /** #612: the miner fee of the last compose that succeeded, in sats. */
     @Volatile
     private var composedFeeSats: Long? = null
@@ -155,6 +186,10 @@ class TransactionComposer {
      * so a figure that lags the coins cannot turn a max send into a dust
      * failure or a send that quietly leaves change. Read the amount that
      * was actually sent from [getComposedAmountSats].
+     *
+     * #722: this is the single-payment entry point the Send screen uses.
+     * It is a batch of one [Payment] through [composePayments], and builds
+     * the same PSBT it did before the batch model existed.
      */
     suspend fun compose(
         inputUtxos: ArrayList<Utxo>,
@@ -163,6 +198,48 @@ class TransactionComposer {
         inputAmountSats: Long,
         explicitSelection: Boolean = false,
         spendAll: Boolean = false
+    ): Boolean = composePayments(
+        inputUtxos = inputUtxos,
+        payments = listOf(Payment(inputAddress, inputAmountSats, spendAll)),
+        inputFee = inputFee,
+        explicitSelection = explicitSelection,
+    )
+
+    /**
+     * #722: builds one PSBT that pays every entry of [payments] from the
+     * account, plus change when there is any. Selection, the fee, the
+     * change and the PSBT are built as described on [compose]; with one
+     * payment this is exactly that path.
+     *
+     * Refused before any coin is picked:
+     * - an empty list, or more than one spend-all payment;
+     * - a fixed payment below the dust limit;
+     * - fixed payments whose total does not fit in the money supply;
+     * - two payments to the same output script
+     *   ([DuplicateDestinationException]).
+     * Refused once the change address is known: change that pays any
+     * destination's script ([ChangeIsDestinationException]).
+     *
+     * The fee counts every payment by its own script type. The change type
+     * (only a Postmix account reads it) follows the most common change
+     * type: each payment is mapped to a change type first (P2WSH and P2TR
+     * to bech32 P2WPKH), then the majority wins; a tie goes to the earliest
+     * payment among the tied types. A single payment is therefore unchanged.
+     *
+     * With a spend-all payment every coin in [inputUtxos] is spent and that
+     * output takes the rest after the fixed payments and the no-change fee.
+     * Without one, a single payment whose amount equals the selection still
+     * pays the fee out of the payment, as before; a batch of two or more
+     * never takes the fee out of a fixed payment. If the coins exactly
+     * equal the payments plus the no-change fee, the PSBT has no change
+     * output and the payments stay at the amounts given. That is the same
+     * for a single payment of (coins minus that fee).
+     */
+    suspend fun composePayments(
+        inputUtxos: ArrayList<Utxo>,
+        payments: List<Payment>,
+        inputFee: Long,
+        explicitSelection: Boolean = false,
     ): Boolean {
         composeMutex.withLock {
             // #635: the null check was dead - the field is declared
@@ -178,8 +255,30 @@ class TransactionComposer {
             balance = 0L
             composedAmountSats = null
             composedFeeSats = null
-            amount = inputAmountSats
-            address = inputAddress
+            composedPayments = null
+            if (payments.isEmpty()) {
+                throw ComposeException("No payments")
+            }
+            val payments = payments.mapIndexed { i, payment ->
+                payment.copy(address = normalizePaymentAddress(payment.address, i))
+            }
+            val spendAllIndex = payments.indexOfFirst { it.spendAll }
+            if (payments.count { it.spendAll } > 1) {
+                throw ComposeException("Only one payment can spend the rest")
+            }
+            val spendAll = spendAllIndex >= 0
+            // The total of the fixed payments. A single payment keeps its
+            // old meaning: the typed amount (ignored for a spend-all).
+            var fixedTotal = 0L
+            for (payment in payments) {
+                if (payment.spendAll) continue
+                fixedTotal = try {
+                    Math.addExact(fixedTotal, payment.amountSats)
+                } catch (e: ArithmeticException) {
+                    throw ComposeException("Total payment is too large")
+                }
+            }
+            amount = if (payments.size == 1) payments[0].amountSats else fixedTotal
             selectedFee = inputFee
             var totalValueSelected = 0L
             var change: Long
@@ -226,12 +325,13 @@ class TransactionComposer {
             }
             // #722: every fee below counts each output by its own script
             // type (a Taproot or P2WSH payment is 43 vB, not 33), so the
-            // payment script and the change script are known first. A change
+            // payment scripts and the change script are known first. A change
             // address that cannot be built is still refused where it always
             // was, after the amount checks; until then it counts as a
             // standard output.
-            val paymentScript = outputScriptFor(address)
-            val changeAddressForFee = getNextChangeAddress(accountIdx1, changeTypeFor(address))
+            val paymentScripts = payments.map { outputScriptFor(it.address) }
+            checkPayments(payments, paymentScripts, fixedTotal, bDust.toLong())
+            val changeAddressForFee = getNextChangeAddress(accountIdx1, changeTypeForPayments(payments))
             val changeScriptForFee = changeAddressForFee?.takeIf { it.isNotEmpty() }
                 ?.let { outputScriptFor(it) }
             fun feeForOutputs(types: Triple<Int, Int, Int>, withChange: Boolean): Long =
@@ -240,10 +340,9 @@ class TransactionComposer {
                         types.left,
                         types.middle,
                         types.right,
-                        outputScriptsForFee(paymentScript, changeScriptForFee, withChange)
+                        outputScriptsForFee(paymentScripts, changeScriptForFee, withChange)
                     )
                 )
-            receivers[address] = BigInteger.valueOf(amount)
             if (explicitSelection) {
                 // #190: the pinned set is the selection. No threshold loops.
                 if (utxos.isEmpty()) {
@@ -290,8 +389,6 @@ class TransactionComposer {
                     totalValueSelected += u.value
                     selected += u.outpoints.size
 
-//                            Log.d("SendActivity", "value selected:" + u.getValue());
-//                            Log.d("SendActivity", "total value selected/threshold:" + totalValueSelected + "/" + (amount + SamouraiWallet.bDust.longValue() + FeeUtil.getInstance().estimatedFee(selected, 2).longValue()));
                     val outpointTypes: Triple<Int, Int, Int> =
                         FeeUtil.getInstance().getOutpointCount(Vector(u.outpoints))
                     p2pkh += outpointTypes.left
@@ -311,8 +408,25 @@ class TransactionComposer {
             // #190: this pre-fee check is skipped for a pinned set - a set
             // that covers the amount but not the fee would read as "dust"
             // here. The post-fee checks below cover both outcomes.
+            // #722: also skip it when the leftover is exactly the no-change
+            // fee, so an exact fill can become a no-change transaction
+            // instead of being refused as dust before the fee is known.
             if (!explicitSelection && !spendAll && change > 0L && change < bDust.toLong()) {
-                throw ComposeException("Change is dust 1")
+                val preview = ArrayList<MyTransactionOutPoint?>()
+                for (utxo in selectedUtxos) {
+                    preview.addAll(utxo.outpoints)
+                }
+                val previewTypes = FeeUtil.getInstance().getOutpointCount(Vector(preview))
+                val feeNoChange = feeForOutputs(previewTypes, withChange = false)
+                if (change != feeNoChange) {
+                    // Leftover below the no-change fee cannot
+                    // cover the transaction. That is not dust
+                    // change; it is not enough funds.
+                    if (change < feeNoChange) {
+                        throw ComposeException("Not enough funds")
+                    }
+                    throw ComposeException("Change is dust 1")
+                }
             }
 
             val outpoints: MutableList<MyTransactionOutPoint?> = ArrayList()
@@ -327,14 +441,31 @@ class TransactionComposer {
             }
             val outpointTypes = FeeUtil.getInstance().getOutpointCount(Vector(outpoints))
             fee = feeForOutputs(outpointTypes, withChange = true)
-            if (spendAll || amount == balance) {
+            // #722: the output that absorbs the fee when nothing is left
+            // for change: the spend-all payment, or a single payment whose
+            // amount is the whole selection. A batch without a spend-all
+            // payment never has one; its fee comes out of change.
+            val absorbingIndex = when {
+                spendAll -> spendAllIndex
+                payments.size == 1 && amount == balance -> 0
+                else -> -1
+            }
+            val sentAmounts = payments.map { it.amountSats }.toMutableList()
+            if (absorbingIndex >= 0) {
                 fee = feeForOutputs(outpointTypes, withChange = false)
                 amount -= fee
-                if (amount < bDust.toLong()) {
+                // what is left for the absorbing output after the other
+                // payments; with one payment that is the amount itself
+                val absorbed = if (payments.size == 1) amount else amount - fixedTotal
+                if (absorbed < 0L) {
+                    // #722: a spend-all whose fixed payments already exceed
+                    // the coins (or the coins minus the fee) is not dust.
+                    throw ComposeException("Not enough funds")
+                }
+                if (absorbed < bDust.toLong()) {
                     throw ComposeException("Amount after fee is dust")
                 }
-                receivers.clear()
-                receivers[address] = BigInteger.valueOf(amount)
+                sentAmounts[absorbingIndex] = absorbed
 
                 // #635: spend-all exact-zero invariant. This branch fires
                 // when the pre-fee amount equalled the selected balance,
@@ -353,6 +484,17 @@ class TransactionComposer {
 
             }
 
+            // #722: coins that exactly equal the payments plus the
+            // no-change fee make a no-change transaction. The payments
+            // stay at the amounts given; the fee is not taken out of
+            // them. A with-change fee would go a few sats over and used
+            // to be reported as dust or as not enough funds.
+            if (absorbingIndex < 0) {
+                val feeNoChange = feeForOutputs(outpointTypes, withChange = false)
+                if (totalValueSelected - amount == feeNoChange) {
+                    fee = feeNoChange
+                }
+            }
             change = totalValueSelected - (amount + fee)
             if (explicitSelection && change < 0L) {
                 // #190: the auto passes can always reach for another coin;
@@ -365,7 +507,14 @@ class TransactionComposer {
             //
             //                    Log.d("SendActivity", "change:" + change);
 
-            if (change < bDust.toLong() && change != 0L) { // allow change to be 0 to make full UTXO spends.
+            // allow change to be 0 to make full UTXO spends.
+            if (change < 0L) {
+                // #722: a negative remainder is not dust. The coins do not
+                // cover the payments plus the fee. (A pinned set already
+                // threw InsufficientSelectionException above.)
+                throw ComposeException("Not enough funds")
+            }
+            if (change < bDust.toLong() && change != 0L) {
                 throw ComposeException("Change is dust 2")
             }
             val changeAddress = changeAddressForFee
@@ -376,9 +525,16 @@ class TransactionComposer {
             // with the change value on the next line. Refused always -
             // including a spend-all whose zero-value entry would be
             // stripped a few lines down - so the rule never depends on
-            // downstream cleanup staying correct.
-            if (sameOutputScript(changeAddress, address)) {
+            // downstream cleanup staying correct. #722: against every
+            // payment of the batch, by output script.
+            if (payments.any { sameOutputScript(changeAddress, it.address) }) {
                 throw ChangeIsDestinationException()
+            }
+            // #722: one entry per payment. Duplicate scripts were refused
+            // above, so no two payments share an address key, and the
+            // change key differs from all of them.
+            for ((i, payment) in payments.withIndex()) {
+                receivers[payment.address] = BigInteger.valueOf(sentAmounts[i])
             }
             receivers[changeAddress] = BigInteger.valueOf(change)
 
@@ -414,13 +570,12 @@ class TransactionComposer {
             val type = if (networkParameters is MainNetParams) 0 else 1
 
             val purpose1 = selectPubKeyModel[0]?.getPurpose();
-            val data =
-                if (selectPubKeyModel[0]?.fingerPrint != null) selectPubKeyModel[0]?.fingerPrint?.toCharArray() else "00000000".toCharArray()
+            val fingerprint = fingerprintBytes(selectPubKeyModel[0]?.fingerPrint)
 
             /*
         psbt!!.addOutput(
             networkParameters,
-            Hex.decodeHex(data),
+            fingerprint,
             changeECKey,
             purpose!!,
             type,
@@ -437,7 +592,7 @@ class TransactionComposer {
             PSBT.PSBT_OUT_BIP32_DERIVATION,
             //org.bouncycastle.util.encoders.Hex.decode("028aeea96b86f67d91af6f3bee75abbd5e85976a4fe489b0d1c4851f744b58e2b5"),
             changeECKey!!.getPubKey(),
-            PSBT.writeBIP32Derivation(Hex.decodeHex(data), purpose!!, type, getAccount()!!.id, 0, changeIndex!!)
+            PSBT.writeBIP32Derivation(fingerprint, purpose!!, type, getAccount()!!.id, 0, changeIndex!!)
         )
 
          */
@@ -448,6 +603,11 @@ class TransactionComposer {
             // only on the output whose script is the wallet change path.
             // Spend-all / sweep drops the zero-value change receiver and must
             // not label the payment as change. One map per real output.
+            // #722: the account in the path is the one on the xpub
+            // (accountIdx1), the same value the input maps use. getAccount()
+            // is always built with child 0, so its id would label Postmix
+            // change as account 0, and a hardware signer could not verify
+            // that the output returns to this wallet.
             val purpose = purpose1!!
             val changeScript = if (change > 0L) scriptForAddress(changeAddress) else null
             for (out in transaction.outputs) {
@@ -456,10 +616,10 @@ class TransactionComposer {
                         PSBT.PSBT_OUT_BIP32_DERIVATION,
                         changeECKey!!.getPubKey(),
                         PSBT.writeBIP32Derivation(
-                            Hex.decodeHex(data),
+                            fingerprint,
                             purpose,
                             type,
-                            getAccount()!!.id,
+                            accountIdx1.toInt(),
                             1,
                             changeIndex!!
                         )
@@ -471,7 +631,7 @@ class TransactionComposer {
             /*
         psbt!!.addOutput(
             networkParameters,
-            Hex.decodeHex(data),
+            fingerprint,
             changeECKey,
             purpose,
             type,
@@ -481,14 +641,13 @@ class TransactionComposer {
         )
          */
 
+            // A global xpub record is not written: extlibj
+            // PSBT.serialize emits only the unsigned transaction
+            // in the global map, so the record would never reach
+            // a hardware signer. Change and input derivation maps
+            // are what a signer sees, and those already use the
+            // account from the xpub (accountIdx1).
             psbt?.addGlobalUnsignedTx(String(Hex.encodeHex(transaction.bitcoinSerialize())));
-            psbt?.addGlobalXpubRecord(
-                PSBT.deserializeXPUB(getAccount()?.xpubstr()),
-                Hex.decodeHex(data),
-                purpose,
-                type,
-                getAccount()!!.id
-            );
             psbt?.addGlobalSeparator();
 
             for (outPoint in outPoints) {
@@ -534,7 +693,7 @@ class TransactionComposer {
                         if (purpose == 84 && FormatsUtil.isValidBech32(input.addr!!)) {
                             psbt?.addInput(
                                 networkParameters,
-                                Hex.decodeHex(data),
+                                fingerprint,
                                 eckeyInput,
                                 verifiedValue,
                                 purpose,
@@ -552,7 +711,7 @@ class TransactionComposer {
                         ) {
                                 psbt!!.addInputCompatibility(
                                     networkParameters,
-                                    Hex.decodeHex(data),
+                                    fingerprint,
                                     eckeyInput,
                                     verifiedValue,
                                     purpose,
@@ -567,7 +726,7 @@ class TransactionComposer {
 
                             psbt?.addInputLegacy(
                                 networkParameters,
-                                Hex.decodeHex(data),
+                                fingerprint,
                                 eckeyInput,
                                 verifiedValue,
                                 purpose,
@@ -589,6 +748,9 @@ class TransactionComposer {
             }
 
             composedAmountSats = amount
+            composedPayments = payments.mapIndexed { i, payment ->
+                payment.copy(amountSats = sentAmounts[i])
+            }
             composedFeeSats = fee
             // #612: the fee is announced only once the PSBT exists. It used
             // to go out before the prev-tx fetches, so Total miner fee could
@@ -737,15 +899,15 @@ class TransactionComposer {
     }
 
     /**
-     * The address type the change is asked for, which follows the payment
-     * (only a Postmix account reads it; the other account types derive the
-     * change from their own purpose). Unchanged from before #722.
+     * The address type the change is asked for (only a Postmix account
+     * reads it; the other account types derive the change from their own
+     * purpose). #722: the most common payment script type, with a tie
+     * going to the earliest payment among the tied types, after each
+     * payment is mapped to its change type. A single payment is the
+     * type of that payment, as before.
      */
-    private fun changeTypeFor(destination: String): String {
-        if (FormatsUtilGeneric.getInstance().isValidBech32(destination)) return "P2WPKH"
-        if (Address.fromBase58(SentinelState.getNetworkParam(), destination).isP2SHAddress) return "P2SH"
-        return "P2PKH"
-    }
+    private fun changeTypeForPayments(payments: List<Payment>): String =
+        changeTypeForPayments(payments.map { it.address })
 
     private fun getNextChangeAddress(accountIdx: Long = 0L, toAddrType: String = ""): String? {
         val pubKey = this.selectPubKeyModel[0];
@@ -841,12 +1003,45 @@ class TransactionComposer {
          * (the old flat size).
          */
         internal fun outputScriptsForFee(
-            paymentScript: ByteArray,
+            paymentScripts: List<ByteArray>,
             changeScript: ByteArray?,
             withChange: Boolean,
         ): List<ByteArray> =
-            if (withChange) listOf(paymentScript, changeScript ?: ByteArray(0))
-            else listOf(paymentScript)
+            if (withChange) paymentScripts + listOf(changeScript ?: ByteArray(0))
+            else paymentScripts
+
+        /**
+         * #722: the checks a batch passes before any coin is picked. Every
+         * fixed payment is at least [dustSats], the fixed total fits in the
+         * money supply, and no two payments pay the same output script.
+         * A spend-all payment's amount is ignored here; it is checked
+         * against dust once the fee is known.
+         */
+        internal fun checkPayments(
+            payments: List<Payment>,
+            paymentScripts: List<ByteArray>,
+            fixedTotal: Long,
+            dustSats: Long,
+        ) {
+            for ((i, payment) in payments.withIndex()) {
+                if (!payment.spendAll && payment.amountSats < dustSats) {
+                    throw ComposeException("Payment ${i + 1} is dust")
+                }
+            }
+            if (fixedTotal > MAX_MONEY_SATS) {
+                throw ComposeException("Total payment is too large")
+            }
+            for (i in paymentScripts.indices) {
+                for (j in i + 1 until paymentScripts.size) {
+                    if (paymentScripts[i].contentEquals(paymentScripts[j])) {
+                        throw DuplicateDestinationException()
+                    }
+                }
+            }
+        }
+
+        /** 21 million BTC in sats. */
+        internal const val MAX_MONEY_SATS = 2_100_000_000_000_000L
 
         /**
          * #635: two addresses are the same destination when they pay the
@@ -856,6 +1051,142 @@ class TransactionComposer {
          */
         internal fun sameOutputScript(a: String, b: String): Boolean =
             outputScriptFor(a).contentEquals(outputScriptFor(b))
+
+        /**
+         * #722: the wire script type of [address]: P2WPKH, P2WSH, P2TR,
+         * P2SH or P2PKH. Bech32 that is not one of the three known witness
+         * programs counts as P2WPKH, which is how a Postmix change address
+         * is asked for.
+         */
+        internal fun paymentScriptType(address: String): String {
+            if (FormatsUtilGeneric.getInstance().isValidBech32(address)) {
+                val script = outputScriptFor(address)
+                if (script.size == 22) return "P2WPKH"
+                if (script.size == 34 && (script[0].toInt() and 0xff) == 0x51) return "P2TR"
+                if (script.size == 34 && (script[0].toInt() and 0xff) == 0x00) return "P2WSH"
+                return "P2WPKH"
+            }
+            if (Address.fromBase58(SentinelState.getNetworkParam(), address).isP2SHAddress) {
+                return "P2SH"
+            }
+            return "P2PKH"
+        }
+
+        /**
+         * The change address type a Postmix account derives for [address],
+         * as before #722: P2SH and P2PKH keep their type, everything else
+         * (P2WPKH, P2WSH, P2TR) is bech32 P2WPKH.
+         */
+        internal fun changeTypeFor(address: String): String =
+            changeTypeOfScript(paymentScriptType(address))
+
+        /**
+         * The change address type a Postmix account derives for a payment
+         * of this script type.
+         */
+        internal fun changeTypeOfScript(scriptType: String): String =
+            if (scriptType == "P2SH" || scriptType == "P2PKH") scriptType else "P2WPKH"
+
+        /**
+         * #722: the change address type for a batch. Each payment is
+         * mapped to a change type first (so P2WPKH, P2WSH and P2TR all
+         * count as bech32 P2WPKH), then the majority wins; a tie goes to
+         * the type of the earliest payment among those tied. A single
+         * payment is that payment's type, as before #722.
+         */
+        internal fun changeTypeForPayments(addresses: List<String>): String {
+            val types = addresses.map { changeTypeFor(it) }
+            val counts = HashMap<String, Int>()
+            val firstIndex = HashMap<String, Int>()
+            for ((i, type) in types.withIndex()) {
+                counts[type] = (counts[type] ?: 0) + 1
+                if (type !in firstIndex) firstIndex[type] = i
+            }
+            return counts.keys.minWith(
+                compareByDescending<String> { counts.getValue(it) }
+                    .thenBy { firstIndex.getValue(it) }
+            )
+        }
+
+        /**
+         * Bytes for [PSBT.writeBIP32Derivation]. Only exactly eight
+         * ASCII hex digits (any case, after trim) are accepted.
+         * Anything else, including blank, non-hex, or the wrong
+         * length, is treated as unknown (00000000). A short or empty
+         * array would shift the path, and a non-hex value would fail
+         * compose with a generic decode error.
+         */
+        internal fun fingerprintBytes(fingerPrint: String?): ByteArray {
+            val raw = fingerPrint?.trim().orEmpty()
+            val hex = if (raw.length == 8 && raw.all { it in HEX_DIGITS }) raw else "00000000"
+            return Hex.decodeHex(hex.toCharArray())
+        }
+
+        private const val HEX_DIGITS = "0123456789abcdefABCDEF"
+
+        /**
+         * #722: trims a payment address, accepts all-lowercase or
+         * all-uppercase bech32 (BIP173) by folding it to lowercase, and
+         * refuses mixed-case bech32, a wrong-network address, or a string
+         * that does not decode, each as a [ComposeException].
+         */
+        internal fun normalizePaymentAddress(address: String, index: Int): String {
+            val n = index + 1
+            val trimmed = address.trim()
+            if (trimmed.isEmpty()) {
+                throw ComposeException("Payment $n is not a valid address")
+            }
+            // Refuse any non-ASCII character before case folding.
+            // lowercase() maps some look-alikes (for example the
+            // Kelvin sign U+212A) onto ASCII letters, which would
+            // silently accept a string that is not the address it
+            // appears to be.
+            if (trimmed.any { it.code > 127 }) {
+                throw ComposeException("Payment $n is not a valid address")
+            }
+            val looksBech32 = trimmed.length >= 3 &&
+                trimmed.substring(0, 3).lowercase() in setOf("bc1", "tb1")
+            val normalized = if (looksBech32) {
+                val letters = trimmed.filter { it.isLetter() }
+                if (letters.any { it.isUpperCase() } && letters.any { it.isLowerCase() }) {
+                    throw ComposeException("Payment $n is not a valid address")
+                }
+                trimmed.lowercase()
+            } else {
+                trimmed
+            }
+            val hrp = if (normalized.length >= 2) normalized.substring(0, 2) else ""
+            if (hrp == "bc" || hrp == "tb") {
+                val wrong = if (SentinelState.isTestNet()) hrp == "bc" else hrp == "tb"
+                if (wrong) {
+                    throw ComposeException("Payment $n is on the wrong network")
+                }
+            }
+            try {
+                outputScriptFor(normalized)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val wrongNetwork = e is WrongNetworkException ||
+                    decodesOnTheOtherNetwork(normalized)
+                throw ComposeException(
+                    if (wrongNetwork) "Payment $n is on the wrong network"
+                    else "Payment $n is not a valid address"
+                )
+            }
+            return normalized
+        }
+
+        /** True when [address] is a valid base58 address, but on the other chain. */
+        private fun decodesOnTheOtherNetwork(address: String): Boolean {
+            val other = if (SentinelState.isTestNet()) MainNetParams.get() else TestNet3Params.get()
+            return try {
+                Address.fromBase58(other, address)
+                true
+            } catch (e: Exception) {
+                false
+            }
+        }
 
         /** Prev txs kept per Send screen. A max send of more coins refetches the rest. */
         internal const val PREV_TX_CACHE_MAX = 500

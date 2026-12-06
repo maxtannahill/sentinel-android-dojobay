@@ -25,14 +25,6 @@ public class FeeUtil extends com.samourai.wallet.util.FeeUtil {
     private static final int ESTIMATED_INPUT_LEN_P2SH_P2WPKH = 108; // p2sh, includes segwit discount (ex: 146)
     private static final int ESTIMATED_INPUT_LEN_P2WPKH = 85;       // bech32, p2wpkh
     /**
-     * The size of an output whose type is not known (the count-based
-     * estimators below, which no send path uses any more): the largest
-     * non-witness output, P2PKH. #722: the send and sweep paths size each
-     * output by its own script with [estimatedOutputLen] instead.
-     */
-    private static final int ESTIMATED_OUTPUT_LEN = 34;
-
-    /**
      * #722: the size counted for an output with no script to read, the
      * largest standard output (P2WSH, P2TR), so it can never undershoot.
      */
@@ -143,21 +135,6 @@ public class FeeUtil extends com.samourai.wallet.util.FeeUtil {
 
     }
 
-    public BigInteger estimatedFee(int inputs, int outputs)   {
-        int size = estimatedSize(inputs, outputs);
-        return calculateFee(size, getSuggestedFee().getDefaultPerKB());
-    }
-
-    public BigInteger estimatedFeeSegwit(int inputsP2PKH, int inputsP2SHP2WPKH, int outputs)   {
-        int size = estimatedSizeSegwit(inputsP2PKH, inputsP2SHP2WPKH, outputs);
-        return calculateFee(size, getSuggestedFee().getDefaultPerKB());
-    }
-
-    public BigInteger estimatedFeeSegwit(int inputsP2PKH, int inputsP2SHP2WPKH, int inputsP2WPKH, int outputs)   {
-        int size = estimatedSizeSegwit(inputsP2PKH, inputsP2SHP2WPKH, inputsP2WPKH, outputs);
-        return calculateFee(size, getSuggestedFee().getDefaultPerKB());
-    }
-
     /**
      * #722: the fee for a transaction whose outputs are exactly
      * [outputScripts] (the payment and, when there is one, the change),
@@ -199,26 +176,9 @@ public class FeeUtil extends com.samourai.wallet.util.FeeUtil {
         return 8 + lengthPrefix + length;
     }
 
-    public int estimatedSize(int inputs, int outputs)   {
-        return (outputs * ESTIMATED_OUTPUT_LEN) + (inputs * ESTIMATED_INPUT_LEN_P2PKH) + inputs + 8 + 1 + 1;
-    }
-
-    public int estimatedSizeSegwit(int inputsP2PKH, int inputsP2SHP2WPKH, int outputs)   {
-        return (outputs * ESTIMATED_OUTPUT_LEN) + (inputsP2PKH * ESTIMATED_INPUT_LEN_P2PKH) + (inputsP2SHP2WPKH * ESTIMATED_INPUT_LEN_P2SH_P2WPKH) + inputsP2PKH + inputsP2SHP2WPKH + 8 + 1 + 1;
-    }
-
-    public int estimatedSizeSegwit(int inputsP2PKH, int inputsP2SHP2WPKH, int inputsP2WPKH, int outputs)   {
-        return (outputs * ESTIMATED_OUTPUT_LEN) + inputsAndOverhead(inputsP2PKH, inputsP2SHP2WPKH, inputsP2WPKH);
-    }
-
     /** The inputs and the 10 vB of fixed transaction overhead. Input sizes are padded and unchanged. */
     private int inputsAndOverhead(int inputsP2PKH, int inputsP2SHP2WPKH, int inputsP2WPKH)   {
         return (inputsP2PKH * ESTIMATED_INPUT_LEN_P2PKH) + (inputsP2SHP2WPKH * ESTIMATED_INPUT_LEN_P2SH_P2WPKH) + (inputsP2WPKH * ESTIMATED_INPUT_LEN_P2WPKH) + inputsP2PKH + inputsP2SHP2WPKH + inputsP2WPKH + 8 + 1 + 1;
-    }
-
-    public BigInteger estimatedFee(int inputs, int outputs, BigInteger feePerKb)   {
-        int size = estimatedSize(inputs, outputs);
-        return calculateFee(size, feePerKb);
     }
 
     /**

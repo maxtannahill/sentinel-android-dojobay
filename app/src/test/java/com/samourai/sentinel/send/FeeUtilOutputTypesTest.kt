@@ -78,13 +78,11 @@ class FeeUtilOutputTypesTest {
     }
 
     @Test
-    fun `the count-based overload counts an unknown output at the largest non-witness size`() {
-        // 85 + 1 input, 10 overhead, two outputs of 34
-        assertEquals(96 + 68, fees.estimatedSizeSegwit(0, 0, 1, 2))
-        assertEquals(96 + 34, fees.estimatedSizeSegwit(0, 0, 1, 1))
-        // the input terms are the padded ones they always were
-        assertEquals((158 + 1) + 10 + 68, fees.estimatedSizeSegwit(1, 0, 0, 2))
-        assertEquals((108 + 1) + 10 + 68, fees.estimatedSizeSegwit(0, 1, 0, 2))
+    fun `the input terms are the padded ones they always were`() {
+        // 85 + 1, 158 + 1, 108 + 1 per input, 10 overhead, no outputs
+        assertEquals(96, fees.estimatedSizeForOutputs(0, 0, 1, emptyList()))
+        assertEquals((158 + 1) + 10, fees.estimatedSizeForOutputs(1, 0, 0, emptyList()))
+        assertEquals((108 + 1) + 10, fees.estimatedSizeForOutputs(0, 1, 0, emptyList()))
     }
 
     @Test
