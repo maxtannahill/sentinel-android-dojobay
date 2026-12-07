@@ -80,7 +80,7 @@
             app:trackCornerRadius="4dp"
             app:trackThickness="6dp" />
 
-        <com.google.android.material.card.MaterialCardView
+        <TextView
             android:id="@+id/tasksAddField"
             android:layout_width="match_parent"
             android:layout_height="56dp"
@@ -88,25 +88,18 @@
             android:layout_marginTop="12dp"
             android:layout_marginEnd="16dp"
             android:layout_marginBottom="8dp"
+            android:background="@drawable/tasks_card_pill"
             android:clickable="true"
+            android:drawablePadding="12dp"
             android:focusable="true"
-            app:cardBackgroundColor="@color/tasks_surface_tonal"
-            app:cardCornerRadius="28dp"
-            app:cardElevation="0dp"
-            app:strokeWidth="0dp">
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:drawablePadding="12dp"
-                android:gravity="center_vertical"
-                android:paddingStart="20dp"
-                android:paddingEnd="20dp"
-                android:text="@string/tasks_add_hint"
-                android:textAppearance="@style/TextAppearance.MaterialComponents.Body1"
-                android:textColor="@color/tasks_on_surface_variant"
-                app:drawableStartCompat="@drawable/tasks_ic_add" />
-        </com.google.android.material.card.MaterialCardView>
+            android:foreground="?attr/selectableItemBackground"
+            android:gravity="center_vertical"
+            android:paddingStart="20dp"
+            android:paddingEnd="20dp"
+            android:text="@string/tasks_add_hint"
+            android:textAppearance="@style/TextAppearance.MaterialComponents.Body1"
+            android:textColor="@color/tasks_on_surface_variant"
+            app:drawableStartCompat="@drawable/tasks_ic_add" />
 
         <FrameLayout
             android:layout_width="match_parent"

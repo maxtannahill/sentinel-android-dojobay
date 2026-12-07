@@ -90,6 +90,7 @@ class TasksActivity : AppCompatActivity() {
         binding.tasksList.adapter = adapter
         ItemTouchHelper(SwipeToDelete()).attachToRecyclerView(binding.tasksList)
 
+        binding.tasksAddField.clipToOutline = true
         binding.tasksAddField.setOnClickListener {
             showSheet(TaskSheet.forNew(TaskBook.defaultDue(view, today()), today()))
         }

@@ -20,8 +20,12 @@ class TaskAdapter(
 
     class Holder(val binding: ItemTaskBinding) : RecyclerView.ViewHolder(binding.root)
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder =
-        Holder(ItemTaskBinding.inflate(LayoutInflater.from(parent.context), parent, false))
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+        val binding = ItemTaskBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+        // The XML clipToOutline attribute is API 31+; the method is 21+.
+        binding.root.clipToOutline = true
+        return Holder(binding)
+    }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = getItem(position)

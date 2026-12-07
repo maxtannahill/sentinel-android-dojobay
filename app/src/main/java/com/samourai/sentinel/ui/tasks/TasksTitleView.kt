@@ -71,7 +71,7 @@ class TasksTitleView @JvmOverloads constructor(
             if (manager.isTouchExplorationEnabled) return true
             return manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
                 .orEmpty()
-                .any { it.feedbackType and ASSISTIVE_FEEDBACK != 0 }
+                .any { (it.feedbackType and ASSISTIVE_FEEDBACK) != 0 }
         }
     }
 }
