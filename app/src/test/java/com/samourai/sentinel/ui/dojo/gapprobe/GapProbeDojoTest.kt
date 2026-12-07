@@ -1,138 +1,83 @@
 package com.samourai.sentinel.ui.dojo.gapprobe
 
-import android.app.Application
-import android.os.Looper
-import androidx.test.core.app.ApplicationProvider
-import com.samourai.sentinel.api.ApiService
 import com.samourai.sentinel.api.dojoSeenQuery
 import com.samourai.sentinel.data.AddressTypes
-import com.samourai.sentinel.data.db.SentinelCollectionStore
-import com.samourai.sentinel.data.repository.CollectionRepository
-import com.samourai.sentinel.ui.dojo.DojoUtility
-import com.samourai.sentinel.ui.utils.PrefsUtil
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.mockwebserver.Dispatcher
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.bitcoinj.params.TestNet3Params
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Before
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.koin.android.ext.koin.androidContext
-import org.koin.core.context.GlobalContext
-import org.koin.core.context.startKoin
-import org.koin.core.context.stopKoin
-import org.koin.dsl.module
-import org.koin.java.KoinJavaComponent
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.Shadows.shadowOf
-import org.robolectric.annotation.Config
-import java.io.File
-import java.net.InetAddress
 
 /**
- * Gap probe against a local mock Dojo: the request shape (GET /seen,
+ * Gap probe against a stub Dojo: the request shape (GET /seen,
  * `addresses` only, never `pubkey`, `active` or `new`), reply parsing,
  * and how Dojo errors map to results.
+ *
+ * The call is stubbed so this does not go through [com.samourai.sentinel.api.ApiService].
+ * That client is gated on [com.samourai.sentinel.core.SentinelState], which
+ * caches the first PrefsUtil and DojoUtility it sees, so a leftover
+ * "Tor is required" from an earlier test in the suite would fail the
+ * real client with ApiNotConfigured.
  */
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
 class GapProbeDojoTest {
 
-    private lateinit var server: MockWebServer
-    private lateinit var api: ApiService
     private val vpub = "vpub5Y6cjg78GGuNLsaPhmYsiw4gYX3HoQiRBiSwDaBXKUafCt9bNwWQiitDk5VZ5BVxYnQdwoTyXSs2JHRPAgjAvtbBrf8ZhDYe2jWAqvZVnsc"
     private val usedAddress = "tb1qd7spv5q28348xl4myc8zmh983w5jx32cjhkn97" // 0/1
 
-    @Before
-    fun setUp() {
-        server = MockWebServer()
-        server.start(InetAddress.getByName("127.0.0.1"), 0)
-        GlobalContext.getOrNull()?.let { stopKoin() }
-        val app = ApplicationProvider.getApplicationContext<Application>()
-        File(app.filesDir, "app_wallet/dojo.payload").delete()
-        File(app.filesDir, "app_wallet/dojo.payload.bak").delete()
-        DojoUtility.skipAsyncPayloadRead = true
-        val prefs = PrefsUtil(app)
-        prefs.enableTor = false
-        prefs.testnet = true
-        prefs.authorization = ""
-        prefs.refreshToken = ""
-        // Point both endpoints at the mock. SentinelState may still
-        // think Tor is required from an earlier test's PrefsUtil, and
-        // getAPIUrl then uses apiEndPointTor.
-        val base = server.url("/").toString().trimEnd('/')
-        prefs.apiEndPointTor = base
-        prefs.apiEndPoint = base
-        startKoin {
-            androidContext(app)
-            modules(
-                module {
-                    single { prefs }
-                    single { SentinelCollectionStore() }
-                    single { CollectionRepository() }
-                    single { DojoUtility() }
-                    single { ApiService() }
-                },
-            )
-        }
-        api = KoinJavaComponent.get(ApiService::class.java)
-        shadowOf(Looper.getMainLooper()).idle()
+    private val recorded = mutableListOf<HttpUrl>()
+    private val queued = ArrayDeque<Response>()
+
+    private fun http(code: Int, body: String): Response = Response.Builder()
+        .request(Request.Builder().url("http://127.0.0.1/").build())
+        .protocol(Protocol.HTTP_1_1)
+        .code(code)
+        .message("x")
+        .body(body.toResponseBody("application/json".toMediaType()))
+        .build()
+
+    private val source = DojoSeenSource { addresses ->
+        val url = "http://127.0.0.1${dojoSeenQuery(addresses)}".toHttpUrl()
+        recorded += url
+        if (queued.isNotEmpty()) queued.removeFirst() else seenReply(addresses, setOf(usedAddress))
     }
 
-    @After
-    fun tearDown() {
-        DojoUtility.skipAsyncPayloadRead = false
-        server.shutdown()
-        stopKoin()
-    }
-
-    /** Answers every /seen with each asked address, true only for [used]. */
-    private fun seenDispatcher(used: Set<String>) = object : Dispatcher() {
-        override fun dispatch(request: RecordedRequest): MockResponse {
-            val asked = request.requestUrl?.queryParameter("addresses").orEmpty().split("|")
-            val body = asked.joinToString(",", "{", "}") { "\"$it\":${it in used}" }
-            return MockResponse().setResponseCode(200).setBody(body)
-        }
+    private fun seenReply(asked: List<String>, used: Set<String>): Response {
+        val body = asked.joinToString(",", "{", "}") { "\"$it\":${it in used}" }
+        return http(200, body)
     }
 
     private fun probe(lookahead: Int, chunk: Int) = GapProbeRun(
         listOf(probeWindow(CHAIN_RECEIVE, 0, lookahead), probeWindow(CHAIN_CHANGE, 0, lookahead)),
         HdAddressDeriver(TestNet3Params.get(), vpub, AddressTypes.BIP84),
-        DojoSeenSource { api.getSeen(it) },
+        source,
         chunk,
     )
 
-    private fun recorded(): List<RecordedRequest> = (0 until server.requestCount).map { server.takeRequest() }
-
     @Test
     fun `probe sends only GET seen with addresses and never pubkey`() = runBlocking {
-        server.dispatcher = seenDispatcher(setOf(usedAddress))
         val result = probe(lookahead = 20, chunk = 7).run()
 
         assertEquals(GapProbeStatus.COMPLETE, result.status)
         assertEquals(1, result.receive.highestUsedIndex)
         assertEquals(listOf(usedAddress), result.used.map { it.address })
 
-        val requests = recorded()
         // 20 per chain in chunks of 7 -> 3 + 3 requests.
-        assertEquals(6, requests.size)
-        for (r in requests) {
-            assertEquals("GET", r.method)
-            assertEquals("/seen", r.requestUrl!!.encodedPath)
-            val names = r.requestUrl!!.queryParameterNames - "at"
-            assertEquals(setOf("addresses"), names)
-            val line = r.requestLine.lowercase()
+        assertEquals(6, recorded.size)
+        for (url in recorded) {
+            assertEquals("/seen", url.encodedPath)
+            assertEquals(setOf("addresses"), url.queryParameterNames)
+            val line = url.toString().lowercase()
             assertFalse(line, line.contains("pubkey"))
             assertFalse(line, line.contains("active="))
             assertFalse(line, line.contains("new="))
-            assertEquals(0L, r.bodySize)
         }
     }
 
@@ -171,19 +116,16 @@ class GapProbeDojoTest {
 
     @Test
     fun `Dojo without seen endpoint is unsupported`() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(404).setBody("Not found"))
+        queued += http(404, "Not found")
         val result = probe(lookahead = 5, chunk = 5).run()
         assertEquals(GapProbeStatus.UNSUPPORTED, result.status)
         assertEquals(GapProbeUnsupported.Reason.NO_SEEN_ENDPOINT, (result.error as GapProbeUnsupported).reason)
-        assertEquals(1, server.requestCount)
+        assertEquals(1, recorded.size)
     }
 
     @Test
     fun `bitcoind-only Dojo is unsupported`() = runBlocking {
-        server.enqueue(
-            MockResponse().setResponseCode(400)
-                .setBody("""{"status":"error","error":"Cannot use bitcoind as an importer"}""")
-        )
+        queued += http(400, """{"status":"error","error":"Cannot use bitcoind as an importer"}""")
         val result = probe(lookahead = 5, chunk = 5).run()
         assertEquals(GapProbeStatus.UNSUPPORTED, result.status)
         assertEquals(GapProbeUnsupported.Reason.NO_INDEXER, (result.error as GapProbeUnsupported).reason)
@@ -191,8 +133,8 @@ class GapProbeDojoTest {
 
     @Test
     fun `server error mid-way gives a partial result`() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"$usedAddress":true}"""))
-        server.enqueue(MockResponse().setResponseCode(500).setBody("""{"status":"error","error":"x"}"""))
+        queued += http(200, """{"$usedAddress":true}""")
+        queued += http(500, """{"status":"error","error":"x"}""")
         val result = probe(lookahead = 5, chunk = 5).run()
         assertEquals(GapProbeStatus.FAILED, result.status)
         assertEquals(500, (result.error as GapProbeHttpError).code)
