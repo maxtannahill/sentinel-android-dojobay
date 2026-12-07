@@ -64,8 +64,12 @@ class GapProbeDojoTest {
         prefs.testnet = true
         prefs.authorization = ""
         prefs.refreshToken = ""
-        prefs.apiEndPointTor = null
-        prefs.apiEndPoint = server.url("/").toString().trimEnd('/')
+        // Point both endpoints at the mock. SentinelState may still
+        // think Tor is required from an earlier test's PrefsUtil, and
+        // getAPIUrl then uses apiEndPointTor.
+        val base = server.url("/").toString().trimEnd('/')
+        prefs.apiEndPointTor = base
+        prefs.apiEndPoint = base
         startKoin {
             androidContext(app)
             modules(

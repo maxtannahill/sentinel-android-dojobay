@@ -793,8 +793,11 @@ class TxHistoryPagingTest {
         assertTrue(toggleFn.contains("refreshKeptConfirmations("))
         assertFalse(toggleFn.contains("getTxs("))
         assertFalse(toggleFn.contains("fetchRemainingTxHistory("))
-        val mapAt = fn.indexOf("history.txs.map")
-        assertTrue(mapAt >= 0 && saveAt > mapAt)
+        // Found-address txs are merged in first, then the same map
+        // path runs over history.txs. Mapping response.txs is still
+        // refused below.
+        val mapAt = fn.indexOf("mergeTxs(history.txs, found?.txs.orEmpty()).map")
+        assertTrue("paged txs must be mapped from history.txs after the found-address merge", mapAt >= 0 && saveAt > mapAt)
         assertTrue(api.contains("suspend fun getTxs("))
         assertTrue(api.contains("dojoTxsQuery(pubKey, page, count)"))
         val utxoAt = repo.indexOf("suspend fun fetchUTXOS")

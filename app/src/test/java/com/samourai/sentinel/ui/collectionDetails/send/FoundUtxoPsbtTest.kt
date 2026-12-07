@@ -37,6 +37,8 @@ import okhttp3.mockwebserver.RecordedRequest
 import org.bitcoinj.core.Coin
 import org.bitcoinj.core.ECKey
 import org.bitcoinj.core.NetworkParameters
+import org.bitcoinj.params.MainNetParams
+import org.bitcoinj.params.TestNet3Params
 import org.bitcoinj.core.Transaction
 import org.bitcoinj.core.TransactionInput
 import org.bitcoinj.core.TransactionOutput
@@ -291,6 +293,12 @@ class FoundUtxoPsbtTest {
         @Volatile
         private var startedKoin = false
 
+        private fun setNetworkParamsForTest(testnet: Boolean) {
+            val field = SentinelState::class.java.getDeclaredField("networkParams")
+            field.isAccessible = true
+            field.set(null, if (testnet) TestNet3Params.get() else MainNetParams.get())
+        }
+
         private lateinit var server: MockWebServer
 
         private val served = HashMap<String, String>()
@@ -350,6 +358,11 @@ class FoundUtxoPsbtTest {
                 )
             }
             startedKoin = true
+            // SentinelState caches the first PrefsUtil it sees, so writing
+            // prefs.testnet here does not switch the network when an
+            // earlier compose test has already started on mainnet.
+            // MultiOutputComposeTest uses the same field write.
+            setNetworkParamsForTest(true)
             check(SentinelState.isTestNet()) { "found-UTXO fixture is testnet only" }
             // Drain the main-thread work SentinelState posts on first use.
             shadowOf(Looper.getMainLooper()).idle()
@@ -370,6 +383,7 @@ class FoundUtxoPsbtTest {
                 stopKoin()
                 startedKoin = false
             }
+            setNetworkParamsForTest(false)
             server.shutdown()
             served.clear()
             oneShot = null
