@@ -5,6 +5,7 @@
 - Updated: 2026-12-06, after device testing on API 24, 30 and 34: the hand-off, the toggle's closing step, and payment-notification clearing
 - Target release: 6.1. This isn't part of 6.0.0.
 - Code reviewed: `master` at `f715a59b9465209eefc995055d75a3a66d186a2e` (#765, committed 2026-12-04)
+- Rebased onto `master` at `815605b734fe2317199c372563c6557901d302bb` (#781) on 2026-12-07. Later master changes don't alter the disguise-mode design recorded here.
 - Source: the Sentinel Watch disguise mode design spec, version 2 of 5 December 2026 (referred to below as "the spec")
 - Scope of this change: documentation only. No product code changes.
 
@@ -180,7 +181,7 @@ The Hide as Tasks pref is added to `PREFS_OMITTED_FROM_BACKUP`. The to-do list i
 
 ### Notifications while hidden
 
-- Payment notifications are not posted while Hide as Tasks is on, and any that are already posted are cleared when the user hides. The system prints the application name, Sentinel, above every notification, so even a neutral "Payment received" line would give the app away. Users lose payment alerts while hidden. Clearing cancels, by tag and id, each payment notification this version posted (their ids are kept in a short list), and also cancels what the system lists as a payment notification: the `payment` tag, or the payments channel on API 26 and later. On the API 24 test device, hiding didn't clear 6.1.0's own payment notifications, so the app now records the ids it posts and cancels those directly. Notifications posted by an earlier version carry no tag, and on API 24 and 25 have no channel, so they can't be identified and stay up.
+- Payment notifications are not posted while Hide as Tasks is on, and any that are already posted are cleared when the user hides. The system prints the application name, Sentinel, above every notification, so even a neutral "Payment received" line would give the app away. Users lose payment alerts while hidden. Clearing cancels, by tag and id, each payment notification this version posted (their ids are kept in a short list), and also cancels what the system lists as a payment notification: the `payment` tag, or the payments channel on API 26 and later. Recording the ids is a robustness measure: the clear doesn't depend on the system's listing of active notifications. Notifications posted by an earlier version carry no tag, and on API 24 and 25 have no channel, so they may not be cleared; that case is not yet verified on device.
 - Import notifications are unchanged. They come from a foreground service the user starts inside the app, and the service stops with the task.
 - The Tor foreground notification is unchanged. Changing it is an explicit non-goal.
 
