@@ -445,8 +445,7 @@ class TransactionsFragment : Fragment() {
         val gaps = if (::collection.isInitialized) gapsByPub() else emptyList()
         warning.isVisible = gaps.isNotEmpty()
         if (gaps.isNotEmpty()) {
-            warning.title = if (gaps.size == 1) gapMenuTitle(gaps[0].second)
-            else "Dojo needs a look-ahead of at least ${gaps.maxOf { neededLookahead(it.second) }}"
+            warning.title = gapMenuTitle(gaps.maxOf { neededLookahead(it.second) })
         }
         menu.findItem(R.id.collection_details_gap_probe)?.isVisible =
             ::collection.isInitialized && collection.pubs.any { isProbeable(it) }

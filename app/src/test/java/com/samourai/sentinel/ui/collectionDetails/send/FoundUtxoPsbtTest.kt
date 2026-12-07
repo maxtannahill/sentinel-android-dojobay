@@ -135,6 +135,25 @@ class FoundUtxoPsbtTest {
     }
 
     @Test
+    fun pastedAccountWithoutFingerprintWritesUnknownOnDojoAndFoundInputs() {
+        // Same path TransactionComposer uses for every input on this
+        // account: no fingerprint was pasted, so don't invent one.
+        assertArrayEquals(Hex.decode("00000000"), TransactionComposer.fingerprintBytes(null))
+        assertArrayEquals(Hex.decode("00000000"), TransactionComposer.fingerprintBytes(""))
+        val dojoCoin = wallet.funded(100_000L, 0, 3)
+        val dojoUtxo = dojoCoin.utxo.copy(path = "M/0/3")
+        val (foundUtxo, found) = foundUtxo(150_000L, FOUND_INDEX)
+        val decoded = decode(compose(listOf(dojoUtxo, foundUtxo), 200_000L, explicit = true, fingerPrint = null))
+        val unknown = Hex.decode("00000000")
+        for (funded in listOf(dojoCoin, found)) {
+            val at = decoded.tx.inputs.indexOfFirst { it.outpoint.hash.toString() == funded.utxo.txHash }
+            assertTrue("input for ${funded.utxo.txHash} missing", at >= 0)
+            val derivation = decoded.inputMaps[at].single { it.keyType == (PSBT.PSBT_IN_BIP32_DERIVATION.toInt() and 0xff) }
+            assertArrayEquals(unknown, derivation.value.copyOfRange(0, 4))
+        }
+    }
+
+    @Test
     fun foundUtxoIsPickedByAutomaticSelection() {
         val (utxo, funded) = foundUtxo(300_000L, FOUND_INDEX)
         val decoded = decode(compose(listOf(wallet.funded(10_000L, 0, 5).utxo.copy(path = "M/0/5"), utxo), 100_000L, explicit = false))
@@ -155,9 +174,9 @@ class FoundUtxoPsbtTest {
         assertArrayEquals(funded.script, out.scriptBytes)
     }
 
-    private fun compose(utxos: List<Utxo>, amountSats: Long, explicit: Boolean): ByteArray {
+    private fun compose(utxos: List<Utxo>, amountSats: Long, explicit: Boolean, fingerPrint: String? = FINGERPRINT): ByteArray {
         val composer = TransactionComposer()
-        composer.setPubKey(listOf(wallet.pub))
+        composer.setPubKey(listOf(wallet.pub.copy(fingerPrint = fingerPrint)))
         return runBlocking {
             withTimeout(20_000) {
                 val fee = async { composer.getMinerFee().receive() }

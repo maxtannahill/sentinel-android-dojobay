@@ -1,5 +1,7 @@
 package com.samourai.sentinel.ui.dojo.gapprobe
 
+import android.content.Context
+
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -182,24 +184,32 @@ object GapProbeDialogs {
         }
     }
 
-    internal fun resultText(activity: AppCompatActivity, r: GapProbeResult, added: Boolean): String {
+    internal fun resultText(context: Context, r: GapProbeResult, added: Boolean): String {
         if (r.status == GapProbeStatus.UNSUPPORTED && r.asked == 0) {
-            return activity.getString(R.string.gap_probe_unsupported_dojo)
+            return context.getString(R.string.gap_probe_unsupported_dojo)
+        }
+        // A cancel or error before any address was checked is not "none
+        // found in the part that was checked" — nothing was checked.
+        if (r.asked == 0 && (r.status == GapProbeStatus.CANCELLED || r.status == GapProbeStatus.FAILED)) {
+            return context.getString(
+                if (r.status == GapProbeStatus.CANCELLED) R.string.gap_probe_nothing_checked_cancelled
+                else R.string.gap_probe_nothing_checked_failed
+            )
         }
         val parts = mutableListOf<String>()
         when (r.status) {
-            GapProbeStatus.CANCELLED -> parts += activity.getString(R.string.gap_probe_cancelled, r.asked, r.total)
+            GapProbeStatus.CANCELLED -> parts += context.getString(R.string.gap_probe_cancelled, r.asked, r.total)
             GapProbeStatus.FAILED, GapProbeStatus.UNSUPPORTED ->
-                parts += activity.getString(R.string.gap_probe_failed, r.asked, r.total)
+                parts += context.getString(R.string.gap_probe_failed, r.asked, r.total)
             GapProbeStatus.COMPLETE -> Unit
         }
-        if (r.unknown > 0) parts += activity.getString(R.string.gap_probe_unknown, r.unknown)
+        if (r.unknown > 0) parts += context.getString(R.string.gap_probe_unknown, r.unknown)
 
         if (!r.anyUsed) {
             parts += if (r.isPartial) {
-                activity.getString(R.string.gap_probe_nothing_found_partial)
+                context.getString(R.string.gap_probe_nothing_found_partial)
             } else {
-                activity.getString(
+                context.getString(
                     R.string.gap_probe_nothing_found,
                     r.receive.window.start, r.receive.window.endExclusive - 1,
                     r.change.window.start, r.change.window.endExclusive - 1,
@@ -208,18 +218,19 @@ object GapProbeDialogs {
             return parts.joinToString("\n\n")
         }
 
-        val none = activity.getString(R.string.gap_probe_none)
-        parts += activity.resources.getQuantityString(R.plurals.gap_probe_found, r.used.size, r.used.size)
+        val none = context.getString(R.string.gap_probe_none)
+        parts += context.resources.getQuantityString(R.plurals.gap_probe_found, r.used.size, r.used.size)
         parts += listOf(
-            activity.getString(R.string.gap_probe_highest_receive, r.receive.highestUsedIndex?.toString() ?: none),
-            activity.getString(R.string.gap_probe_highest_change, r.change.highestUsedIndex?.toString() ?: none),
-            activity.getString(R.string.gap_probe_used_paths, usedPaths(r.used)),
+            context.getString(R.string.gap_probe_highest_receive, r.receive.highestUsedIndex?.toString() ?: none),
+            context.getString(R.string.gap_probe_highest_change, r.change.highestUsedIndex?.toString() ?: none),
+            context.getString(R.string.gap_probe_used_paths, usedPaths(r.used)),
         ).joinToString("\n")
         listOf(r.receive, r.change).filter { it.nearEdge }.forEach {
-            parts += activity.getString(R.string.gap_probe_near_edge, it.window.endExclusive - 1)
+            parts += context.getString(R.string.gap_probe_near_edge, it.window.endExclusive - 1)
         }
-        parts += activity.getString(R.string.gap_probe_operator)
-        if (added) parts += activity.getString(R.string.gap_probe_added)
+        // One paragraph: added coins already count in Sentinel; the
+        // operator still has to extend Dojo's own look-ahead.
+        parts += context.getString(if (added) R.string.gap_probe_added else R.string.gap_probe_operator)
         return parts.joinToString("\n\n")
     }
 

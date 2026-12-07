@@ -210,12 +210,11 @@ fun neededLookahead(gaps: List<ChainGap>): Int = gaps.maxOfOrNull { it.requiredL
 
 private fun chainName(chain: Int) = if (chain == CHAIN_RECEIVE) "receive" else "change"
 
-/** Short form for the menu item: "Dojo needs a look-ahead of at least N on the receive chain". */
-fun gapMenuTitle(gaps: List<ChainGap>): String {
-    val worst = gaps.maxByOrNull { it.requiredLookahead } ?: return ""
-    val where = if (gaps.size > 1) "on the ${chainName(worst.chain)} chain and more" else "on the ${chainName(worst.chain)} chain"
-    return "Dojo needs a look-ahead of at least ${worst.requiredLookahead} $where"
-}
+/** Short overflow-menu title that fits: "Dojo look-ahead needed (N)". */
+fun gapMenuTitle(requiredLookahead: Int): String =
+    if (requiredLookahead <= 0) "" else "Dojo look-ahead needed ($requiredLookahead)"
+
+fun gapMenuTitle(gaps: List<ChainGap>): String = gapMenuTitle(neededLookahead(gaps))
 
 /**
  * The text to hand the Dojo's operator: account label and type, the
