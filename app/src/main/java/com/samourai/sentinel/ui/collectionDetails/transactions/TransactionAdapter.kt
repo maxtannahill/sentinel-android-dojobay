@@ -211,8 +211,12 @@ open class TransactionAdapter : ListAdapter<Tx, TransactionAdapter.ViewHolder>(D
                 return oldItem.hash == newItem.hash
             }
 
+            // Tx.equals omits result (the net amount the row shows).
+            // After a gap-probe merge the same txid comes back with a
+            // new net; without this the list would keep the stale one
+            // until a later rebind (for example a refresh).
             override fun areContentsTheSame(oldItem: Tx, newItem: Tx): Boolean {
-                return oldItem == newItem
+                return oldItem == newItem && oldItem.result == newItem.result
             }
         }
 
