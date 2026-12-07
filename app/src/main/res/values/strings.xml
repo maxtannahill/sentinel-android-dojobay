@@ -472,7 +472,7 @@
     -->
     <!-- Gap probe: used addresses past the Dojo's window -->
     <string name="gap_probe_title" translatable="false">Check for missed addresses</string>
-    <string name="gap_probe_confirm_message" translatable="false">Sentinel will derive the next %1$d receive addresses (from index %2$d) and the next %1$d change addresses (from index %3$d), past the last ones your Dojo reports as used, and ask your Dojo whether any of them were ever used.\n\nThis is read only. Nothing is registered or imported on your Dojo, but your Dojo and the indexer behind it will see these addresses.\n\nOver Tor this can take a few minutes.</string>
+    <string name="gap_probe_confirm_message" translatable="false">Sentinel will derive the next %1$d receive addresses (from index %2$d) and the next %1$d change addresses (from index %3$d), past the last ones your Dojo reports as used, and ask your Dojo whether any of them were ever used.\n\nThe check itself is read-only. If it finds used addresses, they are added to your Dojo so their coins can be tracked. Your Dojo and the indexer behind it will see these addresses.\n\nOver Tor this can take a few minutes.</string>
     <string name="gap_probe_start" translatable="false">Check</string>
     <string name="gap_probe_progress" translatable="false">Checked %1$d of %2$d addresses…</string>
     <string name="gap_probe_no_dojo" translatable="false">No Dojo is connected. Connect one first, then check.</string>

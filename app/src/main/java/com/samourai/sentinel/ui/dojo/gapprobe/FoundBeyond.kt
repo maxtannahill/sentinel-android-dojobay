@@ -1,6 +1,8 @@
 package com.samourai.sentinel.ui.dojo.gapprobe
 
 import com.samourai.sentinel.data.AddressTypes
+import com.samourai.sentinel.data.Inputs
+import com.samourai.sentinel.data.Out
 import com.samourai.sentinel.data.PubKeyCollection
 import com.samourai.sentinel.data.PubKeyModel
 import com.samourai.sentinel.data.Tx
@@ -131,7 +133,7 @@ internal fun foundMerge(
             }
             if (!seenOutpoints.add(outpoint)) continue
             val path = foundPath(entry)
-            utxos += u.copy(pubKey = pubKey, path = path).also { it.xpub = Xpub(pubKey, path) }
+            utxos += foundUtxoOf(u, pubKey, path)
         }
         val merged = mergeTxs(txs.toList(), reply.txs.orEmpty())
         txs.clear()
@@ -141,28 +143,83 @@ internal fun foundMerge(
 }
 
 /**
- * [extra] merged into [base] by txid. A transaction in both has its net
- * [Tx.result] added up: the two replies cover disjoint address sets, so
- * each result is that set's own share. Base order is kept; new ones are
+ * [extra] merged into [base] by txid. The Dojo-reported transaction in
+ * [base] is kept (its inputs, outputs, height and time); when the same
+ * txid is also in [extra] only its net [Tx.result] changes, by adding the
+ * found share: the two replies cover disjoint address sets, so each
+ * result is that set's own share. Base order is kept; new ones are
  * appended.
+ *
+ * Both lists come from Gson, which fills a Kotlin class that has no
+ * default constructor without running its initialisers, so a field
+ * declared non-null can be null here. Nothing in this function calls the
+ * generated `copy()` (its null checks threw on exactly that), and a tx
+ * with no hash is skipped rather than keyed.
  */
 internal fun mergeTxs(base: List<Tx>, extra: List<Tx>): List<Tx> {
     if (extra.isEmpty()) return base
     val out = ArrayList(base)
     val at = HashMap<String, Int>()
-    out.forEachIndexed { i, tx -> at[tx.hash.lowercase()] = i }
+    out.forEachIndexed { i, tx -> txKey(tx)?.let { at.putIfAbsent(it, i) } }
     for (tx in extra) {
-        val i = at[tx.hash.lowercase()]
+        val key = txKey(tx) ?: continue
+        val i = at[key]
         if (i == null) {
-            at[tx.hash.lowercase()] = out.size
+            at[key] = out.size
             out += tx
         } else {
             val a = out[i]
-            out[i] = a.copy(result = (a.result ?: 0L) + (tx.result ?: 0L))
+            out[i] = withResult(a, (a.result ?: 0L) + (tx.result ?: 0L))
         }
     }
     return out
 }
+
+/** Lowercase txid, or null when Gson left the hash unset. */
+private fun txKey(tx: Tx): String? = (tx.hash as String?)?.lowercase()
+
+/**
+ * [tx] with a different [result], built field by field so a field Gson
+ * left null (declared non-null) is replaced by its empty default instead
+ * of tripping a parameter check. `associatedPubKey` and `collectionId`
+ * come out as "" and the repository sets them for every row afterwards.
+ */
+private fun withResult(tx: Tx, result: Long): Tx = Tx(
+    hash = tx.hash,
+    time = tx.time,
+    associatedPubKey = (tx.associatedPubKey as String?) ?: "",
+    collectionId = (tx.collectionId as String?) ?: "",
+    version = tx.version,
+    locktime = tx.locktime,
+    result = result,
+    inputs = (tx.inputs as List<Inputs>?) ?: emptyList(),
+    out = (tx.out as List<Out>?) ?: emptyList(),
+    block_height = tx.block_height,
+    confirmations = tx.confirmations,
+)
+
+/**
+ * A found UTXO carrying the account key and its own path. Built
+ * explicitly rather than with `copy()`: the reply is Gson-built, and an
+ * explicit `null` for a non-null field (`idx`, `collectionId`) would
+ * otherwise throw.
+ */
+private fun foundUtxoOf(u: Utxo, pubKey: String, path: String): Utxo = Utxo(
+    idx = (u.idx as String?) ?: "",
+    addr = u.addr,
+    confirmations = u.confirmations,
+    script = u.script,
+    txHash = u.txHash,
+    txLocktime = u.txLocktime,
+    txOutputN = u.txOutputN,
+    txVersion = u.txVersion,
+    value = u.value,
+    path = path,
+    pubKey = pubKey,
+    collectionId = (u.collectionId as String?) ?: "",
+    section = u.section,
+    selected = u.selected,
+).also { it.xpub = Xpub(pubKey, path) }
 
 /** The gap on one chain of one account, for the Dojo's operator. */
 data class ChainGap(

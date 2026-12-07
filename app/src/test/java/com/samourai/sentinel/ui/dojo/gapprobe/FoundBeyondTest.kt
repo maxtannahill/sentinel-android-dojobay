@@ -12,6 +12,7 @@ import com.samourai.sentinel.data.Utxo
 import com.samourai.sentinel.data.Wallet
 import com.samourai.sentinel.data.WalletResponse
 import com.samourai.sentinel.data.db.PayloadRecord
+import com.samourai.sentinel.helpers.fromUntrustedJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -118,6 +119,86 @@ class FoundBeyondTest {
         assertEquals(pubA, byHash.getValue("f1").xpub!!.m)
         assertEquals("M/0/1204", byHash.getValue("f1").xpub!!.path)
         assertEquals(2, merge.txs.size)
+    }
+
+    /** A /wallet reply the way production reads it: through Gson, so non-null Kotlin fields can be null. */
+    private fun gsonWallet(json: String): WalletResponse =
+        fromUntrustedJson<WalletResponse>(json.trimIndent())!!
+
+    private val sharedTxJson = """
+        {"hash":"%s","time":1700000000,"version":2,"locktime":0,"result":%d,
+         "inputs":[{"vin":0,"prev_out":{"txid":"prev","vout":0,"value":30000,"addr":"tb1qdojo0","xpub":{"m":"vpubA","path":"M/0/0"}},"sequence":4294967295}],
+         "out":[{"n":0,"value":25000,"addr":"tb1qaaaa1204"},{"n":1,"value":3500,"addr":"tb1qchange"}],
+         "block_height":90}
+    """
+
+    @Test
+    fun `a gson tx in both replies merges without copy on a null field`() {
+        val dojo = gsonWallet(
+            """{"info":{"latest_block":{"hash":"h","height":100,"time":0},"fees":null},"addresses":null,
+               "txs":[${sharedTxJson.format("shared", -26_500)}],"wallet":{"final_balance":3500},
+               "unspent_outputs":[{"tx_hash":"shared","tx_output_n":1,"value":3500,"xpub":{"m":"vpubA","path":"M/1/0"}}]}"""
+        )
+        val reply = gsonWallet(
+            """{"info":{"latest_block":{"hash":"h","height":100,"time":0},"fees":null},
+               "addresses":[{"address":"$a1204","final_balance":25000,"n_tx":1}],
+               "txs":[${sharedTxJson.format("SHARED", 25_000)}],"wallet":{"final_balance":25000},
+               "unspent_outputs":[{"tx_hash":"shared","tx_output_n":0,"value":25000,"addr":"$a1204"}]}"""
+        )
+        // The trap: Gson built these without running the Kotlin initialisers.
+        val dojoTx = dojo.txs.single()
+        assertEquals(null, dojoTx.javaClass.getDeclaredField("associatedPubKey").also { it.isAccessible = true }.get(dojoTx))
+
+        val merge = foundMerge(pubA, live(), dojo, listOf(reply))
+        // foundMerge holds the found reply's txs; the repository merges them into the Dojo's.
+        val txs = mergeTxs(dojo.txs, merge.txs)
+        assertEquals(1, txs.size)
+        // The Dojo-reported tx is kept, with the found share added to its net result.
+        assertEquals(-1_500L, txs.single().result)
+        assertEquals("shared", txs.single().hash)
+        assertEquals("", txs.single().associatedPubKey)
+        assertEquals(2, txs.single().out.size)
+        assertEquals(1, txs.single().inputs.size)
+        assertEquals(25_000L, merge.extraBalanceSats)
+        assertEquals(listOf("shared:0"), merge.utxos.map { "${it.txHash}:${it.txOutputN}" })
+        assertEquals("M/0/1204", merge.utxos.single().path)
+    }
+
+    @Test
+    fun `gson txs with unset fields and no hash do not throw or duplicate`() {
+        val base = gsonWallet(
+            """{"info":{"latest_block":{"hash":"h","height":1,"time":0},"fees":null},"addresses":null,
+               "txs":[{"hash":"t1","time":1,"version":1,"locktime":0,"result":-5,"block_height":9}],
+               "wallet":{"final_balance":0},"unspent_outputs":null}"""
+        ).txs
+        val extra = gsonWallet(
+            """{"info":{"latest_block":{"hash":"h","height":1,"time":0},"fees":null},"addresses":null,
+               "txs":[{"hash":"T1","time":1,"version":1,"locktime":0,"result":7,"block_height":9},
+                      {"time":2,"version":1,"locktime":0,"result":99},
+                      {"hash":"t2","time":2,"version":1,"locktime":0,"result":3,"block_height":10}],
+               "wallet":{"final_balance":0},"unspent_outputs":null}"""
+        ).txs
+        val merged = mergeTxs(base, extra)
+        assertEquals(listOf("t1", "t2"), merged.map { it.hash })
+        assertEquals(2L, merged[0].result)
+        assertEquals(emptyList<Any>(), merged[0].inputs)
+        assertEquals(emptyList<Any>(), merged[0].out)
+    }
+
+    @Test
+    fun `a gson utxo with an explicit null idx still gets the account key and path`() {
+        val reply = gsonWallet(
+            """{"info":{"latest_block":{"hash":"h","height":1,"time":0},"fees":null},
+               "addresses":[{"address":"$a1204","final_balance":1000}],"txs":[],"wallet":{"final_balance":1000},
+               "unspent_outputs":[{"idx":null,"collectionId":null,"tx_hash":"f9","tx_output_n":0,"value":1000,"addr":"$a1204"}]}"""
+        )
+        val merge = foundMerge(pubA, live(), wallet(), listOf(reply))
+        val u = merge.utxos.single()
+        assertEquals(pubA, u.pubKey)
+        assertEquals("M/0/1204", u.path)
+        assertEquals(pubA, u.xpub!!.m)
+        assertEquals("", u.idx)
+        assertEquals("", u.collectionId)
     }
 
     @Test
