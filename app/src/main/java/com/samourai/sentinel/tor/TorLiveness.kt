@@ -202,28 +202,37 @@ internal class TorRenewEscalation(
     private val windowMs: Long = WATCH_MS,
     private val clock: () -> Long,
 ) {
+    private val lock = Any()
     private var armedUntil = 0L
     private var spent = false
 
-    @Synchronized
     fun arm() {
-        armedUntil = clock() + windowMs
-        spent = false
+        synchronized(lock) {
+            armedUntil = clock() + windowMs
+            spent = false
+        }
     }
 
-    @Synchronized
     fun disarm() {
-        armedUntil = 0L
+        synchronized(lock) {
+            armedUntil = 0L
+        }
     }
 
-    @Synchronized
-    fun isArmed(): Boolean = !spent && armedUntil != 0L && clock() <= armedUntil
+    fun isArmed(): Boolean = synchronized(lock) { isArmedLocked() }
 
-    /** True when this contact should trigger the one restart. */
-    @Synchronized
-    fun onContact(contact: DojoContact): Boolean {
-        if (!isArmed()) return false
-        return when (contact) {
+    /**
+     * True when this contact should trigger the one restart.
+     *
+     * The armed check and the [armedUntil]/[spent] writes share [lock],
+     * so concurrent dispatches cannot fire two restarts. The caller
+     * invokes the restart after this returns, never while holding the
+     * lock. A Reachable or DojoError disarms without restarting. Unknown
+     * leaves the watch in place.
+     */
+    fun onContact(contact: DojoContact): Boolean = synchronized(lock) {
+        if (!isArmedLocked()) return@synchronized false
+        when (contact) {
             is DojoContact.Reachable, is DojoContact.DojoError -> {
                 // The Dojo answered: the onion works, nothing to repair.
                 armedUntil = 0L
@@ -237,6 +246,9 @@ internal class TorRenewEscalation(
             DojoContact.Unknown -> false
         }
     }
+
+    private fun isArmedLocked(): Boolean =
+        !spent && armedUntil != 0L && clock() <= armedUntil
 
     companion object {
         /** How long after the settle a transport failure still counts as the Renew's. */

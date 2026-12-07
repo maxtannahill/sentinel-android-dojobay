@@ -35,8 +35,11 @@ internal data class DojoRowPresentation(
  * tone is held amber no matter what transient reachability arrives -
  * the row's text already belongs to the burst (its progress or
  * residue), so a transient Unreachable or a stale contact must not
- * repaint the dot while paths are still ticking. The row returns to
- * the real contact once the burst finishes.
+ * repaint the dot while paths are still ticking. #779: a finished
+ * burst that registered at least one path confirms a fresh Reachable
+ * contact, so a mid-burst DojoError is not what the row falls back
+ * to. A fully failed burst still shows the last real failure. Tor
+ * down still wins.
  */
 internal object DojoStatusRow {
     const val CONNECTED = "Connected"
@@ -91,6 +94,9 @@ internal object DojoStatusRow {
         // down still wins (the registration cannot run without it);
         // anything else transient - Unreachable, DojoError, a stale
         // Reachable - is held amber, never red, until the burst ends.
+        // #779: once it ends, the contact itself is refreshed when
+        // any path registered, so this hold is not falling back to
+        // a mid-burst error.
         if (registrationInFlight && !torDown) {
             return DojoRowPresentation(CHECKING, DojoRowTone.AMBER)
         }

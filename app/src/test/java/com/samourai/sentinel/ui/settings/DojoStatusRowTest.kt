@@ -382,6 +382,35 @@ class DojoStatusRowTest {
         )
         assertEquals(DojoStatusRow.CONNECTED, restored.text)
         assertEquals(DojoRowTone.GREEN, restored.tone)
+
+        // #779: if the mid-burst DojoError were left in place, the row
+        // would stay amber with a retry cue. A successful complete must
+        // hand present() a fresh Reachable instead.
+        val staleError = DojoStatusRow.present(
+            DojoContact.DojoError(now, 500, "http"), now,
+            torReady = true, checking = false,
+            registrationInFlight = false,
+        )
+        assertEquals(DojoStatusRow.DOJO_ERROR, staleError.text)
+        assertEquals(DojoRowTone.AMBER, staleError.tone)
+        assertTrue(staleError.showRetry)
+        assertFalse(
+            DojoStatusRow.shouldProbe(
+                DojoContact.DojoError(now, 500, "http"), now, torReady = true,
+            ),
+        )
+    }
+
+    @Test
+    fun aFullyFailedBurstStillPaintsTheRealError() {
+        val failed = DojoStatusRow.present(
+            DojoContact.DojoError(now, 400, "http"), now,
+            torReady = true, checking = false,
+            registrationInFlight = false,
+        )
+        assertEquals(DojoStatusRow.DOJO_ERROR, failed.text)
+        assertEquals(DojoRowTone.AMBER, failed.tone)
+        assertTrue(failed.showRetry)
     }
 
     @Test

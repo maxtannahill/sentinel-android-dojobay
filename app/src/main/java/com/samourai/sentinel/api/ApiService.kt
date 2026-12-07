@@ -141,11 +141,14 @@ open class ApiService {
         // #648: the liveness epoch at send time. A failure that comes back
         // after a verify, rotate or Tor restart is not recorded.
         val sentEpoch = com.samourai.sentinel.tor.TorLiveness.gate.epoch
+        // #779: contact generation at send time. A failure that comes
+        // back after a successful registration burst is not recorded.
+        val sentConfirmGeneration = DojoReachability.generation
         return try {
             val response = notifyWhenClosed(captured.newCall(request).await(maxBodyBytes = maxBodyBytes))
             afterCall?.invoke(response)
             if (dojoCall) {
-                noteDojoResponse(response, sentEpoch)
+                noteDojoResponse(response, sentEpoch, sentConfirmGeneration)
                 noteDojoVersion(response, sentTo, sentGeneration)
             }
             response
@@ -162,7 +165,11 @@ open class ApiService {
             }
             throw e
         } catch (e: java.io.IOException) {
-            if (dojoCall) DojoReachability.recordTransport(e, startedEpoch = sentEpoch)
+            if (dojoCall) DojoReachability.recordTransport(
+                e,
+                startedEpoch = sentEpoch,
+                startedGeneration = sentConfirmGeneration,
+            )
             throw e
         }
     }
@@ -201,13 +208,18 @@ open class ApiService {
         return TokenAuthenticator.isDojoTarget(configured, request.url)
     }
 
-    private fun noteDojoResponse(response: Response, sentEpoch: Int) {
+    private fun noteDojoResponse(response: Response, sentEpoch: Int, sentConfirmGeneration: Int) {
         val envelope = try {
             dojoErrorEnvelope(response.peekBody(DOJO_STATUS_PEEK_BYTES).string())
         } catch (_: Exception) {
             false
         }
-        DojoReachability.recordHttp(response.code, envelope, startedEpoch = sentEpoch)
+        DojoReachability.recordHttp(
+            response.code,
+            envelope,
+            startedEpoch = sentEpoch,
+            startedGeneration = sentConfirmGeneration,
+        )
     }
 
     /**

@@ -1,5 +1,6 @@
 package com.samourai.sentinel.ui.settings
 
+import com.samourai.sentinel.core.DojoReachability
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -134,6 +135,12 @@ object KeyRegistrationBurst {
      * retry round can run and report again. Every round fires; none is
      * swallowed. #409: the tally also publishes, so the completion report
      * lands on whichever screen is live, not only the launcher.
+     *
+     * #779: if at least one path registered, confirm reachability here
+     * (process-wide, before Finished is published) so a mid-burst
+     * DojoError does not survive the round, even if no activity is
+     * subscribed when it finishes. A fully failed round leaves the
+     * last real contact in place.
      */
     @Synchronized
     fun complete(registeredCount: Int, failedCount: Int, totalCount: Int) {
@@ -142,6 +149,9 @@ object KeyRegistrationBurst {
         total = totalCount
         hasResidue = failedCount > 0 || registeredCount < totalCount
         inFlight = false
+        if (registeredCount > 0) {
+            DojoReachability.confirmReachable()
+        }
         publish(BurstEvent.Finished(registeredCount, failedCount, totalCount))
     }
 

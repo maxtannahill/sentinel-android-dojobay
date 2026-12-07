@@ -15,6 +15,10 @@ import org.junit.Test
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * #648: the liveness gate, the resume check, Renew and its one-shot
@@ -347,6 +351,43 @@ class TorLivenessTest {
         rotation.rotate()
         assertTrue(esc.onContact(DojoContact.Unreachable(2L, "io")))
         assertFalse(esc.onContact(DojoContact.Unreachable(3L, "io")))
+    }
+
+    @Test(timeout = 30_000)
+    fun concurrentUnreachableContactsEscalateExactlyOnce() {
+        // The armed check and the spend must be one critical section.
+        // N concurrent Unreachable contacts on an armed watch may
+        // produce only one restart.
+        repeat(10_000) { i ->
+            val esc = TorRenewEscalation(windowMs = 120_000, clock = Clock())
+            esc.arm()
+            val n = 16
+            val start = CyclicBarrier(n)
+            val done = CountDownLatch(n)
+            val restarts = AtomicInteger(0)
+            val threads = (1..n).map { t ->
+                Thread({
+                    try {
+                        start.await()
+                        if (esc.onContact(DojoContact.Unreachable(t.toLong(), "socks"))) {
+                            restarts.incrementAndGet()
+                        }
+                    } finally {
+                        done.countDown()
+                    }
+                }, "esc-$i-$t")
+            }
+            threads.forEach { it.start() }
+            assertTrue("iteration $i did not finish", done.await(5, TimeUnit.SECONDS))
+            threads.forEach { it.join() }
+            assertEquals(
+                "iteration $i: concurrent Unreachable contacts must escalate once",
+                1,
+                restarts.get(),
+            )
+            assertFalse(esc.isArmed())
+            assertFalse(esc.onContact(DojoContact.Unreachable(99L, "socks")))
+        }
     }
 
     // ---- foreground observer ----

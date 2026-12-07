@@ -1,8 +1,11 @@
 package com.samourai.sentinel.ui.settings
 
+import com.samourai.sentinel.core.DojoContact
+import com.samourai.sentinel.core.DojoReachability
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 
@@ -15,6 +18,13 @@ class KeyRegistrationBurstTest {
     @Before
     fun resetBurstState() {
         KeyRegistrationBurst.markFinished()
+        DojoReachability.reset()
+    }
+
+    @After
+    fun clearReachability() {
+        KeyRegistrationBurst.markFinished()
+        DojoReachability.reset()
     }
 
     @Test
@@ -175,5 +185,42 @@ class KeyRegistrationBurstTest {
         KeyRegistrationBurst.markFinished()
         KeyRegistrationBurst.unsubscribe(listener)
         assertTrue(seen.isEmpty())
+    }
+
+    @Test
+    fun a_successful_complete_confirms_reachability_even_with_no_subscriber() {
+        // #779: complete() confirms process-wide, so a mid-burst DojoError
+        // does not survive even if the Network page was destroyed mid-round.
+        DojoReachability.recordHttp(500, errorEnvelope = false, now = 10L)
+        assertTrue(DojoReachability.current is DojoContact.DojoError)
+        KeyRegistrationBurst.markStarted()
+        KeyRegistrationBurst.complete(20, 0, 20)
+        assertTrue(DojoReachability.current is DojoContact.Reachable)
+    }
+
+    @Test
+    fun a_partial_round_with_at_least_one_registration_also_confirms() {
+        DojoReachability.recordHttp(400, errorEnvelope = false, now = 10L)
+        KeyRegistrationBurst.markStarted()
+        KeyRegistrationBurst.complete(10, 10, 20)
+        assertTrue(DojoReachability.current is DojoContact.Reachable)
+    }
+
+    @Test
+    fun a_fully_failed_complete_leaves_the_last_real_contact() {
+        DojoReachability.recordHttp(500, errorEnvelope = false, now = 10L)
+        val before = DojoReachability.current
+        KeyRegistrationBurst.markStarted()
+        KeyRegistrationBurst.complete(0, 20, 20)
+        assertEquals(before, DojoReachability.current)
+        assertTrue(DojoReachability.current is DojoContact.DojoError)
+    }
+
+    @Test
+    fun the_empty_wallet_silent_reset_does_not_confirm_reachability() {
+        DojoReachability.recordHttp(500, errorEnvelope = false, now = 10L)
+        KeyRegistrationBurst.markStarted()
+        KeyRegistrationBurst.markFinished()
+        assertTrue(DojoReachability.current is DojoContact.DojoError)
     }
 }

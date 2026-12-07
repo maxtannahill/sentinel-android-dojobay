@@ -429,6 +429,17 @@ class NetworkActivity : SentinelActivity() {
                 is BurstEvent.Finished -> {
                     // #98/#158: restore the row from holder state, then the
                     // tally - partial rounds keep the retry note.
+                    // #779: a successful round already confirmed
+                    // reachability in complete(). Cancel a probe that
+                    // started during the burst so its in-flight fees
+                    // call cannot sit in Checking, and so a hanging
+                    // probe cannot later trip Could not confirm.
+                    if (event.registered > 0) {
+                        dojoProbe?.cancel()
+                        dojoProbe = null
+                        dojoCheckingSince = null
+                        dojoRetrying = false
+                    }
                     setDojoStatus()
                     this@NetworkActivity.showFloatingSnackBar(
                         findViewById(R.id.network_dojo_layout),

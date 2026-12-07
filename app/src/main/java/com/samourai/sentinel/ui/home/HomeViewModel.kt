@@ -390,7 +390,17 @@ class HomeViewModel : ViewModel() {
 
     private var lastReachability: DojoContact = DojoContact.Unknown
 
-    private val reachabilityListener: (DojoContact) -> Unit = { next ->
+    private val reachabilityListener: (DojoContact) -> Unit = { snapshot ->
+        onDojoReachability(snapshot)
+    }
+
+    /**
+     * [snapshot] is ignored: [DojoReachability.current] is authoritative.
+     * A stale dispatched Unreachable must not replace a newer Reachable
+     * in [lastReachability] or the indicator poke (#779).
+     */
+    internal fun onDojoReachability(@Suppress("UNUSED_PARAMETER") snapshot: DojoContact) {
+        val next = DojoReachability.current
         val previous = lastReachability
         lastReachability = next
         reachabilityPoke.postValue(next)
