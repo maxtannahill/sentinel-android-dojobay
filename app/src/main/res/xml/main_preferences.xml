@@ -156,6 +156,11 @@
             app:summary="@string/rescan_xpub_settings_summary"
             app:title="@string/rescan_xpub_title" />
 
+        <Preference
+            app:key="gapProbe"
+            app:summary="@string/gap_probe_settings_summary"
+            app:title="@string/gap_probe_menu" />
+
     </PreferenceCategory>
 
     <PreferenceCategory>

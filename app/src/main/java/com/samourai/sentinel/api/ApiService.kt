@@ -703,6 +703,33 @@ open class ApiService {
     }
 
     /**
+     * `/wallet` for a list of loose addresses: the gap probe's found
+     * addresses, sent without any account key. The Dojo imports an
+     * address it does not know yet (one history lookup) and only reads
+     * it on later calls. Same parameter and client as [getWallet].
+     */
+    open suspend fun getWalletForAddresses(addresses: List<String>): Response {
+        require(addresses.isNotEmpty()) { "no addresses" }
+        // The same plain-address check as /seen: only addresses go in.
+        dojoSeenQuery(addresses)
+        return getWallet(addresses.joinToString("|"))
+    }
+
+    /**
+     * Dojo `GET /seen`: whether each of [addresses] was ever used, from
+     * the Dojo's indexer. Read only - the Dojo imports and stores
+     * nothing for it, unlike `/wallet?active=`. Used by the gap probe.
+     * Same client as [getWallet]: Tor gate, access token, timeouts.
+     */
+    open suspend fun getSeen(addresses: List<String>): Response {
+        val http = buildClient()
+        val request = Request.Builder()
+            .url("${getAPIUrl()}${dojoSeenQuery(addresses)}")
+            .build()
+        return callOn(http, request, maxBodyBytes = SafeJson.SMALL_BODY_MAX_BYTES)
+    }
+
+    /**
      * One page of account history. Same client as [getWallet]: Tor
      * gate, access token, and the call/read/connect timeouts.
      * Dojo's first page is index 0.
@@ -990,3 +1017,18 @@ open class ApiService {
  */
 internal fun dojoTxsQuery(pubKey: String, page: Int, count: Int): String =
     "/txs?active=$pubKey&page=$page&count=$count"
+
+/**
+ * Dojo GET /seen query for the gap probe. The only parameter is
+ * `addresses`, pipe separated: never `active`, `new` or `pubkey`, which
+ * make the Dojo import or derive. Each address must be plain
+ * alphanumeric, as the Dojo itself requires, so nothing else can ride
+ * along in the query.
+ */
+internal fun dojoSeenQuery(addresses: List<String>): String {
+    require(addresses.isNotEmpty()) { "no addresses" }
+    require(addresses.all { a -> a.isNotEmpty() && a.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' } }) {
+        "addresses must be alphanumeric"
+    }
+    return "/seen?addresses=" + addresses.joinToString("|")
+}

@@ -32,6 +32,12 @@ import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.wallet.util.XPUB
 import com.samourai.sentinel.util.UtxoMetaUtil
 import com.samourai.sentinel.util.apiScope
+import com.samourai.sentinel.ui.dojo.gapprobe.FoundBeyondStore
+import com.samourai.sentinel.ui.dojo.gapprobe.FoundMerge
+import com.samourai.sentinel.ui.dojo.gapprobe.GapProbeConfig
+import com.samourai.sentinel.ui.dojo.gapprobe.dojoCovers
+import com.samourai.sentinel.ui.dojo.gapprobe.foundMerge
+import com.samourai.sentinel.ui.dojo.gapprobe.mergeTxs
 import kotlin.jvm.Volatile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
@@ -168,6 +174,55 @@ class TransactionsRepository {
         txDao.countForCollection(collectionId)
 
     /**
+     * Gap probe: the found addresses of [pub] that the Dojo's own reply
+     * for it ([dojo]) doesn't cover yet, read with `/wallet?active=` and
+     * shaped like the account's own data. Entries the Dojo now covers are
+     * retired here. Null when there is nothing to read.
+     */
+    private suspend fun foundMergeFor(collectionId: String, pub: PubKeyModel, dojo: WalletResponse): FoundMerge? {
+        if (pub.type == AddressTypes.ADDRESS) return null
+        val store = FoundBeyondStore.shared
+        val entries = try {
+            store.load()
+        } catch (e: Exception) {
+            Timber.e("found-beyond read %s", e.javaClass.simpleName)
+            return null
+        }
+        if (entries.none { it.collectionId == collectionId && it.pubKey == pub.pubKey }) return null
+        val own = dojo.addresses?.find { it.address == pub.pubKey }
+        val receiveNext = own?.accountIndex ?: pub.account_index
+        val changeNext = own?.changeIndex ?: pub.change_index
+        val live = entries.filter {
+            it.collectionId == collectionId && it.pubKey == pub.pubKey && !dojoCovers(it, receiveNext, changeNext)
+        }
+        if (live.size != entries.count { it.collectionId == collectionId && it.pubKey == pub.pubKey }) {
+            try {
+                store.update { list ->
+                    list.filterNot {
+                        it.collectionId == collectionId && it.pubKey == pub.pubKey && dojoCovers(it, receiveNext, changeNext)
+                    }
+                }
+            } catch (e: Exception) {
+                Timber.e("found-beyond retire %s", e.javaClass.simpleName)
+            }
+        }
+        if (live.isEmpty()) return null
+        val replies = live.map { it.address }.distinct().chunked(GapProbeConfig.CHUNK_SIZE).map { chunk ->
+            val res = apiService.getWalletForAddresses(chunk)
+            res.use {
+                if (!it.isSuccessful) throw UnusableWalletResponse()
+                val body = it.body?.string() ?: throw UnusableWalletResponse()
+                fromUntrustedJson<WalletResponse>(
+                    body,
+                    maxChars = SafeJson.WALLET_MAX_BYTES,
+                    maxValues = SafeJson.WALLET_MAX_VALUES,
+                ) ?: throw UnusableWalletResponse()
+            }
+        }
+        return foundMerge(pub.pubKey, live, dojo, replies)
+    }
+
+    /**
      *  Api call for wallet api
      *  using coroutines concurrent execution
      */
@@ -297,6 +352,11 @@ class TransactionsRepository {
                                 )
                                 throw UnusableWalletResponse()
                             }
+                        // Gap probe: addresses found past the Dojo's window
+                        // are read in their own request and merged into
+                        // this account. A failed read fails this pub for
+                        // the round, so its previous state is kept whole.
+                        val found = foundMergeFor(collectionId, pubKeyAssociated, response)
                         Timber.i("fetchFromServer: ${response.info.fees}")
                         if (!response.info.fees.isNullOrEmpty()) sawFeeTable = true
                         response.info.fees?.let { it1 -> feeRepository.parse(it1) }
@@ -365,7 +425,7 @@ class TransactionsRepository {
                         // queries mid-fetch (~105 spurious re-queries per
                         // round before the old wipe even ran). The computed
                         // confirmations travel inside each Tx row.
-                        val items = history.txs.map { tx ->
+                        val items = mergeTxs(history.txs, found?.txs.orEmpty()).map { tx ->
                             tx.hash = tx.hash + "-" + collectionId
                             tx.associatedPubKey = pubKeyAssociated.pubKey
                             val txBlockHeight = tx.block_height ?: 0
@@ -388,7 +448,13 @@ class TransactionsRepository {
                             }.toList()
                             utxos.addAll(list)
                         }
-                        collection.pubs[index].balance = response.wallet.final_balance
+                        found?.utxos?.forEach {
+                            it.idx = "${it.txHash}:${it.txOutputN}"
+                            it.collectionId = collectionId
+                        }
+                        found?.utxos?.let { utxos.addAll(it) }
+                        collection.pubs[index].balance =
+                            response.wallet.final_balance + (found?.extraBalanceSats ?: 0L)
                         // This pub's wallet applied. Its kept coins may be spent again.
                         PubSyncHealth.clear(pubKeyAssociated.pubKey)
                         // #729: not marked synced yet. The round is not proven

@@ -470,6 +470,37 @@
       project's existing pattern of English fallbacks for newer strings (see
       dojo_pairing_details above).
     -->
+    <!-- Gap probe: used addresses past the Dojo's window -->
+    <string name="gap_probe_title" translatable="false">Check for missed addresses</string>
+    <string name="gap_probe_confirm_message" translatable="false">Sentinel will derive the next %1$d receive addresses (from index %2$d) and the next %1$d change addresses (from index %3$d), past the last ones your Dojo reports as used, and ask your Dojo whether any of them were ever used.\n\nThis is read only. Nothing is registered or imported on your Dojo, but your Dojo and the indexer behind it will see these addresses.\n\nOver Tor this can take a few minutes.</string>
+    <string name="gap_probe_start" translatable="false">Check</string>
+    <string name="gap_probe_progress" translatable="false">Checked %1$d of %2$d addresses…</string>
+    <string name="gap_probe_no_dojo" translatable="false">No Dojo is connected. Connect one first, then check.</string>
+    <string name="gap_probe_unsupported_key" translatable="false">This check works for xpub, ypub and zpub accounts only.</string>
+    <string name="gap_probe_nothing_found" translatable="false">No used addresses on receive indexes %1$d to %2$d or change indexes %3$d to %4$d. Your Dojo isn\'t missing anything in that range.</string>
+    <string name="gap_probe_nothing_found_partial" translatable="false">No used addresses in the part that was checked.</string>
+    <plurals name="gap_probe_found" translatable="false">
+        <item quantity="one">Found %d used address past what your Dojo tracks.</item>
+        <item quantity="other">Found %d used addresses past what your Dojo tracks.</item>
+    </plurals>
+    <string name="gap_probe_highest_receive" translatable="false">Highest used receive index: %1$s</string>
+    <string name="gap_probe_highest_change" translatable="false">Highest used change index: %1$s</string>
+    <string name="gap_probe_none" translatable="false">none</string>
+    <string name="gap_probe_used_paths" translatable="false">Used: %1$s</string>
+    <string name="gap_probe_operator" translatable="false">These coins won\'t show in Sentinel until your Dojo\'s operator extends its gap limit, for example with a rescan that uses a bigger lookahead.</string>
+    <string name="gap_probe_near_edge" translatable="false">A used address is close to the end of the range checked, so there may be more past index %1$d.</string>
+    <string name="gap_probe_cancelled" translatable="false">Stopped after %1$d of %2$d addresses. The results cover only those.</string>
+    <string name="gap_probe_failed" translatable="false">The check stopped after %1$d of %2$d addresses because your Dojo couldn\'t be reached or sent an unexpected answer. The results cover only those.</string>
+    <string name="gap_probe_unknown" translatable="false">Your Dojo couldn\'t answer for %1$d addresses, so those weren\'t checked.</string>
+    <string name="gap_probe_unsupported_dojo" translatable="false">This Dojo can\'t check addresses it doesn\'t already track. It needs a Dojo release with the /seen endpoint and an indexer, not bitcoind alone.</string>
+    <string name="gap_probe_added" translatable="false">Sentinel added these addresses to this account, so their coins now count in its balance, UTXOs and transactions and can be spent. To read them, your Dojo imports each one once (a history lookup). Until the operator raises the gap limit, the account menu shows how much look-ahead the Dojo needs.</string>
+    <string name="gap_probe_menu" translatable="false">Look ahead for missed coins</string>
+    <string name="gap_probe_pick_account" translatable="false">Which account?</string>
+    <string name="gap_probe_settings_summary" translatable="false">Look for used addresses past what your Dojo tracks</string>
+    <string name="gap_probe_no_accounts" translatable="false">There are no xpub, ypub or zpub accounts to check yet.</string>
+    <string name="gap_report_copy" translatable="false">Copy</string>
+    <string name="gap_report_share" translatable="false">Share</string>
+    <string name="gap_report_copied" translatable="false">Copied</string>
     <string name="rescan_xpub_title" translatable="false">Rescan Xpub</string>
     <string name="rescan_xpub_settings_summary" translatable="false">Help querying correct balance</string>
     <string name="rescan_xpub_warning_message" translatable="false">This will rescan your xpub on the current connected dojo. Giving a dojo your xpub shows them all of your wallet addresses in order to query a correct balance. Run your own dojo for maximum privacy.</string>
