@@ -16,6 +16,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import timber.log.Timber
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -163,7 +164,7 @@ class FoundBeyondTest {
     }
 
     @Test
-    fun `chain gaps and the report never include the account key`() {
+    fun `the report includes the account key with its own chain numbers`() {
         val gaps = chainGaps(pub(), live())
         assertEquals(2, gaps.size)
         assertEquals(ChainGap(0, 1000, 1300, listOf(1204, 1300), 205), gaps[0])
@@ -171,10 +172,54 @@ class FoundBeyondTest {
         assertEquals(205, neededLookahead(gaps))
         assertEquals("Dojo needs a look-ahead of at least 205 on the receive chain and more", gapMenuTitle(gaps))
         val text = gapReportText(pub(), gaps)
-        assertTrue(text.contains("Dojo's next unused index: 1000"))
-        assertTrue(text.contains("Highest used index found past it: 1300"))
+        assertTrue(text.contains("Account key: $pubA"))
+        val keyAt = text.indexOf("Account key: $pubA")
+        val receiveAt = text.indexOf("Dojo's next unused index: 1000")
+        val highestAt = text.indexOf("Highest used index found past it: 1300")
+        val changeAt = text.indexOf("Dojo's next unused index: 20")
+        assertTrue(keyAt >= 0 && receiveAt > keyAt && highestAt > receiveAt && changeAt > highestAt)
+        assertTrue(text.contains("Used indexes found: 1204, 1300"))
         assertTrue(text.contains("at least 205"))
-        assertFalse(text.contains(pubA))
+        // The on-screen warning is not part of the copied text.
+        assertFalse(text.contains(GAP_REPORT_KEY_WARNING))
+        assertFalse(GAP_REPORT_KEY_WARNING.contains(pubA))
+    }
+
+    @Test
+    fun `on the All tab each account key stays with its own numbers`() {
+        val deposit = pub(receiveNext = 1000, changeNext = 20)
+        val savings = PubKeyModel("vpubSavingsKey", "Savings", AddressTypes.BIP84, change_index = 5, account_index = 40)
+        val depositFound = mergeFound(emptyList(), "col1", deposit.pubKey, used(), 1)
+        val savingsFound = mergeFound(emptyList(), "col1", savings.pubKey, listOf(UsedAddress(CHAIN_RECEIVE, 90, "tb1qsav90", null)), 1)
+        val joined = listOf(
+            deposit to chainGaps(deposit, liveFor(depositFound, "col1", deposit)),
+            savings to chainGaps(savings, liveFor(savingsFound, "col1", savings)),
+        ).joinToString("\n\n") { (pub, gaps) -> gapReportText(pub, gaps) }
+        val first = joined.indexOf("Account key: ${deposit.pubKey}")
+        val firstN = joined.indexOf("Highest used index found past it: 1300")
+        val second = joined.indexOf("Account key: ${savings.pubKey}")
+        val secondN = joined.indexOf("Highest used index found past it: 90")
+        assertTrue(first >= 0 && firstN > first && second > firstN && secondN > second)
+        // The first account's numbers must not appear after the second key.
+        assertTrue(joined.lastIndexOf("Highest used index found past it: 1300") < second)
+        assertFalse(joined.contains(GAP_REPORT_KEY_WARNING))
+    }
+
+    @Test
+    fun `building the report does not log the account key`() {
+        val logs = mutableListOf<String>()
+        val tree = object : Timber.Tree() {
+            override fun log(priority: Int, tag: String?, message: String, t: Throwable?) {
+                logs += listOfNotNull(tag, message, t?.message, t?.stackTraceToString())
+            }
+        }
+        Timber.plant(tree)
+        try {
+            gapReportText(pub(), chainGaps(pub(), live()))
+        } finally {
+            Timber.uproot(tree)
+        }
+        assertTrue(logs.none { it.contains(pubA) })
     }
 
     @Test

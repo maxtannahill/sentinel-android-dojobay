@@ -218,9 +218,15 @@ fun gapMenuTitle(gaps: List<ChainGap>): String {
 }
 
 /**
- * The text to hand the Dojo's operator. Account label and type, then
- * for each chain the Dojo's next index, the highest used index found and
- * the look-ahead needed. Never the account key.
+ * The text to hand the Dojo's operator: account label and type, the
+ * account's public key exactly as Sentinel holds it, then for each
+ * chain the Dojo's next index, the highest used index found, the used
+ * indexes and the look-ahead needed. One call covers one account, so
+ * on the All tab each key stays with its own numbers.
+ *
+ * This is the copy/share body. It does not include the on-screen
+ * warning that the key reveals the account's address history; that
+ * stays on the report screen ([gapReportKeyWarning]).
  */
 fun gapReportText(pub: PubKeyModel, gaps: List<ChainGap>): String = buildString {
     val type = when (pub.type) {
@@ -231,6 +237,7 @@ fun gapReportText(pub: PubKeyModel, gaps: List<ChainGap>): String = buildString 
     }
     appendLine("Dojo look-ahead report")
     appendLine("Account: ${pub.label} ($type)")
+    appendLine("Account key: ${pub.pubKey}")
     for (g in gaps) {
         appendLine()
         appendLine("${chainName(g.chain).replaceFirstChar { it.uppercase() }} chain (${g.chain}):")
@@ -242,8 +249,12 @@ fun gapReportText(pub: PubKeyModel, gaps: List<ChainGap>): String = buildString 
     appendLine()
     appendLine(
         "A rescan of this account with a look-ahead of at least ${neededLookahead(gaps)} " +
-            "lets the Dojo find these coins. The account key isn't included in this report."
+            "lets the Dojo find these coins."
     )
 }.trimEnd()
+
+/** Shown on the report screen only, not in the copied or shared text. */
+const val GAP_REPORT_KEY_WARNING =
+    "This report contains the account's public key, which reveals the account's whole address history. Share it only with your Dojo operator."
 
 private fun key(collectionId: String, address: String) = collectionId + "\u0000" + normalizeAddress(address)

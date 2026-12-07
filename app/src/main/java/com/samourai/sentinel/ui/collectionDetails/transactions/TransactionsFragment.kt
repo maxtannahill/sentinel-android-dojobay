@@ -45,6 +45,7 @@ import com.samourai.sentinel.ui.dojo.gapprobe.FoundBeyondStore
 import com.samourai.sentinel.ui.dojo.gapprobe.GapProbeDialogs
 import com.samourai.sentinel.ui.dojo.gapprobe.chainGaps
 import com.samourai.sentinel.ui.dojo.gapprobe.gapMenuTitle
+import com.samourai.sentinel.ui.dojo.gapprobe.GAP_REPORT_KEY_WARNING
 import com.samourai.sentinel.ui.dojo.gapprobe.gapReportText
 import com.samourai.sentinel.ui.dojo.gapprobe.isProbeable
 import com.samourai.sentinel.ui.dojo.gapprobe.liveFor
@@ -462,11 +463,14 @@ class TransactionsFragment : Fragment() {
     }
 
     private fun showGapReport() {
+        // One report per account, so on the All tab each key stays with
+        // its own numbers. Copy and Share send only this text; the
+        // warning about the public key stays on the screen.
         val text = gapsByPub().joinToString("\n\n") { (pub, gaps) -> gapReportText(pub, gaps) }
         if (text.isEmpty()) return
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(getString(R.string.gap_probe_menu))
-            .setMessage(text)
+            .setMessage(GAP_REPORT_KEY_WARNING + "\n\n" + text)
             .setPositiveButton(getString(R.string.gap_report_copy)) { _, _ ->
                 val clipboard = requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                     as android.content.ClipboardManager
