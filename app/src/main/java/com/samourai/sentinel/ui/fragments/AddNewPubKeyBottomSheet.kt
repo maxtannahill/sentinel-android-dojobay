@@ -42,7 +42,12 @@ import com.samourai.sentinel.ui.views.GenericBottomSheet
 import com.samourai.sentinel.ui.views.alertWithInput
 import com.samourai.sentinel.util.ExportImportUtil
 import com.samourai.sentinel.util.FormatsUtil
+import com.samourai.sentinel.util.DescriptorAccount
+import com.samourai.sentinel.util.DescriptorImport
+import com.samourai.sentinel.util.DescriptorImportParser
 import com.samourai.sentinel.util.ImportLimits
+import com.samourai.sentinel.util.descriptorConfirmMessage
+import com.samourai.sentinel.util.descriptorKeyLabel
 import com.samourai.wallet.util.PrivKeyReader
 import com.samourai.wallet.util.XPUB
 import com.sparrowwallet.hummingbird.URDecoder
@@ -262,6 +267,91 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
         }
     }
 
+    /**
+     * #617: a descriptor payload, pasted, scanned as text or scanned as
+     * Sparrow's ur:crypto-output. Refusals and empty payloads explain
+     * themselves; anything importable is shown first (type, fingerprint,
+     * path, first receive address, notes, skips) and goes nowhere until
+     * the user confirms. One account then takes the usual route to the
+     * edit screen, where it is registered with the Dojo only on Save
+     * (the confirm-first gate). Several become one collection, like a
+     * multi-key UR.
+     */
+    private fun showDescriptorImport(result: DescriptorImport) {
+        if (!isAdded || context == null) return
+        when (result) {
+            is DescriptorImport.Refused -> {
+                MaterialAlertDialogBuilder(requireContext())
+                    .setTitle("Can't import this descriptor")
+                    .setMessage(result.reason)
+                    .setPositiveButton("Ok") { d, _ -> d.dismiss() }
+                    .setOnDismissListener { liveScan().resumeScan() }
+                    .show()
+            }
+            is DescriptorImport.Parsed -> {
+                if (SentinelState.isNetworkEstablished() &&
+                    result.accounts.any { it.testnet != null && it.testnet != SentinelState.isTestNet() }
+                ) {
+                    val message = if (SentinelState.isTestNet())
+                        "Can't track Mainnet public keys in Testnet"
+                    else
+                        "Can't track Testnet public keys in Mainnet"
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                    this.dismiss()
+                    return
+                }
+                val dialog = MaterialAlertDialogBuilder(requireContext())
+                    .setMessage(descriptorConfirmMessage(result))
+                if (result.accounts.isEmpty()) {
+                    dialog.setTitle("Nothing to import")
+                        .setPositiveButton("Ok") { d, _ -> d.dismiss() }
+                        .setOnDismissListener { liveScan().resumeScan() }
+                        .show()
+                    return
+                }
+                var confirmed = false
+                dialog.setTitle("Import descriptor")
+                    .setNegativeButton("Cancel") { d, _ -> d.dismiss() }
+                    .setPositiveButton(if (result.accounts.size == 1) "Continue" else "Import") { d, _ ->
+                        confirmed = true
+                        d.dismiss()
+                        if (result.accounts.size == 1) {
+                            deliverDescriptorAccount(result.accounts.single())
+                        } else {
+                            importAsCollection("Descriptor import", result.accounts.map { account ->
+                                PubKeyModel(
+                                    pubKey = account.pubKey,
+                                    label = descriptorKeyLabel(account),
+                                    type = account.type,
+                                    fingerPrint = account.fingerprint
+                                )
+                            })
+                        }
+                    }
+                    .setOnDismissListener { if (!confirmed) liveScan().resumeScan() }
+                    .show()
+            }
+        }
+    }
+
+    /**
+     * #617: one confirmed account, typed by its script - no BIP44/49/84
+     * picker. The origin fingerprint rides on the key, so View Master
+     * Fingerprint shows it; without an origin the field stays empty.
+     */
+    private fun deliverDescriptorAccount(account: DescriptorAccount) {
+        pubKeyModel = PubKeyModel(
+            pubKey = account.pubKey,
+            balance = 0,
+            account_index = 0,
+            change_index = 1,
+            label = "Untitled",
+            type = account.type,
+            fingerPrint = account.fingerprint
+        )
+        deliverPubKey()
+    }
+
     private fun validateXPUB(addressTypes: AddressTypes) {
 
         pubKeyModel = if ((addressTypes == AddressTypes.BIP49 || addressTypes == AddressTypes.BIP84) && (pubKeyString.startsWith("xpub") || pubKeyString.startsWith("tpub"))) {
@@ -321,6 +411,13 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
         if (ImportLimits.exceedsSensitivePaste(code)) {
             Toast.makeText(context, "Invalid public key or payload", Toast.LENGTH_LONG).show()
             return false
+        }
+        // #617: descriptors first. A descriptor's key would otherwise be
+        // read by the arms below (a WIF inside one must never reach Sweep),
+        // and extractPublicKey() would cut a payload at its first '?'.
+        DescriptorImportParser.parse(code.trim(), SentinelState.isTestNet())?.let { result ->
+            showDescriptorImport(result)
+            return true
         }
         // #297: trim once, before anything reads the input. A key pasted from
         // a message or a text file carries leading or trailing whitespace, and
