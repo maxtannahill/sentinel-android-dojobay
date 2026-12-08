@@ -105,12 +105,93 @@ class FiatLocaleInputTest {
     fun aTypedDotIsGroupingInALocaleThatGroupsWithDots() {
         // 1.234 is what the app shows for 1234 in de-DE, so it has to read back as 1234.
         assertEquals("1234", norm(de, "1.234"))
-        assertEquals("1050", norm(de, "10.50"))
+        assertEquals("1234567", norm(de, "1.234.567"))
+        assertEquals("1234567.89", norm(de, "1.234.567,89"))
+        // #798 review: 50 is not a group of 3, so this is refused, not read as 1050.
+        assertNull(norm(de, "10.50"))
     }
 
     @Test
     fun aTypedCommaIsGroupingInALocaleThatGroupsWithCommas() {
-        assertEquals("1050", norm(us, "10,50"))
+        assertEquals("1234", norm(us, "1,234"))
+        // #798 review: 50 is not a group of 3, so this is refused, not read as 1050.
+        assertNull(norm(us, "10,50"))
+    }
+
+    @Test
+    fun groupingOutsideAValidGroupIsRefused() {
+        // Groups of 1 digit.
+        assertNull(norm(de, "1.0.5"))
+        assertNull(norm(us, "1,0,5"))
+        assertNull(norm(fr, "1 0 5"))
+        // Four digits after the grouping separator: this is what the field
+        // holds for one keystroke when 5 is typed after it shows "1.234",
+        // so it reads as 12345 and the formatter regroups it to "12.345".
+        assertEquals("12345", norm(de, "1.2345"))
+        assertEquals("12345", norm(us, "1,2345"))
+        assertEquals("12345", norm(fr, "1\u202F2345"))
+        // A leading grouping separator has no leading group.
+        assertNull(norm(de, ".500"))
+        assertNull(norm(us, ",500"))
+        assertNull(norm(fr, "\u202F500"))
+        // A trailing grouping separator has no group after it.
+        assertNull(norm(de, "1."))
+        assertNull(norm(us, "1,"))
+        assertNull(norm(fr, "1\u202F"))
+        // Doubled, too long a leading group, and grouping after the decimal.
+        assertNull(norm(de, "1..234"))
+        assertNull(norm(de, "1234.567"))
+        assertNull(norm(us, "1234,567"))
+        assertNull(norm(de, "1,5.500"))
+        assertNull(norm(us, "1.5,500"))
+    }
+
+    @Test
+    fun aDecimalSeparatorStillTakesALeadingOrTrailingPosition() {
+        // "." and "," here are the decimal separator, not grouping.
+        assertEquals(".500", norm(us, ".500"))
+        assertEquals(".500", norm(de, ",500"))
+        assertEquals(".500", norm(fr, ",500"))
+        assertEquals("1.", norm(us, "1."))
+        assertEquals("1.", norm(de, "1,"))
+        assertEquals("1.", norm(fr, "1,"))
+        // A decimal with more than 3 fraction digits is not grouping.
+        assertEquals("1.2345", norm(us, "1.2345"))
+        assertEquals("1.2345", norm(de, "1,2345"))
+    }
+
+    @Test
+    fun indianStyleGroupsOfTwoAreAcceptedBeforeTheLastGroup() {
+        assertEquals("1234567.89", norm(inIndia, "12,34,567.89"))
+        assertEquals("123456.78", norm(inIndia, "1,23,456.78"))
+        assertEquals("123456789", norm(inIndia, "12,34,56,789"))
+        // The last group still has to be 3 digits.
+        assertNull(norm(inIndia, "12,34,56"))
+        assertNull(norm(inIndia, "1,2,345"))
+    }
+
+    @Test
+    fun nonAsciiDigitsAreCountedAsDigitsInGroups() {
+        // Arabic-Indic digits: 1.234 and 1.234.567,89 in a dot-grouping, comma-decimal locale.
+        assertEquals("1234", norm(de, "\u0661.\u0662\u0663\u0664"))
+        assertEquals("1234567.89", norm(de, "\u0661.\u0662\u0663\u0664.\u0665\u0666\u0667,\u0668\u0669"))
+        assertNull(norm(de, "\u0661\u0660.\u0665\u0660"))
+        assertNull(norm(de, "\u0661.\u0660.\u0665"))
+    }
+
+    @Test
+    fun theLiveFormatterOnlyWritesValidGroups() {
+        val samples = listOf("0", "1", "12", "123", "1234", "12345", "123456", "1234567", "12345678", "123456789", "1234567890")
+        for (locale in listOf(de, fr, us, ch, inIndia)) {
+            for (whole in samples) {
+                for (fraction in listOf("", ".", ".5", ".50")) {
+                    val shown = SatsAmount.formatFiatInput(whole + fraction, format(locale))
+                    val plain = norm(locale, shown)
+                    assertNotNull("$locale '$shown'", plain)
+                    assertEquals("$locale '$shown'", (whole + fraction), plain)
+                }
+            }
+        }
     }
 
     @Test

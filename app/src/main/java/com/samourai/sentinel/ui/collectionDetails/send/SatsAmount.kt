@@ -73,42 +73,97 @@ internal object SatsAmount {
      *
      * Turns what the field holds into the plain decimal [parseFiat] reads,
      * using [symbols] (the same locale the field is formatted with):
-     *  - the locale's grouping separator is dropped, as are the space
-     *    variants (space, no-break space, narrow no-break space, thin space)
-     *    some locales and keyboards use for it;
      *  - the locale's decimal separator becomes '.';
      *  - the other of '.' and ',' is taken as a decimal separator too, unless
-     *    it is this locale's grouping separator, in which case it is dropped
-     *    as grouping (a typed '.' in de-DE is a thousands separator, a typed
-     *    ',' in en-US likewise). Grouping after the decimal separator is
-     *    refused.
+     *    it is this locale's grouping separator (a typed '.' in de-DE is a
+     *    thousands separator, a typed ',' in en-US likewise);
+     *  - the locale's grouping separator, and the space variants (space,
+     *    no-break space, narrow no-break space, thin space) some locales and
+     *    keyboards use for it, count as grouping.
      *
-     * Null when the text is over [MAX_INPUT_LENGTH] or is anything but
-     * digits and one decimal separator after that. Blank text gives "".
+     * #798 review: a grouping separator is accepted only inside a valid
+     * group, so de-DE "10.50" or en-US "10,50" is refused instead of being
+     * read as 1050. With grouping present in the integer part:
+     *  - every grouping separator comes before the decimal separator;
+     *  - the last group, just before the decimal separator or the end, has
+     *    at least 3 digits;
+     *  - the leading group has 1 to 3 digits;
+     *  - a group between them has 2 or 3 digits, since Indian-style locales
+     *    such as en-IN group as 12,34,567.
+     * So "1.234" and "1.234.567,89" in de-DE parse, while "10.50", "1.0.5",
+     * a leading ".500" and a trailing "1." in de-DE are refused.
+     *
+     * The last group may be longer than 3. The live formatter groups the
+     * field after every key, so the next digit typed after it shows "1.234"
+     * arrives as "1.2345", which is then regrouped to "12.345". In a locale
+     * that groups with '.', '.' is not its decimal separator, so this cannot
+     * be a decimal misreading.
+     *
+     * Null when the text is over [MAX_INPUT_LENGTH], breaks the grouping
+     * rule, or is anything but digits and one decimal separator. Text with
+     * no digits and no decimal separator (blank, or only grouping) gives "".
      */
     fun normalizeFiat(text: String, symbols: DecimalFormatSymbols): String? {
         if (text.length > MAX_INPUT_LENGTH) return null
         val decimal = symbols.decimalSeparator
         val grouping = symbols.groupingSeparator
         val otherDecimal = if (decimal == '.') ',' else '.'
-        val out = StringBuilder(text.length)
+
+        fun isSpace(c: Char) = c in SPACE_VARIANTS
+        fun isGrouping(c: Char) = c == grouping || (isSpace(c) && c != decimal)
+
+        val integerGroups = ArrayList<StringBuilder>()
+        var group = StringBuilder()
+        val fraction = StringBuilder()
+        var seenDecimal = false
+        var sawGrouping = false
         for (c in text) {
             when {
-                c == decimal -> out.append('.')
-                // Grouping after the decimal separator is not grouping: 1,234.56
-                // typed in de-DE must not be read as 1.23456.
-                c == grouping -> if (out.contains('.')) return null
-                c in SPACE_VARIANTS -> Unit
-                c == otherDecimal -> out.append('.')
+                c == decimal -> {
+                    if (seenDecimal) return null
+                    seenDecimal = true
+                    integerGroups.add(group)
+                    group = StringBuilder()
+                }
+                isGrouping(c) -> {
+                    // Grouping after the decimal separator is not grouping.
+                    if (seenDecimal) return null
+                    sawGrouping = true
+                    integerGroups.add(group)
+                    group = StringBuilder()
+                }
+                c == otherDecimal -> {
+                    if (seenDecimal) return null
+                    seenDecimal = true
+                    integerGroups.add(group)
+                    group = StringBuilder()
+                }
                 else -> {
                     val digit = Character.digit(c, 10)
                     if (digit < 0) return null
-                    out.append(('0' + digit))
+                    (if (seenDecimal) fraction else group).append('0' + digit)
                 }
             }
         }
-        val plain = out.toString()
-        if (plain.isEmpty()) return ""
+        if (!seenDecimal) integerGroups.add(group)
+
+        val hasDigits = integerGroups.any { it.isNotEmpty() } || fraction.isNotEmpty()
+        if (!hasDigits && !seenDecimal) return ""
+
+        if (sawGrouping) {
+            if (integerGroups.any { it.isEmpty() }) return null
+            if (integerGroups.first().length !in 1..3) return null
+            // At least 3, not exactly 3: the live formatter groups the field
+            // after each key, so typing 5 after it shows "1.234" gives
+            // "1.2345" before it regroups to "12.345".
+            if (integerGroups.last().length < 3) return null
+            for (i in 1 until integerGroups.size - 1) {
+                if (integerGroups[i].length !in 2..3) return null
+            }
+        }
+
+        val whole = integerGroups.joinToString("") { it.toString() }
+        val plain = if (seenDecimal) "$whole.$fraction" else whole
         return if (PLAIN_DECIMAL.matches(plain)) plain else null
     }
 
