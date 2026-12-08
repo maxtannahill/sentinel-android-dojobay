@@ -490,6 +490,72 @@ internal fun urAccountType(purpose: String?): AddressTypes? = when (purpose) {
 }
 
 /**
+ * #254: the keys of a UR crypto-account, one per output descriptor the
+ * account carries. Purposes other than 44, 49 and 84 are named skips.
+ */
+internal fun cryptoAccountKeys(cryptoAccount: CryptoAccount, testnet: Boolean): URAccountDecode {
+    val keys = ArrayList<URAccountKey>()
+    val skipped = ArrayList<String>()
+    for (outputDescriptor in cryptoAccount.outputDescriptors) {
+        val cryptoHDKey = outputDescriptor.hdKey
+        var lastChild = ChildNumber.ZERO
+        var depth = 1
+        var parentFingerprint = ByteArray(4)
+        if (cryptoHDKey.origin != null) {
+            if (cryptoHDKey.origin.components.isNotEmpty()) {
+                val lastComponent =
+                    cryptoHDKey.origin.components[cryptoHDKey.origin.components.size - 1]
+                if (lastComponent is IndexPathComponent) {
+                    lastChild = ChildNumber(lastComponent.index, lastComponent.isHardened)
+                }
+                depth = cryptoHDKey.origin.depth
+            }
+            if (cryptoHDKey.origin.sourceFingerprint != null) {
+                parentFingerprint = cryptoHDKey.parentFingerprint
+            }
+        }
+        val parentFingerprintInt = ByteBuffer.wrap(parentFingerprint).int
+
+        // #254: purpose parsed guarded - the old bare
+        // substring(0..1) threw on short paths, NPE'd on a null
+        // origin, and coerced unknown purposes into BIP84 bytes.
+        val purpose = urPurposeFromPath(cryptoHDKey.origin?.path)
+        val type = urAccountType(purpose)
+        if (type == null) {
+            skipped.add("purpose ${purpose ?: "unparsed"} (unsupported)")
+            continue
+        }
+        val version = when (type) {
+            AddressTypes.BIP44 ->
+                if (testnet) XPUB.MAGIC_TPUB else XPUB.MAGIC_XPUB
+            AddressTypes.BIP49 ->
+                if (testnet) XPUB.MAGIC_UPUB else XPUB.MAGIC_YPUB
+            else ->
+                if (testnet) XPUB.MAGIC_VPUB else XPUB.MAGIC_ZPUB
+        }
+        val xpub = XPUB.makeXPUB(
+            version,
+            depth.toByte(),
+            parentFingerprintInt,
+            lastChild.i,
+            cryptoHDKey.chainCode,
+            cryptoHDKey.key
+        )
+        keys.add(
+            URAccountKey(
+                xpub = xpub,
+                label = "Deposit BIP${purpose}",
+                type = type
+            )
+        )
+    }
+    // #254: every descriptor is emitted - the old loop returned on
+    // the first one; duplicates collapse loudly, never silently.
+    val deduped = dedupeAccountKeys(keys)
+    return URAccountDecode(deduped.keys, skipped + deduped.skipped)
+}
+
+/**
  * #254: the UR BYTES payload's keys - the bip44/bip49/bip84 legs a
  * Samourai-style export carries, each an object with "_pub". The old
  * read took bip84 only; the other legs never surfaced. A leg present
@@ -790,65 +856,7 @@ class ScanPubKeyFragment : Fragment() {
         if (it.ur.registryType == RegistryType.CRYPTO_ACCOUNT) {
             val cryptoAccount = it.ur.decodeFromRegistry() as CryptoAccount
             fingerprintHex = Hex.toHexString(cryptoAccount.masterFingerprint).lowercase()
-            val keys = ArrayList<URAccountKey>()
-            val skipped = ArrayList<String>()
-            for (outputDescriptor in cryptoAccount.outputDescriptors) {
-                val cryptoHDKey = outputDescriptor.hdKey
-                var lastChild = ChildNumber.ZERO
-                var depth = 1
-                var parentFingerprint = ByteArray(4)
-                if (cryptoHDKey.origin != null) {
-                    if (cryptoHDKey.origin.components.isNotEmpty()) {
-                        val lastComponent =
-                            cryptoHDKey.origin.components[cryptoHDKey.origin.components.size - 1]
-                        if (lastComponent is IndexPathComponent) {
-                            lastChild = ChildNumber(lastComponent.index, lastComponent.isHardened)
-                        }
-                        depth = cryptoHDKey.origin.depth
-                    }
-                    if (cryptoHDKey.origin.sourceFingerprint != null) {
-                        parentFingerprint = cryptoHDKey.parentFingerprint
-                    }
-                }
-                val parentFingerprintInt = ByteBuffer.wrap(parentFingerprint).int
-
-                // #254: purpose parsed guarded - the old bare
-                // substring(0..1) threw on short paths, NPE'd on a null
-                // origin, and coerced unknown purposes into BIP84 bytes.
-                val purpose = urPurposeFromPath(cryptoHDKey.origin?.path)
-                val type = urAccountType(purpose)
-                if (type == null) {
-                    skipped.add("purpose ${purpose ?: "unparsed"} (unsupported)")
-                    continue
-                }
-                val version = when (type) {
-                    AddressTypes.BIP44 ->
-                        if (SentinelState.isTestNet()) XPUB.MAGIC_TPUB else XPUB.MAGIC_XPUB
-                    AddressTypes.BIP49 ->
-                        if (SentinelState.isTestNet()) XPUB.MAGIC_UPUB else XPUB.MAGIC_YPUB
-                    else ->
-                        if (SentinelState.isTestNet()) XPUB.MAGIC_VPUB else XPUB.MAGIC_ZPUB
-                }
-                val xpub = XPUB.makeXPUB(
-                    version,
-                    depth.toByte(),
-                    parentFingerprintInt,
-                    lastChild.i,
-                    cryptoHDKey.chainCode,
-                    cryptoHDKey.key
-                )
-                keys.add(
-                    URAccountKey(
-                        xpub = xpub,
-                        label = "Deposit BIP${purpose}",
-                        type = type
-                    )
-                )
-            }
-            // #254: every descriptor is emitted - the old loop returned on
-            // the first one; duplicates collapse loudly, never silently.
-            val deduped = dedupeAccountKeys(keys)
-            return URAccountDecode(deduped.keys, skipped + deduped.skipped)
+            return cryptoAccountKeys(cryptoAccount, SentinelState.isTestNet())
         }
         else if (it.ur.registryType == RegistryType.BYTES) {
             val urBytes = it.ur.decodeFromRegistry()
