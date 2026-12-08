@@ -178,13 +178,30 @@ class FeeUtilOutputTypesTest {
     }
 
     @Test
-    fun `a fee that does not fit in a long is refused, not wrapped to a negative`() {
+    fun `feeSats accepts every signed long and refuses values just outside the range`() {
+        // These assertions run on the JVM, so they cannot prove the API
+        // level; the NewApi lint guard in CI is that proof. longValueExact
+        // used to enforce the range, but that method is API 31 and crashes
+        // on Android 11 and below (#770).
+        assertEquals(0L, FeeUtil.feeSats(BigInteger.ZERO))
+        assertEquals(1L, FeeUtil.feeSats(BigInteger.ONE))
+        assertEquals(-1L, FeeUtil.feeSats(BigInteger.ONE.negate()))
+        assertEquals(172L, FeeUtil.feeSats(BigInteger.valueOf(172L)))
+        assertEquals(Long.MAX_VALUE, FeeUtil.feeSats(BigInteger.valueOf(Long.MAX_VALUE)))
+        assertEquals(Long.MIN_VALUE, FeeUtil.feeSats(BigInteger.valueOf(Long.MIN_VALUE)))
+
+        // 2^63 and -(2^63)-1 are the first values that do not fit a signed long.
+        val twoTo63 = BigInteger.ONE.shiftLeft(63)
+        assertThrows(ArithmeticException::class.java) { FeeUtil.feeSats(twoTo63) }
+        assertThrows(ArithmeticException::class.java) {
+            FeeUtil.feeSats(twoTo63.negate().subtract(BigInteger.ONE))
+        }
+
         // 100_000 vB at Long.MAX_VALUE sat/kvB is a 70-bit value.
         // longValue() would wrap to a negative; feeSats throws instead.
         val huge = fees.calculateFee(100_000, BigInteger.valueOf(Long.MAX_VALUE))
         assertTrue(huge.bitLength() > 63)
         assertThrows(ArithmeticException::class.java) { FeeUtil.feeSats(huge) }
-        assertEquals(172L, FeeUtil.feeSats(BigInteger.valueOf(172L)))
     }
 
     private fun fee(size: Int, perKb: Long): Long =

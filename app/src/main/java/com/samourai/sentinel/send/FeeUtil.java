@@ -202,9 +202,14 @@ public class FeeUtil extends com.samourai.wallet.util.FeeUtil {
     /**
      * #722: a fee in sats that must fit in a signed long. Overflow throws
      * rather than wrapping to a negative, which BigInteger.longValue() does.
+     * Uses bitLength and longValue instead of longValueExact, which is API 31
+     * and crashes on Android 11 and below (#770).
      */
     public static long feeSats(final BigInteger fee) {
-        return fee.longValueExact();
+        if (fee.bitLength() >= 64) {
+            throw new ArithmeticException("fee out of long range");
+        }
+        return fee.longValue();
     }
 
     public Triple<Integer,Integer,Integer> getOutpointCount(Vector<MyTransactionOutPoint> outpoints) {
