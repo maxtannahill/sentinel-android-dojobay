@@ -53,6 +53,7 @@ import com.samourai.wallet.util.XPUB
 import com.sparrowwallet.hummingbird.URDecoder
 import com.sparrowwallet.hummingbird.registry.CryptoAccount
 import com.sparrowwallet.hummingbird.registry.CryptoKeypath
+import com.sparrowwallet.hummingbird.registry.CryptoOutput
 import com.sparrowwallet.hummingbird.registry.pathcomponent.IndexPathComponent
 import com.sparrowwallet.hummingbird.registry.RegistryType
 import android.os.SystemClock
@@ -134,6 +135,12 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
             // land as one labeled collection with every skip named:
             // no silent drops on the scan door.
             importURAccount(account)
+        }
+
+        liveScan().setOnDescriptorScanListener { result ->
+            // #617: Sparrow's Show QR (ur:crypto-output) lands on the same
+            // confirm screen as a pasted descriptor.
+            showDescriptorImport(result)
         }
 
         liveType().setOnSelectListener {
@@ -578,7 +585,9 @@ internal data class URAccountKey(
  */
 internal data class URAccountDecode(
     val keys: List<URAccountKey>,
-    val skipped: List<String>
+    val skipped: List<String>,
+    /** #617: a ur:crypto-output, which goes to the descriptor confirm screen instead. */
+    val descriptor: DescriptorImport? = null
 )
 
 /**
@@ -734,6 +743,9 @@ class ScanPubKeyFragment : Fragment() {
     // #254: multi-key UR payloads hand their whole account here - the
     // single-key contract above stays untouched for single payloads.
     private var onMultiKeyScan: ((URAccountDecode) -> Unit)? = null
+    // #617: Sparrow's Show QR (ur:crypto-output) goes to the descriptor
+    // confirm screen.
+    private var onDescriptorScan: ((DescriptorImport) -> Unit)? = null
     private var urPayloadDecoder: ((URDecoder.Result) -> String?)? = null
     // #71: label import registers this to feed QRPerf. Other callers leave it null.
     private var urTransmissionListener: ((Int, Int, Double) -> Unit)? = null
@@ -756,6 +768,10 @@ class ScanPubKeyFragment : Fragment() {
 
     internal fun setOnMultiKeyScanListener(callback: (URAccountDecode) -> Unit) {
         this.onMultiKeyScan = callback
+    }
+
+    internal fun setOnDescriptorScanListener(callback: (DescriptorImport) -> Unit) {
+        this.onDescriptorScan = callback
     }
 
     fun setURPayloadDecoder(decoder: (URDecoder.Result) -> String?) {
@@ -896,7 +912,26 @@ class ScanPubKeyFragment : Fragment() {
                         // labels sheet rides its own decoder and never
                         // reaches this arm.
                         val account = getXpubFromUR(it)
+                        val descriptor = account.descriptor
+                        val descriptorSink = onDescriptorScan
                         when {
+                            descriptor != null && descriptorSink != null -> {
+                                // The camera stops behind the confirm
+                                // screen; the sheet resumes it on cancel.
+                                if (admitThroughGate("ur-output-" + descriptor.hashCode())) {
+                                    stopScanner()
+                                    descriptorSink(descriptor)
+                                }
+                            }
+                            descriptor != null -> {
+                                if (admitThroughGate("ur-error-public-key")) {
+                                    MaterialAlertDialogBuilder(requireContext())
+                                        .setTitle("Error decoding public key")
+                                        .setPositiveButton("Ok") { dialog, which ->
+                                            dialog.dismiss()
+                                        }.show()
+                                }
+                            }
                             account.keys.size == 1 && account.skipped.isEmpty() ->
                                 dispatch(account.keys.first().xpub)
                             account.keys.isEmpty() && account.skipped.isEmpty() -> {
@@ -976,6 +1011,16 @@ class ScanPubKeyFragment : Fragment() {
             val cryptoAccount = it.ur.decodeFromRegistry() as CryptoAccount
             fingerprintHex = Hex.toHexString(cryptoAccount.masterFingerprint).lowercase()
             return cryptoAccountKeys(cryptoAccount, SentinelState.isTestNet())
+        }
+        else if (it.ur.registryType == RegistryType.CRYPTO_OUTPUT) {
+            // #617: Sparrow's Show QR. The key, its script and its origin
+            // map to one account; no checksum in UR (CBOR has its own).
+            val output = it.ur.decodeFromRegistry() as CryptoOutput
+            return URAccountDecode(
+                emptyList(),
+                emptyList(),
+                descriptor = DescriptorImportParser.fromCryptoOutput(output, SentinelState.isTestNet())
+            )
         }
         else if (it.ur.registryType == RegistryType.BYTES) {
             val urBytes = it.ur.decodeFromRegistry()

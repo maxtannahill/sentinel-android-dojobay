@@ -19,8 +19,12 @@ import com.samourai.sentinel.test.LiveActivities
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.fragments.AddNewPubKeyBottomSheet
 import com.samourai.sentinel.ui.utils.PrefsUtil
+import com.samourai.sentinel.util.DescriptorImport
+import com.samourai.sentinel.util.DescriptorImportParser
 import com.samourai.sentinel.util.SparrowDescriptorFixtures as F
 import com.samourai.wallet.util.XPUB
+import com.sparrowwallet.hummingbird.URDecoder
+import com.sparrowwallet.hummingbird.registry.CryptoOutput
 import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.joinAll
@@ -199,6 +203,42 @@ class DescriptorImportConfirmFirstTest {
         assertEquals(listOf("zpub-1", "zpub-2"), editor(activity).getPubKeys().value!!.map { it.pubKey })
         assertEquals(0, editor(activity).pendingImportCount())
         assertEquals(emptyList<Hit>(), seen.toList())
+    }
+
+    @Test
+    fun `Sparrow's Show QR takes the same confirm-first route`() {
+        val id = storedCollection()
+        val activity = open(id)
+        val sheet = openSheet(activity)
+        val decoder = URDecoder()
+        decoder.receivePart(F.BIP49_SHOW_QR_UR)
+        val output = decoder.result.ur.decodeFromRegistry() as CryptoOutput
+
+        AddNewPubKeyBottomSheet::class.java
+            .getDeclaredMethod("showDescriptorImport", DescriptorImport::class.java)
+            .apply { isAccessible = true }
+            .invoke(sheet, DescriptorImportParser.fromCryptoOutput(output, true))
+        ShadowLooper.idleMainLooper()
+        settle()
+        assertEquals(emptyList<Hit>(), seen.toList())
+        latestDialog().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        ShadowLooper.idleMainLooper()
+        settle()
+
+        val added = editor(activity).getPubKeys().value!!.last()
+        assertTrue(added.pubKey.startsWith("upub"))
+        assertEquals(AddressTypes.BIP49, added.type)
+        assertEquals(F.MASTER_FINGERPRINT, added.fingerPrint)
+        assertEquals(1, editor(activity).pendingImportCount())
+        assertEquals(emptyList<Hit>(), seen.toList())
+
+        dismissDialogs()
+        assertTrue(tapSave(activity))
+        awaitRegistrations(activity)
+        settle()
+        val posts = xpubPosts()
+        assertEquals(1, posts.size)
+        assertTrue(posts[0].body, posts[0].body.contains("segwit=BIP49"))
     }
 
     @Test
