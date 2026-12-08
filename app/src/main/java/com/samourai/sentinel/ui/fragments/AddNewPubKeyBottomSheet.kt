@@ -47,6 +47,7 @@ import com.samourai.wallet.util.PrivKeyReader
 import com.samourai.wallet.util.XPUB
 import com.sparrowwallet.hummingbird.URDecoder
 import com.sparrowwallet.hummingbird.registry.CryptoAccount
+import com.sparrowwallet.hummingbird.registry.CryptoKeypath
 import com.sparrowwallet.hummingbird.registry.pathcomponent.IndexPathComponent
 import com.sparrowwallet.hummingbird.registry.RegistryType
 import android.os.SystemClock
@@ -500,20 +501,22 @@ internal fun cryptoAccountKeys(cryptoAccount: CryptoAccount, testnet: Boolean): 
         val cryptoHDKey = outputDescriptor.hdKey
         var lastChild = ChildNumber.ZERO
         var depth = 1
-        var parentFingerprint = ByteArray(4)
-        if (cryptoHDKey.origin != null) {
-            if (cryptoHDKey.origin.components.isNotEmpty()) {
-                val lastComponent =
-                    cryptoHDKey.origin.components[cryptoHDKey.origin.components.size - 1]
-                if (lastComponent is IndexPathComponent) {
-                    lastChild = ChildNumber(lastComponent.index, lastComponent.isHardened)
-                }
-                depth = cryptoHDKey.origin.depth
+        val origin: CryptoKeypath? = cryptoHDKey.origin
+        if (origin != null && origin.components.isNotEmpty()) {
+            val lastComponent = origin.components[origin.components.size - 1]
+            if (lastComponent is IndexPathComponent) {
+                lastChild = ChildNumber(lastComponent.index, lastComponent.isHardened)
             }
-            if (cryptoHDKey.origin.sourceFingerprint != null) {
-                parentFingerprint = cryptoHDKey.parentFingerprint
-            }
+            // The depth is optional in a key path (BCR-2020-007). The
+            // hummingbird test vectors leave it out, and unboxing it threw.
+            depth = origin.depth ?: origin.components.size
         }
+        // The parent fingerprint belongs to the key itself, not to the
+        // origin. It used to be read only when the origin also named a
+        // source fingerprint, so a key without one was rebuilt with zeros:
+        // a different string from the signer's xpub, which the duplicate
+        // check then failed to match. A missing one stays zeros.
+        val parentFingerprint = cryptoHDKey.parentFingerprint?.takeIf { it.size == 4 } ?: ByteArray(4)
         val parentFingerprintInt = ByteBuffer.wrap(parentFingerprint).int
 
         // #254: purpose parsed guarded - the old bare
