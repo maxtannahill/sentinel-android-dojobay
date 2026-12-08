@@ -6,6 +6,7 @@ import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * #612: the Send amount as whole sats, parsed from and formatted to the
@@ -90,7 +91,11 @@ internal object SatsAmount {
      *    3 or 4 digits;
      *  - the leading group has 1 to 3 digits;
      *  - a group between them has 3 digits, or 2 digits when [locale] groups
-     *    Indian-style (en-IN 12,34,567).
+     *    Indian-style (en-IN 12,34,567);
+     *  - a group between them may also have 4 digits when the grouping
+     *    separator appears two or more times and the last group has 3
+     *    digits, which is one digit inserted mid-number (de-DE
+     *    "1.2834.567").
      * So "1.234" and "1.234.567,89" in de-DE parse, while "10.50", "1.0.5",
      * a leading ".500" and a trailing "1." in de-DE are refused.
      *
@@ -165,9 +170,15 @@ internal object SatsAmount {
             // "1.2345" before it regroups to "12.345". One key adds at most
             // one digit, so 5 or more is a paste and is refused.
             if (integerGroups.last().length !in 3..4) return null
-            val middleGroupLengths = if (usesIndianGrouping(locale)) 2..3 else 3..3
+            val minMiddleGroup = if (usesIndianGrouping(locale)) 2 else 3
+            // A grouping separator that appears twice or more cannot be a
+            // decimal separator, so when the last group is a normal 3 digits,
+            // a middle group of 4 is one digit inserted mid-number (de-DE
+            // "1.2834.567") and is read as typed, then regrouped.
+            val maxMiddleGroup =
+                if (integerGroups.size >= 3 && integerGroups.last().length == 3) 4 else 3
             for (i in 1 until integerGroups.size - 1) {
-                if (integerGroups[i].length !in middleGroupLengths) return null
+                if (integerGroups[i].length !in minMiddleGroup..maxMiddleGroup) return null
             }
         }
 
@@ -192,11 +203,28 @@ internal object SatsAmount {
      * 1234567890 shows it ("1,23,45,67,890"). The desktop JDK's java.text,
      * which the JVM unit tests run on, only groups in 3s, so a list of the
      * locales CLDR marks as Indian-style is checked as well.
+     *
+     * The result is cached per locale, so the formatter is built once per
+     * locale rather than on every keystroke.
      */
-    private fun usesIndianGrouping(locale: Locale): Boolean {
+    private fun usesIndianGrouping(locale: Locale): Boolean =
+        indianGroupingByLocale.computeIfAbsent(locale) {
+            showsIndianGrouping(NumberFormat.getIntegerInstance(it).format(1_234_567_890L)) ||
+                isKnownIndianGroupingLocale(it)
+        }
+
+    private val indianGroupingByLocale = ConcurrentHashMap<Locale, Boolean>()
+
+    /**
+     * True when [shown], a locale's own formatting of a 10-digit integer,
+     * shows Indian-style grouping: the last group has 3 digits and an
+     * earlier group has 2 ("1,23,45,67,890"). Western grouping
+     * ("1,234,567,890") and grouping in 2s throughout ("12 34 56 78 90",
+     * Tokelau) are false.
+     */
+    internal fun showsIndianGrouping(shown: String): Boolean {
         val runs = ArrayList<Int>()
         var run = 0
-        val shown = NumberFormat.getIntegerInstance(locale).format(1_234_567_890L)
         var i = 0
         while (i < shown.length) {
             val cp = shown.codePointAt(i)
@@ -209,12 +237,10 @@ internal object SatsAmount {
             }
         }
         if (run > 0) runs.add(run)
-        // Indian-style: the last group has 3 digits and an earlier one has 2.
-        // Tokelau (tok) groups in 2s throughout, so its last group is 2.
-        if (runs.size >= 2 && runs.last() == 3 && (0 until runs.size - 1).any { runs[it] == 2 }) {
-            return true
-        }
+        return runs.size >= 2 && runs.last() == 3 && (0 until runs.size - 1).any { runs[it] == 2 }
+    }
 
+    private fun isKnownIndianGroupingLocale(locale: Locale): Boolean {
         val language = locale.language
         if (language in INDIAN_GROUPING_LANGUAGES) return true
         val script = locale.script

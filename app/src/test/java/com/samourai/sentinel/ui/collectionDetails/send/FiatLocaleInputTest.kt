@@ -1,8 +1,10 @@
 package com.samourai.sentinel.ui.collectionDetails.send
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -189,6 +191,48 @@ class FiatLocaleInputTest {
         assertEquals("1234567", norm(de, "1.234.567"))
         assertEquals("1234567", norm(us, "1,234,567"))
         assertEquals("1234567", norm(inIndia, "12,34,567"))
+    }
+
+    @Test
+    fun aDigitInsertedMidNumberIsReadWhenTheSeparatorRepeats() {
+        // "1.234.567" with an 8 typed into the middle group.
+        assertEquals("12834567", norm(de, "1.2834.567"))
+        assertEquals("12834567", norm(us, "1,2834,567"))
+        assertEquals("12834567", norm(fr, "1\u202F2834\u202F567"))
+        assertEquals("12834567", norm(inIndia, "1,2834,567"))
+        assertEquals("12834567.89", norm(de, "1.2834.567,89"))
+        // Three separators, one 4-digit middle group.
+        assertEquals("12345890123", norm(de, "1.234.5890.123"))
+    }
+
+    @Test
+    fun aFourDigitMiddleGroupNeedsARepeatedSeparatorAndAThreeDigitLastGroup() {
+        // One separator: the group after it is the last group, unchanged.
+        assertEquals("12345", norm(de, "1.2345"))
+        assertNull(norm(de, "1.23456"))
+        assertNull(norm(de, "10.50"))
+        // Repeated separator, but the last group is not 3 digits.
+        assertNull(norm(de, "1.2834.5678"))
+        assertNull(norm(de, "1.2834.56"))
+        // A middle group of 5 is more than one inserted keystroke.
+        assertNull(norm(de, "1.28345.567"))
+        assertNull(norm(us, "1,28345,567"))
+        // Leading group still 1 to 3 digits.
+        assertNull(norm(de, "1234.5678.901"))
+    }
+
+    @Test
+    fun formattedOutputShowsIndianGroupingOnlyForLakhStyleGroups() {
+        assertTrue(SatsAmount.showsIndianGrouping("1,23,45,67,890"))
+        assertTrue(SatsAmount.showsIndianGrouping("\u0967,\u0968\u0969,\u096A\u096B,\u096C\u096D,\u096E\u096F\u0966"))
+        assertTrue(SatsAmount.showsIndianGrouping("12,34,56,789"))
+        assertFalse(SatsAmount.showsIndianGrouping("1,234,567,890"))
+        assertFalse(SatsAmount.showsIndianGrouping("1.234.567.890"))
+        assertFalse(SatsAmount.showsIndianGrouping("1\u202F234\u202F567\u202F890"))
+        // Tokelau groups in 2s throughout, so the last group is 2.
+        assertFalse(SatsAmount.showsIndianGrouping("12\u00A034\u00A056\u00A078\u00A090"))
+        assertFalse(SatsAmount.showsIndianGrouping("1234567890"))
+        assertFalse(SatsAmount.showsIndianGrouping(""))
     }
 
     @Test
