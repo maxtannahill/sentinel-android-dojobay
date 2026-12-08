@@ -47,6 +47,7 @@ import com.samourai.sentinel.util.apiScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -84,6 +85,10 @@ class CollectionEditActivity : SentinelActivity() {
         setContentView(view)
         setSupportActionBar(binding.toolbarCollectionDetails)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
+
+        // A key added on this screen is registered with the Dojo only after
+        // the collection is written, which is the user's confirmation.
+        viewModel.importSink = { registerWithDojo(it) }
 
         // #500: take the handoff only on the first admission. The
         // ViewModel survives an in-process recreation and already holds
@@ -209,7 +214,7 @@ class CollectionEditActivity : SentinelActivity() {
                     // #93: copy BEFORE the add - the old handoff mutated the
                     // findById-live list in place on the way into the VM.
                     viewModel.setPubKeys(ArrayList(model.pubs).apply { add(newPubKey!!) })
-                    importWalletIfSegwit(newPubKey)
+                    viewModel.queueImport(newPubKey!!)
                 } else {
                     viewModel.setPubKeys(model.pubs)
                     if (model.pubs.isNotEmpty()) {
@@ -229,52 +234,41 @@ class CollectionEditActivity : SentinelActivity() {
                 val newPubKey = PubKeyRequests.take(intent.extras?.getString(EXTRA_PUBKEY_TOKEN))?.pubKeyModel
                 if (newPubKey != null) {
                     edit(newPubKey, 0)
-                    needCollectionRefresh = true
                     viewModel.setPubKeys(arrayListOf(newPubKey))
-                    importWalletIfSegwit(newPubKey)
+                    viewModel.queueImport(newPubKey)
                 }
             }
         }
 
-    }
-
-    private fun importWalletIfSegwit(newPubKey: PubKeyModel?) {
-        val apiService: ApiService by inject(ApiService::class.java)
-
-        if (newPubKey != null) {
-            viewModel.recordImportRequest()
-            if (newPubKey.type == AddressTypes.ADDRESS) {
-                apiScope.launch {
-                    try {
-                        apiService.importAddress(newPubKey.pubKey)
-                    } catch (e: ApiService.ApiNotConfigured) {
-                        notifyEndpointLost()
-                    }
-                }
-            }
-            else if (newPubKey.type == AddressTypes.BIP84 || newPubKey.type == AddressTypes.BIP49) {
-                apiScope.launch {
-                    try {
-                        apiService.importXpub(newPubKey.pubKey, newPubKey.type!!.name)
-                    } catch (e: ApiService.ApiNotConfigured) {
-                        notifyEndpointLost()
-                    }
-                }
-            }
-            else {
-                apiScope.launch {
-                    try {
-                        apiService.importXpub(newPubKey.pubKey, "44")
-                    } catch (e: ApiService.ApiNotConfigured) {
-                        notifyEndpointLost()
-                    }
-                }
-            }
-        }
     }
 
     /**
-     * #125: the three launches above run on apiScope, which has no
+     * Sends a key to the paired Dojo. Called only through the view model's
+     * sink, after the collection that holds the key has been written, so
+     * opening this screen, adding a key to the draft or backing out never
+     * reaches the Dojo.
+     */
+    private fun registerWithDojo(newPubKey: PubKeyModel) {
+        val apiService: ApiService by inject(ApiService::class.java)
+
+        needCollectionRefresh = true
+        val job = apiScope.launch {
+            try {
+                when (newPubKey.type) {
+                    AddressTypes.ADDRESS -> apiService.importAddress(newPubKey.pubKey)
+                    AddressTypes.BIP84, AddressTypes.BIP49 ->
+                        apiService.importXpub(newPubKey.pubKey, newPubKey.type!!.name)
+                    else -> apiService.importXpub(newPubKey.pubKey, "44")
+                }
+            } catch (e: ApiService.ApiNotConfigured) {
+                notifyEndpointLost()
+            }
+        }
+        viewModel.trackRegistration(job)
+    }
+
+    /**
+     * #125: the launch above runs on apiScope, which has no
      * CoroutineExceptionHandler (Scopes.kt:12), and ApiNotConfigured extends Throwable
      * (:364), so catch(Exception) could never intercept it - adding an xpub on an
      * unpaired install killed the process. Degrade to a Snackbar on Main, the channel
@@ -283,6 +277,16 @@ class CollectionEditActivity : SentinelActivity() {
     private suspend fun notifyEndpointLost() {
         Timber.e("Xpub import aborted: no API endpoint configured")
         withContext(Dispatchers.Main) {
+            if (isFinishing || isDestroyed) {
+                // Saving closes this screen, so there is no view left to
+                // carry the message.
+                Toast.makeText(
+                    applicationContext,
+                    "No API endpoint configured - pairing is required to import",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@withContext
+            }
             showFloatingSnackBar(
                 binding.collectionDetailsRootLayout,
                 text = "No API endpoint configured - pairing is required to import",
@@ -495,9 +499,13 @@ class CollectionEditActivity : SentinelActivity() {
     }
 
     override fun onDestroy() {
+        viewModel.importSink = null
         if (needCollectionRefresh) {
+            // The refresh follows the registrations it depends on.
+            val registrations = viewModel.registrationsInFlight()
             viewModel.getCollection().value?.id?.let {
                 apiScope.launch {
+                    registrations.joinAll()
                     transactionsRepository.fetchFromServer(it)
                 }
             }
@@ -517,11 +525,10 @@ class CollectionEditActivity : SentinelActivity() {
                     //Add all existing public keys
                     viewModel.getPubKeys().value?.let { it1 -> items.addAll(it1) }
                     items.add(it)
-                    needCollectionRefresh = true
                     pubKeyAdapter.setEditingPubKey(it.pubKey)
                     viewModel.setPubKeys(items)
                     edit(it, items.size-1)
-                    importWalletIfSegwit(items.last())
+                    viewModel.queueImport(items.last())
                 }
 
             }

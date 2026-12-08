@@ -8,6 +8,7 @@ import com.samourai.sentinel.data.PubKeyModel
 import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.data.repository.TransactionsRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import org.koin.java.KoinJavaComponent
 import org.koin.java.KoinJavaComponent.inject
@@ -34,9 +35,25 @@ class CollectionEditViewModel : ViewModel() {
      */
     private var nameDraft: String? = null
 
-    /** Handoff imports requested by this editor. Recreation must not add more. */
+    /** Handoff imports released to the Dojo by this editor. Recreation must not add more. */
     internal var importsRequested: Int = 0
         private set
+
+    /**
+     * Keys added on this screen that the Dojo has not been told about,
+     * by public key. A key waits here until it is written to the
+     * collection, because only then has the user confirmed it. Leaving
+     * without saving drops the list and nothing goes to the Dojo.
+     */
+    private val pendingImports = LinkedHashMap<String, PubKeyModel>()
+
+    /**
+     * Where a confirmed key is registered. The screen sets it while it
+     * is showing. With no sink a confirmed key stays queued.
+     */
+    internal var importSink: ((PubKeyModel) -> Unit)? = null
+
+    private val registrations = java.util.concurrent.CopyOnWriteArrayList<Job>()
 
     private fun addNew(pubKeyCollection: PubKeyCollection) {
         repository.addNew(pubKeyCollection)
@@ -86,7 +103,24 @@ class CollectionEditViewModel : ViewModel() {
             // before this runs.
             message.postValue("Collection Updated")
         }
+        releaseConfirmedImports(keys)
         return true
+    }
+
+    /**
+     * Hands every queued key that the write just stored to the sink, once.
+     * A key that is not in the stored list stays queued.
+     */
+    private fun releaseConfirmedImports(stored: List<PubKeyModel>) {
+        val sink = importSink ?: return
+        if (pendingImports.isEmpty()) return
+        val storedKeys = stored.mapTo(HashSet()) { it.pubKey }
+        val confirmed = pendingImports.values.filter { it.pubKey in storedKeys }
+        confirmed.forEach { key ->
+            pendingImports.remove(key.pubKey)
+            importsRequested += 1
+            sink(key)
+        }
     }
 
     internal fun isEditorAdmitted(): Boolean = editorAdmitted
@@ -101,9 +135,19 @@ class CollectionEditViewModel : ViewModel() {
 
     internal fun nameDraft(): String? = nameDraft
 
-    internal fun recordImportRequest() {
-        importsRequested += 1
+    /** Queues a key for the Dojo. Nothing is sent until the key is stored. */
+    internal fun queueImport(key: PubKeyModel) {
+        pendingImports[key.pubKey] = key
     }
+
+    internal fun pendingImportCount(): Int = pendingImports.size
+
+    internal fun trackRegistration(job: Job) {
+        registrations.removeAll { it.isCompleted }
+        registrations.add(job)
+    }
+
+    internal fun registrationsInFlight(): List<Job> = registrations.toList()
 
 
     fun setCollection(pubKeyCollection: PubKeyCollection) {
@@ -130,7 +174,7 @@ class CollectionEditViewModel : ViewModel() {
 
     fun removePubKey(it: Int) {
         val keys = pubKeys.value
-        keys?.removeAt(it)
+        keys?.removeAt(it)?.let { removed -> pendingImports.remove(removed.pubKey) }
         pubKeys.postValue(keys)
         this.save()
     }
