@@ -26,7 +26,7 @@ class FiatLocaleInputTest {
 
     private fun symbols(locale: Locale) = DecimalFormatSymbols.getInstance(locale)
     private fun format(locale: Locale) = NumberFormat.getNumberInstance(locale)
-    private fun norm(locale: Locale, text: String) = SatsAmount.normalizeFiat(text, symbols(locale))
+    private fun norm(locale: Locale, text: String) = SatsAmount.normalizeFiat(text, symbols(locale), locale)
 
     /** What the field does on each key press: read the text, show it formatted. */
     private fun type(locale: Locale, keys: String): String {
@@ -138,6 +138,12 @@ class FiatLocaleInputTest {
         assertNull(norm(de, "1."))
         assertNull(norm(us, "1,"))
         assertNull(norm(fr, "1\u202F"))
+        // A last group of 5 or more cannot come from one key after the live
+        // formatter regrouped the field, so a pasted "1.23456" is refused.
+        assertNull(norm(de, "1.23456"))
+        assertNull(norm(us, "1,23456"))
+        assertNull(norm(fr, "1\u202F23456"))
+        assertNull(norm(de, "1.234567,89"))
         // Doubled, too long a leading group, and grouping after the decimal.
         assertNull(norm(de, "1..234"))
         assertNull(norm(de, "1234.567"))
@@ -168,6 +174,21 @@ class FiatLocaleInputTest {
         // The last group still has to be 3 digits.
         assertNull(norm(inIndia, "12,34,56"))
         assertNull(norm(inIndia, "1,2,345"))
+    }
+
+    @Test
+    fun twoDigitMiddleGroupsAreOnlyAcceptedInIndianStyleLocales() {
+        // de-DE and en-US group in 3s, so a 2-digit middle group is refused.
+        assertNull(norm(de, "1.23.456"))
+        assertNull(norm(us, "1,23,456"))
+        assertNull(norm(fr, "1\u202F23\u202F456"))
+        assertNull(norm(ch, "1\u201923\u2019456"))
+        // en-IN groups as 1,23,456.
+        assertEquals("123456", norm(inIndia, "1,23,456"))
+        // Groups of 3 stay valid everywhere.
+        assertEquals("1234567", norm(de, "1.234.567"))
+        assertEquals("1234567", norm(us, "1,234,567"))
+        assertEquals("1234567", norm(inIndia, "12,34,567"))
     }
 
     @Test

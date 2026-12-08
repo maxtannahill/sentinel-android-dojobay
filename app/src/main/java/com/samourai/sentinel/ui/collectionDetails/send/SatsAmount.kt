@@ -5,6 +5,7 @@ import java.math.RoundingMode
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.NumberFormat
+import java.util.Locale
 
 /**
  * #612: the Send amount as whole sats, parsed from and formatted to the
@@ -86,24 +87,30 @@ internal object SatsAmount {
      * read as 1050. With grouping present in the integer part:
      *  - every grouping separator comes before the decimal separator;
      *  - the last group, just before the decimal separator or the end, has
-     *    at least 3 digits;
+     *    3 or 4 digits;
      *  - the leading group has 1 to 3 digits;
-     *  - a group between them has 2 or 3 digits, since Indian-style locales
-     *    such as en-IN group as 12,34,567.
+     *  - a group between them has 3 digits, or 2 digits when [locale] groups
+     *    Indian-style (en-IN 12,34,567).
      * So "1.234" and "1.234.567,89" in de-DE parse, while "10.50", "1.0.5",
      * a leading ".500" and a trailing "1." in de-DE are refused.
      *
-     * The last group may be longer than 3. The live formatter groups the
-     * field after every key, so the next digit typed after it shows "1.234"
-     * arrives as "1.2345", which is then regrouped to "12.345". In a locale
-     * that groups with '.', '.' is not its decimal separator, so this cannot
-     * be a decimal misreading.
+     * The last group may be 4 digits, not only 3. The live formatter groups
+     * the field after every key, so the next digit typed after it shows
+     * "1.234" arrives as "1.2345", which is then regrouped to "12.345". A
+     * pasted "1.23456" (last group 5) is refused.
+     *
+     * [locale] is the locale [symbols] came from. It defaults to the format
+     * locale, which is what NumberFormat.getNumberInstance() uses.
      *
      * Null when the text is over [MAX_INPUT_LENGTH], breaks the grouping
      * rule, or is anything but digits and one decimal separator. Text with
      * no digits and no decimal separator (blank, or only grouping) gives "".
      */
-    fun normalizeFiat(text: String, symbols: DecimalFormatSymbols): String? {
+    fun normalizeFiat(
+        text: String,
+        symbols: DecimalFormatSymbols,
+        locale: Locale = Locale.getDefault(Locale.Category.FORMAT),
+    ): String? {
         if (text.length > MAX_INPUT_LENGTH) return null
         val decimal = symbols.decimalSeparator
         val grouping = symbols.groupingSeparator
@@ -153,18 +160,74 @@ internal object SatsAmount {
         if (sawGrouping) {
             if (integerGroups.any { it.isEmpty() }) return null
             if (integerGroups.first().length !in 1..3) return null
-            // At least 3, not exactly 3: the live formatter groups the field
+            // 3 or 4, not exactly 3: the live formatter groups the field
             // after each key, so typing 5 after it shows "1.234" gives
-            // "1.2345" before it regroups to "12.345".
-            if (integerGroups.last().length < 3) return null
+            // "1.2345" before it regroups to "12.345". One key adds at most
+            // one digit, so 5 or more is a paste and is refused.
+            if (integerGroups.last().length !in 3..4) return null
+            val middleGroupLengths = if (usesIndianGrouping(locale)) 2..3 else 3..3
             for (i in 1 until integerGroups.size - 1) {
-                if (integerGroups[i].length !in 2..3) return null
+                if (integerGroups[i].length !in middleGroupLengths) return null
             }
         }
 
         val whole = integerGroups.joinToString("") { it.toString() }
         val plain = if (seenDecimal) "$whole.$fraction" else whole
         return if (PLAIN_DECIMAL.matches(plain)) plain else null
+    }
+
+    /**
+     * Languages whose locales group Indian-style (3, then 2s: 12,34,567) in
+     * the CLDR data Android's ICU uses, whatever the script or region.
+     */
+    private val INDIAN_GROUPING_LANGUAGES = setOf(
+        "as", "bn", "brx", "ccp", "dz", "gu", "hi", "kxv", "ml", "mr", "ne", "or", "sa", "te", "xnr",
+    )
+
+    /**
+     * True when [locale] groups Indian-style, so 2-digit middle groups such
+     * as "1,23,456" are valid there.
+     *
+     * On Android, java.text is ICU, and the locale's own integer format of
+     * 1234567890 shows it ("1,23,45,67,890"). The desktop JDK's java.text,
+     * which the JVM unit tests run on, only groups in 3s, so a list of the
+     * locales CLDR marks as Indian-style is checked as well.
+     */
+    private fun usesIndianGrouping(locale: Locale): Boolean {
+        val runs = ArrayList<Int>()
+        var run = 0
+        val shown = NumberFormat.getIntegerInstance(locale).format(1_234_567_890L)
+        var i = 0
+        while (i < shown.length) {
+            val cp = shown.codePointAt(i)
+            i += Character.charCount(cp)
+            if (Character.digit(cp, 10) >= 0) {
+                run++
+            } else if (run > 0) {
+                runs.add(run)
+                run = 0
+            }
+        }
+        if (run > 0) runs.add(run)
+        // Indian-style: the last group has 3 digits and an earlier one has 2.
+        // Tokelau (tok) groups in 2s throughout, so its last group is 2.
+        if (runs.size >= 2 && runs.last() == 3 && (0 until runs.size - 1).any { runs[it] == 2 }) {
+            return true
+        }
+
+        val language = locale.language
+        if (language in INDIAN_GROUPING_LANGUAGES) return true
+        val script = locale.script
+        val country = locale.country
+        return when (language) {
+            "en" -> country == "IN"
+            // Punjabi groups Indian-style in Gurmukhi, not in Arabic script
+            // (pa-PK, pa-Arab).
+            "pa" -> script != "Arab" && !(script.isEmpty() && country == "PK")
+            // Tamil groups Indian-style except in Singapore and Malaysia.
+            "ta" -> country != "SG" && country != "MY"
+            else -> false
+        }
     }
 
     /**
