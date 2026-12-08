@@ -217,9 +217,7 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
         if (account.keys.isNotEmpty()) {
             dialog.setPositiveButton("Import") { d, _ ->
                 d.dismiss()
-                val collection = PubKeyCollection()
-                collection.collectionLabel = "UR Import"
-                collection.pubs = ArrayList(account.keys.map { key ->
+                importAsCollection("UR Import", account.keys.map { key ->
                     PubKeyModel(
                         pubKey = key.xpub,
                         label = key.label,
@@ -227,29 +225,41 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
                         fingerPrint = liveScan().getFingerprint()
                     )
                 })
-                lifecycleScope.launch(Dispatchers.Main) {
-                    try {
-                        ExportImportUtil().startImportCollections(
-                            arrayListOf(collection),
-                            false
-                        )
-                        Toast.makeText(
-                            context,
-                            "Imported ${account.keys.size} keys",
-                            Toast.LENGTH_LONG
-                        ).show()
-                        this@AddNewPubKeyBottomSheet.dismiss()
-                    } catch (e: Exception) {
-                        Toast.makeText(
-                            context,
-                            "Import failed: ${e.message}",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                }
             }
         }
         dialog.show()
+    }
+
+    /**
+     * #254: a confirmed multi-key payload becomes one collection, merged
+     * like the backup door's arms. Nothing is posted to the Dojo here:
+     * it first sees these keys when the next sync asks for the stored
+     * collections.
+     */
+    private fun importAsCollection(label: String, keys: List<PubKeyModel>) {
+        val collection = PubKeyCollection()
+        collection.collectionLabel = label
+        collection.pubs = ArrayList(keys)
+        lifecycleScope.launch(Dispatchers.Main) {
+            try {
+                ExportImportUtil().startImportCollections(
+                    arrayListOf(collection),
+                    false
+                )
+                Toast.makeText(
+                    context,
+                    "Imported ${keys.size} keys",
+                    Toast.LENGTH_LONG
+                ).show()
+                this@AddNewPubKeyBottomSheet.dismiss()
+            } catch (e: Exception) {
+                Toast.makeText(
+                    context,
+                    "Import failed: ${e.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
     }
 
     private fun validateXPUB(addressTypes: AddressTypes) {
@@ -276,7 +286,16 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
         } else {
             PubKeyModel(pubKey = pubKeyString, balance = 0, account_index = 0, change_index = 1, label = "Untitled", type = AddressTypes.BIP44, fingerPrint = liveScan().getFingerprint())
         }
+        deliverPubKey()
+    }
 
+    /**
+     * Hands [pubKeyModel] on: to the edit screen that opened this sheet,
+     * to the preselected collection's edit screen, or to the collection
+     * picker. Every route ends on the edit screen, which registers the
+     * key with the Dojo only once the collection is saved.
+     */
+    private fun deliverPubKey() {
         if (newPubKeyListener != null) {
             this.newPubKeyListener?.let { it(pubKeyModel) }
             this.dismiss()
