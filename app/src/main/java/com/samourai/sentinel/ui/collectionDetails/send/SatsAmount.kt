@@ -95,7 +95,12 @@ internal object SatsAmount {
      *  - a group between them may also have 4 digits when the grouping
      *    separator appears two or more times and the last group has 3
      *    digits, which is one digit inserted mid-number (de-DE
-     *    "1.2834.567").
+     *    "1.2834.567");
+     *  - every grouping separator is the same kind: all the locale's own
+     *    separator, or all space variants (regular space, no-break space,
+     *    narrow no-break space, thin space), so de-DE "1 234.567" is refused
+     *    instead of being read as 1234567. A locale that groups with a space
+     *    accepts any space variant.
      * So "1.234" and "1.234.567,89" in de-DE parse, while "10.50", "1.0.5",
      * a leading ".500" and a trailing "1." in de-DE are refused.
      *
@@ -129,6 +134,10 @@ internal object SatsAmount {
         val fraction = StringBuilder()
         var seenDecimal = false
         var sawGrouping = false
+        // Which kind of grouping separator was seen: the locale's own, a
+        // space variant, or both (refused below).
+        var sawLocaleGrouping = false
+        var sawSpaceGrouping = false
         for (c in text) {
             when {
                 c == decimal -> {
@@ -141,6 +150,7 @@ internal object SatsAmount {
                     // Grouping after the decimal separator is not grouping.
                     if (seenDecimal) return null
                     sawGrouping = true
+                    if (c == grouping) sawLocaleGrouping = true else sawSpaceGrouping = true
                     integerGroups.add(group)
                     group = StringBuilder()
                 }
@@ -163,6 +173,9 @@ internal object SatsAmount {
         if (!hasDigits && !seenDecimal) return ""
 
         if (sawGrouping) {
+            // Every grouping separator in one input has to be the same kind.
+            // A locale that groups with a space accepts any space variant.
+            if (sawLocaleGrouping && sawSpaceGrouping && grouping !in SPACE_VARIANTS) return null
             if (integerGroups.any { it.isEmpty() }) return null
             if (integerGroups.first().length !in 1..3) return null
             // 3 or 4, not exactly 3: the live formatter groups the field

@@ -236,6 +236,38 @@ class FiatLocaleInputTest {
     }
 
     @Test
+    fun mixedGroupingCharactersInOneAmountAreRefused() {
+        // A space and the locale's own grouping separator in one amount.
+        assertNull(norm(de, "1 234.567"))
+        assertNull(norm(de, "1 2345.678"))
+        assertNull(norm(us, "1 234,567"))
+        assertNull(norm(de, "1.234 567"))
+        assertNull(norm(us, "1,234 567"))
+        assertNull(norm(ch, "1 234\u2019567"))
+        // No-break and narrow no-break spaces mixed with '.', too.
+        assertNull(norm(de, "1\u00A0234.567"))
+        assertNull(norm(de, "1\u202F234.567"))
+    }
+
+    @Test
+    fun oneKindOfGroupingCharacterIsStillAccepted() {
+        // All the locale's own separator.
+        assertEquals("1234567", norm(de, "1.234.567"))
+        assertEquals("1234567", norm(us, "1,234,567"))
+        assertEquals("1234567", norm(ch, "1\u2019234\u2019567"))
+        // All space variants, including mixed space variants in a locale
+        // that groups with a space.
+        val narrow = symbols(fr).groupingSeparator
+        assertEquals("1234567", norm(fr, "1${narrow}234${narrow}567"))
+        assertEquals("1234567", norm(fr, "1 234 567"))
+        assertEquals("1234567", norm(fr, "1\u00A0234\u202F567"))
+        assertEquals("1234567", norm(fr, "1 234\u2009567"))
+        // All spaces in a locale that groups with '.' or ','.
+        assertEquals("1234567", norm(de, "1 234 567"))
+        assertEquals("1234567", norm(us, "1 234 567"))
+    }
+
+    @Test
     fun nonAsciiDigitsAreCountedAsDigitsInGroups() {
         // Arabic-Indic digits: 1.234 and 1.234.567,89 in a dot-grouping, comma-decimal locale.
         assertEquals("1234", norm(de, "\u0661.\u0662\u0663\u0664"))
