@@ -77,6 +77,8 @@
     <string name="please_wait">Please wait...</string>
     <string name="wallet_restored_ko">Error restoring wallet.</string>
 
+    <string name="index_jump_notice" translatable="false">The Dojo reports many more used addresses than this wallet had recorded. Receive and change addresses moved forward to match. If you restore this wallet from seed elsewhere, use a larger address gap.</string>
+
     <string name="address_used_previously">This receive address has been used previously.</string>
 
     <string name="scan">Scan</string>
