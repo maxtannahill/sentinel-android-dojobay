@@ -67,23 +67,44 @@ object HiddenRecents {
         activity.setTaskDescription(neutralTaskDescription(activity, sdkInt))
     }
 
-    @Suppress("DEPRECATION")
     fun neutralTaskDescription(context: Context, sdkInt: Int = Build.VERSION.SDK_INT): ActivityManager.TaskDescription {
         val label = context.getString(R.string.tasks_app_name)
         return when {
-            sdkInt >= Build.VERSION_CODES.TIRAMISU ->
-                ActivityManager.TaskDescription.Builder()
-                    .setLabel(label)
-                    .setIcon(R.drawable.ic_tasks_icon)
-                    .build()
-            sdkInt >= Build.VERSION_CODES.P ->
-                ActivityManager.TaskDescription(label, R.drawable.ic_tasks_icon)
+            sdkInt >= Build.VERSION_CODES.TIRAMISU -> taskDescriptionTiramisu(context, label)
+            sdkInt >= Build.VERSION_CODES.P -> taskDescriptionPie(context, label)
             else -> {
                 val icon = iconBitmap(context)
                 if (icon != null) ActivityManager.TaskDescription(label, icon)
                 else ActivityManager.TaskDescription(label)
             }
         }
+    }
+
+    /**
+     * The API level is chosen by sdkInt, which lint does not treat as the
+     * device level, so each newer call also checks Build.VERSION.SDK_INT,
+     * which lint does see. In the app sdkInt is Build.VERSION.SDK_INT, so
+     * the extra check changes nothing there; only a caller that passes a
+     * higher sdkInt than the device takes the older path.
+     */
+    private fun taskDescriptionTiramisu(context: Context, label: String): ActivityManager.TaskDescription {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return ActivityManager.TaskDescription.Builder()
+                .setLabel(label)
+                .setIcon(R.drawable.ic_tasks_icon)
+                .build()
+        }
+        return taskDescriptionPie(context, label)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun taskDescriptionPie(context: Context, label: String): ActivityManager.TaskDescription {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return ActivityManager.TaskDescription(label, R.drawable.ic_tasks_icon)
+        }
+        val icon = iconBitmap(context)
+        return if (icon != null) ActivityManager.TaskDescription(label, icon)
+        else ActivityManager.TaskDescription(label)
     }
 
     /** Before API 28 the task icon has to be a bitmap. */
