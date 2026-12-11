@@ -219,7 +219,7 @@ class CollectionEditSaveTest {
         ShadowLooper.idleMainLooper()
         val activity = controller.get()
         assertNull(PubKeyRequests.take(token))
-        assertEquals(1, editor(activity).importsRequested)
+        assertEquals(1, editor(activity).pendingImportCount())
         dismissSheets(activity)
         activity.findViewById<EditText>(R.id.collectionEdiText).setText("Fresh wallet")
         PubKeyRequests.putAt(token, key)
@@ -230,13 +230,15 @@ class CollectionEditSaveTest {
         assertEquals("Fresh wallet", again.findViewById<EditText>(R.id.collectionEdiText).text.toString())
         assertEquals(listOf("zpub-fresh"), editor(again).getPubKeys().value!!.map { it.pubKey })
         assertTrue(PubKeyRequests.contains(token))
-        assertEquals(1, editor(again).importsRequested)
+        assertEquals(1, editor(again).pendingImportCount())
         assertEquals(0, repository.collectionsSnapshot().size)
 
         assertTrue(tapSave(again))
         ShadowLooper.idleMainLooper()
         assertTrue(again.isFinishing)
         assertEquals(Activity.RESULT_OK, shadowOf(again).resultCode)
+        assertEquals(1, editor(again).importsRequested)
+        assertEquals(0, editor(again).pendingImportCount())
         val stored = repository.collectionsSnapshot()
         assertEquals(1, stored.size)
         assertEquals("Fresh wallet", stored[0].collectionLabel)
@@ -255,7 +257,7 @@ class CollectionEditSaveTest {
         ShadowLooper.idleMainLooper()
         val activity = controller.get()
         assertNull(PubKeyRequests.take(token))
-        assertEquals(1, editor(activity).importsRequested)
+        assertEquals(1, editor(activity).pendingImportCount())
         activity.findViewById<EditText>(R.id.collectionEdiText).setText("Cold storage renamed")
         PubKeyRequests.putAt(token, key)
 
@@ -271,7 +273,7 @@ class CollectionEditSaveTest {
             editor(again).getPubKeys().value!!.map { it.pubKey }
         )
         assertTrue(PubKeyRequests.contains(token))
-        assertEquals(1, editor(again).importsRequested)
+        assertEquals(1, editor(again).pendingImportCount())
         assertEquals("Cold storage", repository.findById(id)!!.collectionLabel)
         assertEquals(listOf("zpub-1", "zpub-2"), repository.findById(id)!!.pubs.map { it.pubKey })
 
@@ -300,7 +302,7 @@ class CollectionEditSaveTest {
             listOf("zpub-1", "zpub-2", "zpub-added"),
             editor(activity).getPubKeys().value!!.map { it.pubKey }
         )
-        assertEquals(1, editor(activity).importsRequested)
+        assertEquals(1, editor(activity).pendingImportCount())
         activity.findViewById<EditText>(R.id.collectionEdiText).setText("Cold storage renamed")
         val saved = Bundle()
         controller.saveInstanceState(saved).pause().stop().destroy()

@@ -10,6 +10,8 @@ import com.samourai.sentinel.util.CollectionImportDecision
 import com.samourai.sentinel.util.applyCollectionImportPlan
 import com.samourai.sentinel.util.dataBaseScope
 import com.samourai.sentinel.util.planCollectionImport
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -74,7 +76,12 @@ class CollectionRepository {
             pubKeyCollections.mapTo(ArrayList()) { it.copy(pubs = ArrayList(it.pubs)) }
         }
 
-    fun addNew(pubKeyCollection: PubKeyCollection) {
+    /**
+     * Adds [pubKeyCollection] and schedules the payload write. The
+     * result completes true once that write has landed on disk, and
+     * false if it was skipped or failed (see [sync]).
+     */
+    fun addNew(pubKeyCollection: PubKeyCollection): Deferred<Boolean> {
         // #89: mutators now hold the same monitor the readers lock on. The
         // previous bare add/delete/update raced xpubVotes' synchronized read
         // and every bare external reader (CME on the backup-import path).
@@ -82,7 +89,7 @@ class CollectionRepository {
             pubKeyCollection.id = UUID.randomUUID().toString()
             pubKeyCollections.add(pubKeyCollection)
         }
-        this.sync()
+        return this.sync()
     }
 
     /**
@@ -152,13 +159,18 @@ class CollectionRepository {
         this.sync()
     }
 
-    fun update(pubKeyCollection: PubKeyCollection, index: Int) {
+    /**
+     * Replaces the collection at [index]. Returns null when the index is
+     * out of range and nothing changed; otherwise the outcome of the
+     * payload write, as for [addNew].
+     */
+    fun update(pubKeyCollection: PubKeyCollection, index: Int): Deferred<Boolean>? {
         synchronized(pubKeyCollections) {
-            if (index < 0 || index >= pubKeyCollections.size) return
+            if (index < 0 || index >= pubKeyCollections.size) return null
             pubKeyCollections[index] = pubKeyCollection
             pubKeyCollections[index].updateBalance()
         }
-        this.sync()
+        return this.sync()
     }
 
 
@@ -224,13 +236,21 @@ class CollectionRepository {
     /**
      * write changes to the db
      * sync needs to be called after changing collection (edit,delete,add)
+     *
+     * The write is not awaited here. The result completes true once the
+     * snapshot is on disk, and false when the write was suppressed
+     * because the payload is not usable, when it threw, or when the
+     * coroutine never ran. Callers that only need the write queued can
+     * ignore it.
      */
-    fun sync() {
-        dataBaseScope.launch(Dispatchers.IO) {
+    fun sync(): Deferred<Boolean> {
+        val written = CompletableDeferred<Boolean>()
+        val job = dataBaseScope.launch(Dispatchers.IO) {
             // Check at write time: usability can flip between the call
             // and this coroutine's dispatch.
             if (!isPayloadUsable) {
                 Timber.w("sync() suppressed: payload is not in a known-good state")
+                written.complete(false)
                 emit()
                 return@launch
             }
@@ -249,12 +269,17 @@ class CollectionRepository {
                 try {
                     sentinelCollectionStore.getCollectionStore().write(snapshot)
                     pruneFoundAddresses(snapshot)
+                    written.complete(true)
                 } catch (e: Exception) {
                     Timber.e(e, "Failed to persist collections")
+                    written.complete(false)
                 }
             }
             this@CollectionRepository.emit()
         }
+        // A cancelled or failed launch never reaches the branches above.
+        job.invokeOnCompletion { written.complete(false) }
+        return written
     }
 
     /**
@@ -303,17 +328,22 @@ class CollectionRepository {
         collectionsLiveData.postValue(array)
     }
 
-    fun update(pubKeyCollection: PubKeyCollection) {
+    /**
+     * Replaces [pubKeyCollection] where it is held. Returns null when it
+     * is no longer in the repository, so nothing changed and nothing is
+     * written; otherwise the outcome of the payload write, as for [addNew].
+     */
+    fun update(pubKeyCollection: PubKeyCollection): Deferred<Boolean>? {
         // #89: contains/indexOf raced mutators between the two scans; resolve
         // the index under one lock acquisition instead.
         val index = synchronized(pubKeyCollections) {
             val idx = this.pubKeyCollections.indexOf(pubKeyCollection)
             if (idx == -1) null else idx
         }
-        if (index != null) this.update(pubKeyCollection, index)
+        return if (index != null) this.update(pubKeyCollection, index) else null
     }
 
-    suspend fun remove(id: String) = withContext(Dispatchers.IO) {
+    suspend fun remove(id: String): Unit = withContext(Dispatchers.IO) {
         // #89: find/remove raced readers; mutation now under the monitor.
         synchronized(pubKeyCollections) {
             val item = pubKeyCollections.find { it.id == id }
