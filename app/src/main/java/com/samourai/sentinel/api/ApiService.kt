@@ -261,13 +261,17 @@ open class ApiService {
         }
         return apiScope.launch(failureHandler) {
             if (dojoUtility.getApiKey() != null) {
+                // #709: capture the pairing before the call; a late
+                // answer must not write tokens after an unpair or a
+                // re-pair redefined the pairing while it was in flight.
+                val sentGeneration = DojoReportedVersion.pairingGeneration()
                 // No catch-and-wrap: let the original exception (type and
                 // stack intact) complete the Job so observers can
                 // classify it; the CEH above keeps it off the process.
                 val response = authenticateDojo(dojoUtility.getApiKey()!!)
                 if (response.isSuccessful) {
                     val string = response.body?.string()
-                    string?.let { dojoUtility.setAuthToken(it) }
+                    string?.let { dojoUtility.setAuthTokenIfCurrent(it, sentGeneration) }
                 }
             }
         }
@@ -328,6 +332,11 @@ open class ApiService {
     )
 
     private suspend fun performDojoRefresh(): Boolean {
+        // #709: the pairing both requests leave under. An unpair or a
+        // re-pair while a call is in flight bumps it, and the late
+        // answer is dropped instead of writing the previous Dojo's
+        // credentials over the new pairing (or over nothing).
+        val sentGeneration = DojoReportedVersion.pairingGeneration()
         // 1. Preferred: exchange the refresh token.
         val refreshToken = prefsUtil.refreshToken
         if (!refreshToken.isNullOrEmpty()) {
@@ -335,7 +344,15 @@ open class ApiService {
                 val response = refreshDojoToken(refreshToken)
                 val body = response.body?.string()
                 if (response.isSuccessful && body != null && body.contains("authorizations")) {
-                    dojoUtility.setAuthToken(body)
+                    // #709: a dropped answer is not a refresh. Reporting
+                    // success here made TokenAuthenticator retry the old
+                    // Dojo's request with whatever token the new pairing
+                    // had stored. No fallback login either: the pairing
+                    // it would run under is gone.
+                    if (!dojoUtility.setAuthTokenIfCurrent(body, sentGeneration)) {
+                        Timber.w("Dojo /auth/refresh answer dropped: the pairing changed")
+                        return false
+                    }
                     Timber.i("Dojo token refreshed via /auth/refresh")
                     return true
                 }
@@ -358,7 +375,10 @@ open class ApiService {
             val response = authenticateDojo(apiKey)
             val body = response.body?.string()
             if (response.isSuccessful && body != null && body.contains("authorizations")) {
-                dojoUtility.setAuthToken(body)
+                if (!dojoUtility.setAuthTokenIfCurrent(body, sentGeneration)) {
+                    Timber.w("Dojo /auth/login answer dropped: the pairing changed")
+                    return false
+                }
                 Timber.i("Dojo token refreshed via /auth/login")
                 return true
             }
@@ -962,8 +982,18 @@ open class ApiService {
                         // today, but if the at-interceptor ever lands in one aimed
                         // elsewhere, the token must not follow the request off the
                         // configured endpoint.
+                        // #709: url is the endpoint captured when this client
+                        // was built. A re-pair between the build and this
+                        // interceptor running (a call queued behind others)
+                        // would attach the new Dojo's token to a request still
+                        // aimed at the old one, so the request must also
+                        // target the endpoint configured now.
                         if (!token.isNullOrEmpty() && SentinelState.isDojoEnabled() &&
-                            TokenAuthenticator.isDojoTarget(url, original.url)) {
+                            TokenAuthenticator.isDojoTarget(url, original.url) &&
+                            TokenAuthenticator.isDojoTarget(
+                                runCatching { apiService?.getAPIUrl() ?: url }.getOrNull(),
+                                original.url
+                            )) {
                             val url = original.url.newBuilder()
                                 // Drop any stale token before adding the fresh one,
                                 // otherwise a retried request carries both.

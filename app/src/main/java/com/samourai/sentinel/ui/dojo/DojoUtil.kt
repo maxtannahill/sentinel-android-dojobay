@@ -48,6 +48,12 @@ class DojoUtility {
         this.dojoPayload = payload
         // See setDojoPayload: apiKey must track dojoPayload.
         this.apiKey = payload.pairing?.apikey
+        // The previous pairing's tokens go before the endpoint moves, as in
+        // commitPairedDojo. Otherwise a request in the gap before the new
+        // login answer lands carries the old Dojo's token to the imported
+        // one, and a refresh there would post the old refresh token.
+        prefsUtil.authorization = ""
+        prefsUtil.refreshToken = ""
         prefsUtil.apiEndPoint = this.dojoPayload!!.pairing?.url
         prefsUtil.apiEndPointTor = this.dojoPayload!!.pairing?.url
         // #119 Route A: capture the declared sibling explorer (optional).
@@ -135,6 +141,24 @@ class DojoUtility {
         applyAuthTokens(readDojoAuthTokens(body))
     }
 
+    /**
+     * #709: [setAuthToken] for an answer that came back over the
+     * network: writes only while the pairing is still the one the
+     * request left under ([sentGeneration], captured before the call).
+     * An unpair ([clearDojo]) or a re-pair in between bumps the
+     * generation inside the same lock, and the late answer is dropped
+     * instead of persisting the previous Dojo's credentials. The
+     * pairing commit's own [applyAuthTokens] call stays
+     * unconditional: it is the new Dojo's login, written after the
+     * commit redefined the pairing.
+     */
+    fun setAuthTokenIfCurrent(body: String, sentGeneration: Long): Boolean =
+        DojoReportedVersion.withPairingCurrent(sentGeneration) {
+            applyAuthTokens(readDojoAuthTokens(body))
+            true
+        } ?: false
+
+
     /** Writes tokens that [readDojoAuthTokens] already extracted. */
     internal fun applyAuthTokens(tokens: DojoAuthTokens) {
         prefsUtil.authorization = tokens.accessToken
@@ -206,12 +230,19 @@ class DojoUtility {
 
     /**
      * The Dojo half of committing a pairing after its /auth/login answered:
-     * the payload, the endpoints, then the version that login reported.
+     * the payload, the old tokens cleared, the endpoints, then the version
+     * that login reported.
      * The version is set last, once the endpoints name the new Dojo, so an
      * answer still in flight from the old one can't take its place.
      */
     fun commitPairedDojo(payloadString: String, url: String?, loginVersionHeader: String?) {
         setDojoPayload(payloadString)
+        // The previous pairing's tokens go before the endpoint moves. Until
+        // the caller writes the new login's tokens (applyAuthTokens), a
+        // refresh would otherwise read the old Dojo's refresh token and
+        // post it to the new endpoint.
+        prefsUtil.authorization = ""
+        prefsUtil.refreshToken = ""
         prefsUtil.apiEndPointTor = url
         prefsUtil.apiEndPoint = url
         DojoReportedVersion.setFromPairingLogin(prefsUtil, loginVersionHeader)
