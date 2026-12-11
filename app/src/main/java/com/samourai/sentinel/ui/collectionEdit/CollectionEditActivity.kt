@@ -45,9 +45,9 @@ import com.samourai.sentinel.ui.views.confirm
 import com.samourai.sentinel.util.AppUtil
 import com.samourai.sentinel.util.apiScope
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import timber.log.Timber
@@ -87,8 +87,9 @@ class CollectionEditActivity : SentinelActivity() {
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
 
         // A key added on this screen is registered with the Dojo only after
-        // the collection is written, which is the user's confirmation.
-        viewModel.importSink = { registerWithDojo(it) }
+        // an explicit Save has written the collection, which is the user's
+        // confirmation.
+        viewModel.importSink = { key, written -> registerWithDojo(key, written) }
 
         // #500: take the handoff only on the first admission. The
         // ViewModel survives an in-process recreation and already holds
@@ -244,15 +245,20 @@ class CollectionEditActivity : SentinelActivity() {
 
     /**
      * Sends a key to the paired Dojo. Called only through the view model's
-     * sink, after the collection that holds the key has been written, so
-     * opening this screen, adding a key to the draft or backing out never
-     * reaches the Dojo.
+     * sink, after an explicit Save stored the key, so opening this screen,
+     * adding a key to the draft, editing a label or backing out never
+     * reaches the Dojo. Nothing is sent unless [written] reports that the
+     * payload write holding the key landed.
      */
-    private fun registerWithDojo(newPubKey: PubKeyModel) {
+    private fun registerWithDojo(newPubKey: PubKeyModel, written: Deferred<Boolean>) {
         val apiService: ApiService by inject(ApiService::class.java)
 
         needCollectionRefresh = true
         val job = apiScope.launch {
+            if (!written.await()) {
+                Timber.w("Dojo registration skipped: the collection write was not confirmed")
+                return@launch
+            }
             try {
                 when (newPubKey.type) {
                     AddressTypes.ADDRESS -> apiService.importAddress(newPubKey.pubKey)
@@ -499,14 +505,14 @@ class CollectionEditActivity : SentinelActivity() {
     }
 
     override fun onDestroy() {
+        // A save after this point keeps its keys queued instead of
+        // calling into this destroyed screen.
         viewModel.importSink = null
         if (needCollectionRefresh) {
             // The refresh follows the registrations it depends on.
-            val registrations = viewModel.registrationsInFlight()
-            viewModel.getCollection().value?.id?.let {
-                apiScope.launch {
-                    registrations.joinAll()
-                    transactionsRepository.fetchFromServer(it)
+            viewModel.getCollection().value?.id?.takeIf { it.isNotEmpty() }?.let {
+                viewModel.refreshAfterRegistrations(it) { id ->
+                    transactionsRepository.fetchFromServer(id)
                 }
             }
         }
@@ -519,7 +525,10 @@ class CollectionEditActivity : SentinelActivity() {
         bottomSheetFragment.setPubKeyListener {
             if (it != null) {
                 val items: ArrayList<PubKeyModel> = arrayListOf()
-                if (viewModel.getCollection().value?.getPubKey(it.pubKey) != null) {
+                // The draft holds keys added here that are not stored yet.
+                if (viewModel.getCollection().value?.getPubKey(it.pubKey) != null ||
+                    viewModel.draftHasKey(it.pubKey)
+                ) {
                     showDuplicateKeySnackBar()
                 } else {
                     //Add all existing public keys

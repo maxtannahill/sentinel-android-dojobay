@@ -13,11 +13,15 @@ import com.samourai.sentinel.data.PubKeyCollection
 import com.samourai.sentinel.data.PubKeyModel
 import com.samourai.sentinel.data.db.SentinelCollectionStore
 import com.samourai.sentinel.data.repository.CollectionRepository
+import com.samourai.sentinel.data.repository.TransactionsRepository
 import com.samourai.sentinel.test.LiveActivities
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import java.net.InetAddress
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
@@ -41,6 +45,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.fakes.RoboMenuItem
 import org.robolectric.shadows.ShadowLooper
 
 /**
@@ -50,8 +55,10 @@ import org.robolectric.shadows.ShadowLooper
  * key is registered exactly once.
  *
  * The Dojo is a [MockWebServer] on loopback that counts every request,
- * so a registration, a refresh or any other call that carries the key
- * would show up here. The keys are public test vectors.
+ * so a registration or any other call that carries the key would show
+ * up here. The refresh that follows a save is recorded separately,
+ * through the transactions repository's wallet fetch hook. The keys
+ * are public test vectors.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -62,6 +69,13 @@ class CollectionEditConfirmFirstTest {
     private val activities = LiveActivities()
     private val seen = CopyOnWriteArrayList<Hit>()
 
+    /** Ordered events: an answered registration, then any refresh. */
+    private val events = CopyOnWriteArrayList<String>()
+
+    /** When set, the Dojo holds every /xpub answer until it opens. */
+    @Volatile
+    private var xpubGate: CountDownLatch? = null
+
     private lateinit var server: MockWebServer
     private lateinit var prefs: PrefsUtil
     private lateinit var repository: CollectionRepository
@@ -70,10 +84,16 @@ class CollectionEditConfirmFirstTest {
     @Before
     fun setUp() {
         seen.clear()
+        events.clear()
+        xpubGate = null
         server = MockWebServer()
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 seen += Hit(request.method.orEmpty(), request.path.orEmpty(), request.body.readUtf8())
+                if (request.path.orEmpty().substringBefore("?").endsWith("/xpub")) {
+                    xpubGate?.await(10, TimeUnit.SECONDS)
+                    events += "xpub answered"
+                }
                 return MockResponse().setResponseCode(200).setBody("""{"status":"ok"}""")
             }
         }
@@ -94,6 +114,12 @@ class CollectionEditConfirmFirstTest {
         prefs.authorization = ""
         prefs.refreshToken = ""
         repository = CollectionRepository()
+        val transactions = TransactionsRepository().apply {
+            walletFetchOverride = { _ ->
+                events += "refresh"
+                throw java.io.IOException("refresh is not under test")
+            }
+        }
         PubKeyRequests.clear()
         startKoin {
             androidContext(app)
@@ -102,6 +128,7 @@ class CollectionEditConfirmFirstTest {
                     single { prefs }
                     single { access }
                     single { repository }
+                    single { transactions }
                     single { SentinelCollectionStore() }
                     single { DojoUtility() }
                     single { ApiService() }
@@ -110,6 +137,9 @@ class CollectionEditConfirmFirstTest {
         }
         prefs.apiEndPoint = server.url("/").toString().trimEnd('/')
         prefs.apiEndPointTor = null
+        // A fresh repository refuses to write until the payload is read
+        // or reset. Reset, so a save here really lands on disk.
+        repository.reset()
     }
 
     @After
@@ -268,22 +298,136 @@ class CollectionEditConfirmFirstTest {
     }
 
     @Test
-    fun `the label dialog save that stores the key registers it`() {
+    fun `a label edit keeps a new key in the draft and sends nothing`() {
         val id = storedCollection()
         val key = newKey(AddressTypes.BIP84)
         val token = PubKeyRequests.put(key)
         val activity = open(
             Intent().putExtra("collection", id).putExtra(CollectionEditActivity.EXTRA_PUBKEY_TOKEN, token)
         )
-        assertEquals(emptyList<Hit>(), seen.toList())
+        val vm = editor(activity)
 
         key.label = "Savings"
-        editor(activity).updateKey(2, key)
+        vm.updateKey(2, key)
+        awaitRegistrations(activity)
+        settle()
+
+        assertEquals(emptyList<Hit>(), seen.toList())
+        assertEquals(1, vm.pendingImportCount())
+        assertEquals(listOf("zpub-1", "zpub-2"), repository.findById(id)!!.pubs.map { it.pubKey })
+        assertEquals(listOf("zpub-1", "zpub-2", KEY_ADDED), vm.getPubKeys().value!!.map { it.pubKey })
+    }
+
+    @Test
+    fun `label edit and removing a stored key then back keeps the removal and sends nothing`() {
+        val id = storedCollection()
+        val key = newKey(AddressTypes.BIP84)
+        val token = PubKeyRequests.put(key)
+        val controller = controllerFor(
+            Intent().putExtra("collection", id).putExtra(CollectionEditActivity.EXTRA_PUBKEY_TOKEN, token)
+        )
+        val activity = controller.get()
+        ShadowLooper.idleMainLooper()
+        val vm = editor(activity)
+
+        key.label = "Savings"
+        vm.updateKey(2, key)
+        vm.removePubKey(0)
+        ShadowLooper.idleMainLooper()
+        assertEquals(listOf("zpub-2"), repository.findById(id)!!.pubs.map { it.pubKey })
+        assertEquals(listOf("zpub-2", KEY_ADDED), vm.getPubKeys().value!!.map { it.pubKey })
+
+        dismissSheets(activity)
+        activity.onBackPressed()
+        ShadowLooper.idleMainLooper()
+        controller.pause().stop().destroy()
+        settle()
+
+        assertEquals(emptyList<Hit>(), seen.toList())
+        assertEquals(listOf("zpub-2"), repository.findById(id)!!.pubs.map { it.pubKey })
+        assertEquals(0, vm.importsRequested)
+    }
+
+    @Test
+    fun `label edit and removing a stored key then save stores and registers the new key`() {
+        val id = storedCollection()
+        val key = newKey(AddressTypes.BIP84)
+        val token = PubKeyRequests.put(key)
+        val activity = open(
+            Intent().putExtra("collection", id).putExtra(CollectionEditActivity.EXTRA_PUBKEY_TOKEN, token)
+        )
+        val vm = editor(activity)
+        key.label = "Savings"
+        vm.updateKey(2, key)
+        vm.removePubKey(0)
+        ShadowLooper.idleMainLooper()
+        assertEquals(emptyList<Hit>(), seen.toList())
+
+        assertTrue(tapSave(activity))
         awaitRegistrations(activity)
         settle()
 
         assertEquals(1, xpubPosts().size)
+        assertEquals(listOf("zpub-2", KEY_ADDED), repository.findById(id)!!.pubs.map { it.pubKey })
+        assertEquals("Savings", repository.findById(id)!!.pubs[1].label)
+        assertEquals(0, vm.pendingImportCount())
+    }
+
+    @Test
+    fun `up navigation is an explicit save and registers the new key`() {
+        val id = storedCollection()
+        val key = newKey(AddressTypes.BIP84)
+        val token = PubKeyRequests.put(key)
+        val activity = open(
+            Intent().putExtra("collection", id).putExtra(CollectionEditActivity.EXTRA_PUBKEY_TOKEN, token)
+        )
+        editor(activity).updateKey(2, key)
+        ShadowLooper.idleMainLooper()
+        assertEquals(emptyList<Hit>(), seen.toList())
+
+        assertTrue(activity.onOptionsItemSelected(RoboMenuItem(android.R.id.home)))
+        awaitRegistrations(activity)
+        settle()
+
+        assertTrue(activity.isFinishing)
+        assertEquals(1, xpubPosts().size)
         assertEquals(listOf("zpub-1", "zpub-2", KEY_ADDED), repository.findById(id)!!.pubs.map { it.pubKey })
+    }
+
+    @Test
+    fun `a label edit on a new collection stores nothing until save`() {
+        val key = newKey(AddressTypes.BIP84)
+        val token = PubKeyRequests.put(key)
+        val controller = controllerFor(Intent().putExtra(CollectionEditActivity.EXTRA_PUBKEY_TOKEN, token))
+        val activity = controller.get()
+        ShadowLooper.idleMainLooper()
+
+        key.label = "Savings"
+        editor(activity).updateKey(0, key)
+        settle()
+        assertEquals(0, repository.collectionsSnapshot().size)
+
+        dismissSheets(activity)
+        activity.onBackPressed()
+        ShadowLooper.idleMainLooper()
+        controller.pause().stop().destroy()
+        settle()
+
+        assertEquals(emptyList<Hit>(), seen.toList())
+        assertEquals(0, repository.collectionsSnapshot().size)
+    }
+
+    @Test
+    fun `a key that is in the draft but not stored counts as a duplicate`() {
+        val id = storedCollection()
+        val token = PubKeyRequests.put(newKey(AddressTypes.BIP84))
+        val activity = open(
+            Intent().putExtra("collection", id).putExtra(CollectionEditActivity.EXTRA_PUBKEY_TOKEN, token)
+        )
+        val vm = editor(activity)
+        assertTrue(vm.draftHasKey(KEY_ADDED))
+        assertTrue(vm.draftHasKey("zpub-1"))
+        assertFalse(vm.draftHasKey("zpub-9"))
     }
 
     @Test
@@ -308,23 +452,139 @@ class CollectionEditConfirmFirstTest {
     }
 
     @Test
-    fun `a bip44 key and a loose address keep their registration arguments`() {
+    fun `saving a bip44 key posts an xpub import with an empty segwit`() {
+        val body = saveOneThroughTheScreen(PubKeyModel(pubKey = KEY_ADDED, label = "Old", type = AddressTypes.BIP44))
+        assertTrue(body, body.contains("xpub=" + KEY_ADDED))
+        assertTrue(body, body.contains("segwit=&"))
+        assertTrue(body, body.contains("type=restore"))
+    }
+
+    @Test
+    fun `saving a bip49 key posts an xpub import with segwit bip49`() {
+        val body = saveOneThroughTheScreen(PubKeyModel(pubKey = KEY_ADDED, label = "Nested", type = AddressTypes.BIP49))
+        assertTrue(body, body.contains("segwit=BIP49"))
+        assertTrue(body, body.contains("type=restore"))
+    }
+
+    @Test
+    fun `saving a loose address posts an address import with no segwit`() {
+        val address = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
+        val body = saveOneThroughTheScreen(PubKeyModel(pubKey = address, label = "Addr", type = AddressTypes.ADDRESS))
+        assertTrue(body, body.contains("xpub=" + address))
+        assertFalse(body, body.contains("segwit"))
+        assertTrue(body, body.contains("type=restore"))
+    }
+
+    @Test
+    fun `nothing reaches the Dojo when the payload write is suppressed`() {
+        val id = storedCollection()
+        settle()
+        val token = PubKeyRequests.put(newKey(AddressTypes.BIP84))
+        val activity = open(
+            Intent().putExtra("collection", id).putExtra(CollectionEditActivity.EXTRA_PUBKEY_TOKEN, token)
+        )
+        markPayloadUnusable()
+
+        assertTrue(tapSave(activity))
+        awaitRegistrations(activity)
+        settle()
+
+        assertEquals(emptyList<Hit>(), seen.toList())
+    }
+
+    @Test
+    fun `saving a collection that left the repository releases nothing and stays open`() {
+        val id = storedCollection()
+        val token = PubKeyRequests.put(newKey(AddressTypes.BIP84))
+        val activity = open(
+            Intent().putExtra("collection", id).putExtra(CollectionEditActivity.EXTRA_PUBKEY_TOKEN, token)
+        )
+        runBlocking { repository.remove(id) }
+
+        assertTrue(tapSave(activity))
+        awaitRegistrations(activity)
+        settle()
+
+        assertFalse(activity.isFinishing)
+        assertEquals(1, editor(activity).pendingImportCount())
+        assertEquals(0, editor(activity).importsRequested)
+        assertEquals(emptyList<Hit>(), seen.toList())
+    }
+
+    @Test
+    fun `a queued key missing from the stored list stays queued`() {
         val vm = CollectionEditViewModel()
         val sent = ArrayList<PubKeyModel>()
-        vm.importSink = { sent += it }
-        val bip44 = PubKeyModel(pubKey = KEY_ADDED, label = "Old", type = AddressTypes.BIP44)
-        val address = PubKeyModel(pubKey = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx", label = "Addr", type = AddressTypes.ADDRESS)
-        vm.queueImport(bip44)
-        vm.queueImport(address)
+        vm.importSink = { key, _ -> sent += key }
+        val stored = newKey(AddressTypes.BIP84)
+        val notStored = PubKeyModel(pubKey = "zpub-elsewhere", label = "Other", type = AddressTypes.BIP84)
+        vm.queueImport(stored)
+        vm.queueImport(notStored)
         vm.setCollection(PubKeyCollection())
-        vm.setPubKeys(arrayListOf(bip44, address))
+        vm.setPubKeys(arrayListOf(stored))
         ShadowLooper.idleMainLooper()
-        assertTrue(sent.isEmpty())
-        assertTrue(vm.save("Mixed"))
-        assertEquals(listOf(bip44, address), sent)
-        assertEquals(2, vm.importsRequested)
-        assertTrue(vm.save("Mixed"))
-        assertEquals(2, sent.size)
+
+        assertTrue(vm.save("Fresh"))
+        assertEquals(listOf(stored), sent)
+        assertEquals(1, vm.pendingImportCount())
+        assertEquals(1, vm.importsRequested)
+    }
+
+    @Test
+    fun `destroy clears the sink and the refresh waits for the registration`() {
+        val id = storedCollection()
+        val token = PubKeyRequests.put(newKey(AddressTypes.BIP84))
+        val controller = controllerFor(
+            Intent().putExtra("collection", id).putExtra(CollectionEditActivity.EXTRA_PUBKEY_TOKEN, token)
+        )
+        val activity = controller.get()
+        ShadowLooper.idleMainLooper()
+        val vm = editor(activity)
+        val gate = CountDownLatch(1)
+        xpubGate = gate
+
+        assertTrue(tapSave(activity))
+        waitUntil { xpubPosts().size == 1 }
+        controller.pause().stop().destroy()
+        ShadowLooper.idleMainLooper()
+        assertEquals(null, vm.importSink)
+
+        Thread.sleep(300)
+        assertEquals(emptyList<String>(), events.toList())
+        assertTrue(vm.registrationsInFlight().any { it.isActive })
+
+        gate.countDown()
+        waitUntil { events.contains("refresh") }
+        assertEquals("xpub answered", events.first())
+        assertTrue(events.indexOf("xpub answered") < events.indexOf("refresh"))
+
+        // A save that lands after the screen is gone keeps its key queued.
+        val late = PubKeyModel(pubKey = "zpub-late", label = "Late", type = AddressTypes.BIP84)
+        vm.queueImport(late)
+        vm.setPubKeys(ArrayList(vm.getPubKeys().value!!).apply { add(late) })
+        ShadowLooper.idleMainLooper()
+        assertTrue(vm.save("Cold storage"))
+        settle()
+        assertEquals(1, vm.pendingImportCount())
+        assertEquals(1, vm.importsRequested)
+        assertEquals(1, xpubPosts().size)
+    }
+
+    @Test
+    fun `the refresh after registrations runs only once they finish`() {
+        val vm = CollectionEditViewModel()
+        val registration = Job()
+        vm.trackRegistration(registration)
+        val refreshed = CopyOnWriteArrayList<String>()
+        val refresh = vm.refreshAfterRegistrations("collection-1") { refreshed += it }
+
+        Thread.sleep(200)
+        assertTrue(refreshed.isEmpty())
+        assertTrue(refresh.isActive)
+
+        registration.complete()
+        runBlocking { refresh.join() }
+        assertEquals(listOf("collection-1"), refreshed.toList())
     }
 
     @Test
@@ -338,7 +598,7 @@ class CollectionEditConfirmFirstTest {
         assertTrue(vm.save("Fresh"))
         assertEquals(1, vm.pendingImportCount())
         val sent = ArrayList<PubKeyModel>()
-        vm.importSink = { sent += it }
+        vm.importSink = { k, _ -> sent += k }
         assertFalse(sent.isNotEmpty())
         assertTrue(vm.save("Fresh"))
         assertEquals(listOf(key), sent)
@@ -358,6 +618,39 @@ class CollectionEditConfirmFirstTest {
         assertTrue(posts[0].body, posts[0].body.contains("segwit=bip84"))
         assertTrue(posts[1].body, posts[1].body.contains("segwit=&") || posts[1].body.contains("segwit=&type"))
         assertFalse(posts[2].body, posts[2].body.contains("segwit"))
+    }
+
+    /** Opens a stored collection with [key] handed in, saves, and returns the one registration body. */
+    private fun saveOneThroughTheScreen(key: PubKeyModel): String {
+        val id = storedCollection()
+        val token = PubKeyRequests.put(key)
+        val activity = open(
+            Intent().putExtra("collection", id).putExtra(CollectionEditActivity.EXTRA_PUBKEY_TOKEN, token)
+        )
+        assertEquals(emptyList<Hit>(), seen.toList())
+        assertTrue(tapSave(activity))
+        awaitRegistrations(activity)
+        settle()
+        val posts = xpubPosts()
+        assertEquals(1, posts.size)
+        assertEquals("/xpub", posts[0].path.substringBefore("?"))
+        assertEquals(1, seen.size)
+        return posts[0].body
+    }
+
+    private fun markPayloadUnusable() {
+        val field = CollectionRepository::class.java.getDeclaredField("isPayloadUsable")
+        field.isAccessible = true
+        field.setBoolean(repository, false)
+    }
+
+    private fun waitUntil(condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!condition()) {
+            if (System.currentTimeMillis() > deadline) throw AssertionError("timed out")
+            ShadowLooper.idleMainLooper()
+            Thread.sleep(25)
+        }
     }
 
     private fun xpubPosts(): List<Hit> =
