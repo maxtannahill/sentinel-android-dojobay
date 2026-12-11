@@ -21,8 +21,11 @@ import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.samourai.sentinel.R
 import com.samourai.sentinel.core.access.AccessFactory
+import com.samourai.sentinel.core.access.PinMaterialStore
 import com.samourai.sentinel.core.access.PinVault
+import com.samourai.sentinel.core.access.PrefsPinMaterialStore
 import com.samourai.sentinel.core.access.UnlockResult
+import com.samourai.sentinel.core.access.UnavailableReason
 import com.samourai.sentinel.data.db.SentinelRoomDb
 import com.samourai.sentinel.data.db.appWalletPayloads
 import com.samourai.sentinel.data.repository.Bip329Exporter
@@ -34,8 +37,6 @@ import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.data.repository.ExchangeRateRepository
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.ui.SentinelActivity
-import com.samourai.sentinel.ui.dojo.CommunityDojoCache
-import com.samourai.sentinel.ui.dojo.PayNymCache
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.dojo.PubKeyRescanner
 import com.samourai.sentinel.ui.collectionDetails.send.RecentlyPaidOwnAddresses
@@ -185,6 +186,17 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
         super.onResume()
         // Pairing can change while this screen is underneath the sheet.
         if (preferenceManager != null) setExplorerSettings()
+        if (preferenceManager != null) refreshPinSealSummary()
+    }
+
+    /**
+     * #790: while the stored PIN wrap is not sealed by the device keystore,
+     * the PIN row says so. The state comes from the stored wrap, so the
+     * warning stays until a later unlock seals it.
+     */
+    private fun refreshPinSealSummary() {
+        val box = findPreference<CheckBoxPreference>("pinEnabled") ?: return
+        box.summaryOn = pinEnabledSummary(PrefsPinMaterialStore(prefsUtil), requireContext().getString(R.string.pin_unsealed_warning))
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -216,6 +228,7 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
         setExplorerSettings()
 
         val pineEntryCheckBox = findPreference<CheckBoxPreference>("pinEnabled")
+        refreshPinSealSummary()
         pineEntryCheckBox?.let {
             it.setOnPreferenceChangeListener { _, newValue ->
                 val enabling = newValue == true
@@ -537,9 +550,6 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
                 Timber.e(e, "Erase: could not delete payload ${record.name}")
             }
         }
-        // #786: the PIN settings are gone, so the folder is no longer
-        // marked as protected. Left behind, the marker would refuse every
-        // plaintext write of the next wallet.
     }
 
     private fun clearWallet() {
@@ -562,42 +572,18 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
                                 RecentlyPaidOwnAddresses.reset()
                                 SentinelTorManager.stop()
                                 withContext(Dispatchers.IO) {
-                                    // The saved Community Dojos list goes
-                                    // first, so a later step that throws
-                                    // cannot leave it behind;
-                                    // prefs.clearAll() below resets the Dojo
-                                    // Bay address and its code.
-                                    try {
-                                        CommunityDojoCache.forDirectory(noBackupDir).clear()
-                                    } catch (e: Exception) {
-                                        Timber.e(e, "Erase: could not delete the saved Community Dojos list")
-                                    }
-                                    // The PayNym avatars and names looked up
-                                    // for pre-pair dialogs go with it.
-                                    try {
-                                        PayNymCache.forDirectory(noBackupDir).clear()
-                                    } catch (e: Exception) {
-                                        Timber.e(e, "Erase: could not delete the PayNym cache")
-                                    }
-                                    roomDb.eraseStoredRows()
-                                    dojoUtility.clearDojo()
-                                    prefsUtil.clearAll()
-                                    // Clear the PIN state BEFORE reset() so the
-                                    // resulting empty payload is written in the
-                                    // same (plaintext) form it will be read back in.
-                                    AccessFactory.getInstance(null).clearDataKey()
-                                    AccessFactory.getInstance(null).pin = null
-                                    AccessFactory.getInstance(null).setPinProtected(false)
-                                    collectionRepository.reset()
-                                    UtxoMetaUtil.clearAll()
-                                    // #298: erase the payload files too - reset()
-                                    // and clearAll() above persist asynchronously
-                                    // and their empty writes may land after this,
-                                    // which is fine: rotation needs an existing
-                                    // primary, and by now there is none. What
-                                    // reappears is the cleared state with nothing
-                                    // behind it.
-                                    erasePayloadFiles(payloadFilesDir)
+                                    eraseWalletData(
+                                        payloadFilesDir = payloadFilesDir,
+                                        noBackupDir = noBackupDir,
+                                        prefsUtil = prefsUtil,
+                                        eraseStoredRows = { roomDb.eraseStoredRows() },
+                                        erasePayloadFiles = { erasePayloadFiles(payloadFilesDir) },
+                                        clearDojo = { dojoUtility.clearDojo() },
+                                        resetCollections = {
+                                            collectionRepository.reset()
+                                            UtxoMetaUtil.clearAll()
+                                        },
+                                    )
                                     // #164: no second stop() here - the pre-wipe
                                     // stop above already owns the shutdown; a
                                     // posthumous second call re-published STOPPING
@@ -717,7 +703,13 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
                     dialog.showError()
                 }
                 is UnlockResult.Unavailable -> {
-                    val unavailable = getString(R.string.pin_unavailable)
+                    // #790: a lost keystore key or missing PIN data is not
+                    // worth a retry; say which layer failed.
+                    val unavailable = if (result.reason == UnavailableReason.TRY_AGAIN) {
+                        getString(R.string.pin_unavailable)
+                    } else {
+                        result.message
+                    }
                     dialog.resetPad(unavailable)
                     context?.let { Toast.makeText(it, unavailable, Toast.LENGTH_LONG).show() }
                 }
@@ -846,6 +838,10 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
             if (enabled) {
                 it.isChecked = true
                 prefsUtil.pinEnabled = true
+                refreshPinSealSummary()
+                if (PrefsPinMaterialStore(prefsUtil).isWrapUnsealed()) {
+                    Toast.makeText(context, R.string.pin_unsealed_warning, Toast.LENGTH_LONG).show()
+                }
             } else {
                 Toast.makeText(context, "Could not save PIN", Toast.LENGTH_LONG).show()
             }
@@ -1116,3 +1112,12 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
         const val TAG_EXPLORER_OPTIONS = "explorer_options"
     }
 }
+
+/**
+ * #790: summary for the enabled PIN row. [unsealedWarning] replaces the
+ * usual text while the stored wrap is not sealed by the device keystore.
+ */
+internal fun pinEnabledSummary(store: PinMaterialStore, unsealedWarning: String): String =
+    if (store.isWrapUnsealed()) unsealedWarning else PIN_ENABLED_SUMMARY
+
+internal const val PIN_ENABLED_SUMMARY = "User PIN code enabled"

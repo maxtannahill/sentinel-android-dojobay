@@ -60,6 +60,17 @@
     <!-- #415: wrong-PIN advisory swapped into the prompt slot. -->
     <string name="pin_incorrect" translatable="false">Incorrect PIN</string>
     <string name="pin_unavailable" translatable="false">PIN unavailable</string>
+    <!-- #790: the stored PIN data is not sealed by the device keystore. Sealing later does not cover copies made before it. -->
+    <string name="pin_recovery_title" translatable="false">Saved PIN data cannot be used</string>
+    <string name="pin_recovery_body" translatable="false">%1$s\n\nWe cannot open your wallet data until this is resolved. If a restart does not help, you can erase the wallet data on this device and restore it from a backup.</string>
+    <string name="pin_recovery_erase" translatable="false">Erase wallet data\u2026</string>
+    <string name="pin_recovery_close" translatable="false">Close</string>
+    <string name="pin_erase_confirm_title" translatable="false">Erase all wallet data?</string>
+    <string name="pin_erase_confirm_body" translatable="false">This permanently deletes from this device: your collections with their keys (xpubs) and addresses, the Dojo or server connection and its sign-in tokens, labels and notes, all settings, and the PIN. It cannot be undone. Restore from a backup afterwards if you have one.</string>
+    <string name="pin_erase_confirm_yes" translatable="false">Erase everything</string>
+    <string name="pin_erase_confirm_no" translatable="false">Cancel</string>
+    <string name="pin_erase_done" translatable="false">Wallet data erased</string>
+    <string name="pin_unsealed_warning" translatable="false">User PIN code enabled, but this device\'s keystore was unavailable, so the saved PIN data is not sealed to this device. Sentinel will seal it on a later unlock; the seal only protects it from then on. A longer PIN is recommended.</string>
     <!-- #420: a current-format restore carries no PIN. The offer is a dialog. -->
     <string name="restore_pin_offer_title" translatable="false">No PIN on this device</string>
     <string name="restore_pin_offer_message" translatable="false">This backup has no PIN on this device. Set a PIN now?</string>
