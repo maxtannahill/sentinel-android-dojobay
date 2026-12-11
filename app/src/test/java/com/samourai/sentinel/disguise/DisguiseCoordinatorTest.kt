@@ -142,6 +142,7 @@ class DisguiseCoordinatorTest {
     fun `Erase restores the icon first and deletes the list after`() {
         coordinator().setHidden(true)
         events.clear()
+        cleared = 0
         addItem()
 
         assertTrue(coordinator().restoreForErase())
@@ -154,6 +155,9 @@ class DisguiseCoordinatorTest {
         assertTrue(events[firstSwitch].endsWith("listExists=true"))
         assertTrue(events.indexOf("drain") > events.indexOfLast { it.startsWith("switch:") })
         assertEquals(1, drained)
+        // Payment notifications and their recorded ids go after the switch.
+        assertEquals(1, cleared)
+        assertTrue(events.indexOf("clear") > events.indexOfLast { it.startsWith("switch:") })
     }
 
     @Test
@@ -161,6 +165,7 @@ class DisguiseCoordinatorTest {
         coordinator().setHidden(true)
         addItem()
         states.ignoreWritesTo = main
+        cleared = 0
 
         assertFalse(coordinator().restoreForErase())
 
@@ -168,6 +173,7 @@ class DisguiseCoordinatorTest {
         assertTrue(listFile.exists())
         assertEquals(1, tasks.load().size)
         assertEquals(0, drained)
+        assertEquals(0, cleared)
     }
 
     @Test

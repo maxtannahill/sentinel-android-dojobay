@@ -46,7 +46,9 @@ class DisguiseCoordinator(
 
     /**
      * Before the Erase wipe: puts the Sentinel icon back, then deletes the
-     * to-do list. The order matters: a wipe that leaves the Tasks icon
+     * to-do list and the payment notifications (the ones showing and the
+     * ids recorded for them, which live in their own preferences file).
+     * The order matters: a wipe that leaves the Tasks icon
      * would hide an empty install. When the switch fails this returns
      * false and has touched neither the setting nor the list, and the
      * caller must not wipe.
@@ -57,6 +59,7 @@ class DisguiseCoordinator(
         prefs.hideAsTasks = false
         drainTaskWrites()
         tasks.delete()
+        clearPaymentNotifications()
         return true
     }
 

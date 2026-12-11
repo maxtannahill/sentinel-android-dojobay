@@ -86,6 +86,7 @@ class DisplaySecurePolicyTest {
         prefs.pinKeyMaterial = ""
         prefs.pinEnabled = false
         prefs.displaySecure = false
+        prefs.hideAsTasks = false
         DojoUtility.skipAsyncPayloadRead = false
         savedAdmitted = sessionAdmitted()
         val access = AccessFactory.getInstance(app)
@@ -109,6 +110,7 @@ class DisplaySecurePolicyTest {
         } finally {
             controller = null
             prefs.displaySecure = savedSecure
+            prefs.hideAsTasks = false
             prefs.pinHash = savedPinHash
             prefs.pinKeyMaterial = savedPinKey
             prefs.pinEnabled = savedPinEnabled
@@ -149,6 +151,30 @@ class DisplaySecurePolicyTest {
 
         prefs.displaySecure = true
         controller!!.pause().resume()
+        assertTrue(activity.window.isScreenshotBlocked())
+    }
+
+    @Test
+    fun `while Hide as Tasks is on every resume keeps the window secure`() {
+        prefs.hideAsTasks = true
+        val activity = launch()
+        assertTrue(activity.window.isScreenshotBlocked())
+
+        activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        controller!!.pause().resume()
+        assertTrue("Disable Screenshots off must not clear it while hidden", activity.window.isScreenshotBlocked())
+
+        prefs.hideAsTasks = false
+        controller!!.pause().resume()
+        assertFalse(activity.window.isScreenshotBlocked())
+    }
+
+    @Test
+    fun `a closing pin pad leaves the host secure while Hide as Tasks is on`() {
+        prefs.hideAsTasks = true
+        val activity = launch()
+        val pad = showPad(activity, "pad")
+        activity.supportFragmentManager.beginTransaction().remove(pad).commitNow()
         assertTrue(activity.window.isScreenshotBlocked())
     }
 

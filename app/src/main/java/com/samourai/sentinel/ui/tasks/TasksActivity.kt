@@ -131,8 +131,11 @@ class TasksActivity : AppCompatActivity() {
             Intent(this, TasksEntryActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         )
-        finishAndRemoveTask()
+        closeTask()
     }
+
+    /** Removes the Tasks task on the hand-off. Tests replace it to record the call. */
+    internal var closeTask: () -> Unit = { finishAndRemoveTask() }
 
     private fun showSheet(sheet: TaskSheet) {
         if (supportFragmentManager.findFragmentByTag(TaskSheet.TAG) != null) return

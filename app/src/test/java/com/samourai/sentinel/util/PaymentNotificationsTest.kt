@@ -155,4 +155,17 @@ class PaymentNotificationsTest {
         // The 50 oldest were not recorded, so only the system listing would have found them.
         assertEquals((1..50).toList(), manager.activeNotifications.map { it.id }.sorted())
     }
+
+    @Test
+    fun `Erase cancels the payment notifications and empties the recorded ids`() {
+        val prefs = com.samourai.sentinel.ui.utils.PrefsUtil(context)
+        assertTrue(post(hidden = false, id = 11))
+        val ids = context.getSharedPreferences("payment_notification_ids", Context.MODE_PRIVATE)
+        assertTrue(ids.contains("ids"))
+
+        assertTrue(com.samourai.sentinel.disguise.DisguiseCoordinator.forApp(context, prefs).restoreForErase())
+
+        assertFalse(ids.contains("ids"))
+        assertTrue(manager.activeNotifications.none { it.tag == PaymentNotifications.TAG })
+    }
 }

@@ -120,11 +120,57 @@ class DisguiseControllerTest {
     }
 
     @Test
-    fun `an error on the disable step leaves both entries enabled`() {
+    fun `an error on the disable step rolls the destination back`() {
         val states = FakeStates().apply { throwOn = main }
         assertEquals(Result.FAILED, controller(states).setHidden(true))
         assertTrue(states.mainEnabled())
+        assertFalse(states.stealthEnabled())
+        assertEquals(
+            listOf(
+                "stealth" to COMPONENT_ENABLED_STATE_ENABLED,
+                "stealth" to COMPONENT_ENABLED_STATE_DEFAULT,
+            ),
+            states.writes,
+        )
+    }
+
+    @Test
+    fun `a disable that does not take rolls the destination back`() {
+        val states = FakeStates().apply { ignoreWritesTo = main }
+        assertEquals(Result.FAILED, controller(states).setHidden(true))
+        assertTrue(states.mainEnabled())
+        assertFalse(states.stealthEnabled())
+    }
+
+    @Test
+    fun `showing again rolls the main entry back when the Tasks entry cannot be disabled`() {
+        val states = FakeStates(
+            mainState = COMPONENT_ENABLED_STATE_DISABLED,
+            stealthState = COMPONENT_ENABLED_STATE_ENABLED,
+        ).apply { throwOn = stealth }
+        val c = controller(states)
+        assertEquals(Result.FAILED, c.setHidden(false))
+        assertEquals(COMPONENT_ENABLED_STATE_DISABLED, states.mainState)
         assertTrue(states.stealthEnabled())
+        assertTrue(c.isHidden())
+    }
+
+    @Test
+    fun `a failing rollback still reports FAILED`() {
+        val states = object : DisguiseController.ComponentStates {
+            var stealthState = COMPONENT_ENABLED_STATE_DEFAULT
+            var stealthWrites = 0
+            override fun get(component: ComponentName): Int =
+                if (component == main) COMPONENT_ENABLED_STATE_DEFAULT else stealthState
+            override fun set(component: ComponentName, newState: Int) {
+                if (component == main) throw SecurityException("denied")
+                stealthWrites++
+                if (stealthWrites > 1) throw IllegalStateException("rollback denied")
+                stealthState = newState
+            }
+        }
+        assertEquals(Result.FAILED, DisguiseController(states, main, stealth).setHidden(true))
+        assertEquals(2, states.stealthWrites)
     }
 
     @Test

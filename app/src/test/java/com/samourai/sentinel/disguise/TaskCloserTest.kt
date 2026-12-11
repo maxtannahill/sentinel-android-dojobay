@@ -1,6 +1,7 @@
 package com.samourai.sentinel.disguise
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
@@ -12,7 +13,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAppTask
 
 /**
  * Closing Sentinel must take the whole task, not just the screen the call
@@ -50,14 +53,44 @@ class TaskCloserTest {
         assertTrue(activity.isFinishing)
     }
 
+    /** Records which finish calls the closer makes. */
+    class RecordingActivity : Activity() {
+        val calls = mutableListOf<String>()
+        override fun finishAffinity() {
+            calls += "finishAffinity"
+            super.finishAffinity()
+        }
+        override fun finishAndRemoveTask() {
+            calls += "finishAndRemoveTask"
+            super.finishAndRemoveTask()
+        }
+    }
+
     @Test
-    fun `the closer takes the task through AppTask and finishes the affinity`() {
-        // The source must take the task through AppTask as well as finishing the screen.
-        val source = listOf(
-            java.io.File("app/src/main/java/com/samourai/sentinel/disguise/TaskCloser.kt"),
-            java.io.File("src/main/java/com/samourai/sentinel/disguise/TaskCloser.kt"),
-        ).first { it.isFile }.readText()
-        assertTrue(Regex("""appTasks""").containsMatchIn(source))
-        assertTrue(Regex("""finishAffinity\s*\(""").containsMatchIn(source))
+    fun `the default remover finishes and removes every app task`() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val manager = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val sentinelTask = ShadowAppTask.newInstance()
+        val tasksTask = ShadowAppTask.newInstance()
+        shadowOf(manager).setAppTasks(listOf(sentinelTask, tasksTask))
+
+        TaskCloser.removeAppTasks(app)
+
+        assertTrue(shadowOf(sentinelTask).isFinishedAndRemoved)
+        assertTrue(shadowOf(tasksTask).isFinishedAndRemoved)
+    }
+
+    @Test
+    fun `closing removes the app tasks, then finishes the affinity and removes this task`() {
+        val activity = Robolectric.buildActivity(RecordingActivity::class.java).setup().get()
+        val manager = activity.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val appTask = ShadowAppTask.newInstance()
+        shadowOf(manager).setAppTasks(listOf(appTask))
+
+        TaskCloser.closeWholeTask(activity)
+
+        assertTrue(shadowOf(appTask).isFinishedAndRemoved)
+        assertEquals(listOf("finishAffinity", "finishAndRemoveTask"), activity.calls)
+        assertTrue(activity.isFinishing)
     }
 }

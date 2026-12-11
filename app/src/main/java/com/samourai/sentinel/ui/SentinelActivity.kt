@@ -18,6 +18,7 @@ import com.samourai.sentinel.ui.fragments.AddNewPubKeyBottomSheet
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.ui.views.applyScreenshotPolicy
 import com.samourai.sentinel.ui.views.hasShowingLockScreen
+import com.samourai.sentinel.ui.views.screenshotsBlocked
 import com.samourai.sentinel.ui.views.swipeLayout.SwipeBackLayout
 import com.samourai.sentinel.ui.views.swipeLayout.app.SwipeBackActivityBase
 import com.samourai.sentinel.ui.views.swipeLayout.app.SwipeBackActivityHelper
@@ -118,7 +119,7 @@ open class SentinelActivity : AppCompatActivity(), SwipeBackActivityBase {
         // window. A showing pad keeps the flag until it leaves; its
         // own teardown puts the window back to the setting.
         if (!hasShowingLockScreen()) {
-            window.applyScreenshotPolicy(prefsUtil.displaySecure == true)
+            window.applyScreenshotPolicy(screenshotsBlocked(prefsUtil.displaySecure, prefsUtil.hideAsTasks))
         }
         onAdmittedResume()
     }

@@ -21,6 +21,8 @@ import com.samourai.sentinel.data.repository.ExchangeRateRepository
 import com.samourai.sentinel.data.repository.FeeRepository
 import com.samourai.sentinel.data.repository.TransactionsRepository
 import com.samourai.sentinel.disguise.DisguiseController
+import com.samourai.sentinel.disguise.HiddenActivityCallbacks
+import com.samourai.sentinel.disguise.HiddenStartup
 import com.samourai.sentinel.service.WebSocketHandler
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.tor.TorForegroundObserver
@@ -151,11 +153,27 @@ class SentinelApplication : Application() {
     }
 
 
+    /**
+     * Hide as Tasks: a process started while hidden holds Tor back until
+     * a Sentinel screen opens, so a cold tap on the Tasks icon makes no
+     * network calls. See [HiddenStartup].
+     */
+    private lateinit var hiddenStartup: HiddenStartup
+
     private fun setUpTor() {
         SentinelTorManager.setUp(this)
-        if (prefsUtil.enableTor == true) {
-            SentinelTorManager.start()
-        }
+        hiddenStartup = HiddenStartup(
+            hiddenAtStart = prefsUtil.hideAsTasks == true,
+            torEnabled = { prefsUtil.enableTor == true },
+            startTor = { SentinelTorManager.start() },
+        )
+        registerActivityLifecycleCallbacks(
+            HiddenActivityCallbacks(
+                isHidden = { prefsUtil.hideAsTasks == true },
+                startup = hiddenStartup,
+            )
+        )
+        hiddenStartup.onProcessStart()
     }
 
 
@@ -166,7 +184,7 @@ class SentinelApplication : Application() {
     private fun registerTorForegroundObserver() {
         ProcessLifecycleOwner.get().lifecycle.addObserver(
             TorForegroundObserver(
-                torRequired = { SentinelState.isTorRequired() },
+                torRequired = { SentinelState.isTorRequired() && !hiddenStartup.torDeferred },
                 onForeground = { required, gone ->
                     SentinelTorManager.onAppForegrounded(required, gone)
                 },

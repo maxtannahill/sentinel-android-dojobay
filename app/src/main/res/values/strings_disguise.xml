@@ -7,7 +7,9 @@
     <string name="hide_as_tasks_confirm_title">Hide Sentinel as Tasks?</string>
     <string name="hide_as_tasks_confirm_message">\u2022 The icon and name will change to Tasks. Some launchers take a few seconds, or a reboot, to redraw.\n\u2022 Sentinel will close when the change is done.\n\u2022 Tapping Tasks opens a to-do app, not Sentinel.\n\u2022 To open Sentinel, tap the title \u201cTasks\u201d five times within 3 seconds.\n\u2022 %1$s\n\u2022 Long-press, App info and uninstall still show \u201cSentinel\u201d. So does Settings > Apps (%2$s).\n\u2022 Payment notifications are turned off while Hide as Tasks is on.\n\u2022 Pinned shortcuts may keep the old name or stop working, and Sentinel cannot remove them. Remove them by hand.\n\u2022 There is no hidden gesture beyond this one. If it does not work, the way back is to uninstall and restore from a backup.</string>
     <string name="hide_as_tasks_pin_set">Your User PIN will still be required.</string>
-    <string name="hide_as_tasks_pin_not_set">No User PIN is set, so anyone who taps the title five times will open the wallet. Set a User PIN first.</string>
+    <string name="hide_as_tasks_pin_required_title">Set a User PIN first</string>
+    <string name="hide_as_tasks_pin_required_message">Hide as Tasks needs a User PIN. Anyone who taps the Tasks title five times would otherwise open the wallet. Set a User PIN, then turn on Hide as Tasks.</string>
+    <string name="pin_remove_blocked_hidden">Turn off Hide as Tasks before you remove the User PIN. Anyone who taps the Tasks title five times would otherwise open the wallet.</string>
     <string name="hide_as_tasks_continue">Continue</string>
     <string name="hide_as_tasks_continue_countdown">Continue (%1$d)</string>
 

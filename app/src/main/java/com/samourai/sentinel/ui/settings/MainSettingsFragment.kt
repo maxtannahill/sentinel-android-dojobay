@@ -54,6 +54,7 @@ import com.samourai.sentinel.ui.views.KdfProgressOverlay
 import com.samourai.sentinel.ui.views.LockScreenDialog
 import com.samourai.sentinel.ui.views.alertWithInput
 import com.samourai.sentinel.ui.views.applyScreenshotPolicy
+import com.samourai.sentinel.ui.views.screenshotsBlocked
 import com.samourai.sentinel.ui.views.confirm
 import com.samourai.sentinel.ui.webview.ExplorerBinding
 import com.samourai.sentinel.ui.webview.ExplorerOpener
@@ -246,6 +247,11 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
         pineEntryCheckBox?.let {
             it.setOnPreferenceChangeListener { _, newValue ->
                 val enabling = newValue == true
+                // Hide as Tasks needs the PIN: the way in is a public gesture.
+                if (!enabling && prefsUtil.hideAsTasks == true) {
+                    showHideNeedsPin(R.string.pin_remove_blocked_hidden)
+                    return@setOnPreferenceChangeListener false
+                }
                 showPinDialog(
                     message = if (enabling) "Enter new pin code" else "Enter current pin code",
                     requestKey = REQUEST_KEY_PIN_ENTER,
@@ -417,7 +423,9 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
      * (off) until the next resume. [SentinelActivity.onResume] still
      * owns the value at every other entry.
      */
-    private fun applyDisplaySecurePreference(enabled: Boolean) {
+    private fun applyDisplaySecurePreference(newValue: Boolean) {
+        // Hide as Tasks keeps the window secure whatever this switch says.
+        val enabled = screenshotsBlocked(newValue, prefsUtil.hideAsTasks)
         activity?.window?.applyScreenshotPolicy(enabled)
     }
 
@@ -769,7 +777,10 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
         when (action) {
             GatedAction.EXPORT -> export()
             GatedAction.ERASE -> clearWallet()
-            GatedAction.HIDE_ON -> confirmClosing(true)
+            // The PIN could have been removed since the confirmations.
+            GatedAction.HIDE_ON ->
+                if (prefsUtil.isPinConfigured()) confirmClosing(true)
+                else showHideNeedsPin(R.string.hide_as_tasks_pin_required_message)
             GatedAction.HIDE_OFF -> confirmClosing(false)
         }
     }
@@ -777,12 +788,15 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
     /**
      * Turning Hide as Tasks on: the full confirmation with a 5-second
      * countdown on Continue, then a final confirm that repeats the gesture,
-     * then the User PIN (when one is set), then the switch.
+     * then the User PIN, then the switch. With no User PIN set it stops
+     * at a dialog that says to set one first, and nothing changes.
      */
     private fun confirmHide() {
-        val pinLine = getString(
-            if (prefsUtil.isPinConfigured()) R.string.hide_as_tasks_pin_set else R.string.hide_as_tasks_pin_not_set
-        )
+        if (!prefsUtil.isPinConfigured()) {
+            showHideNeedsPin(R.string.hide_as_tasks_pin_required_message)
+            return
+        }
+        val pinLine = getString(R.string.hide_as_tasks_pin_set)
         val dialog = MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.hide_as_tasks_confirm_title)
             .setMessage(
@@ -794,6 +808,15 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
         dialog.setOnShowListener { startHideCountdown(dialog) }
         dialog.setOnDismissListener { cancelHideCountdown() }
         dialog.show()
+    }
+
+    /** Hide as Tasks and the User PIN go together; this says why nothing changed. */
+    private fun showHideNeedsPin(message: Int) {
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle(R.string.hide_as_tasks_pin_required_title)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun startHideCountdown(dialog: AlertDialog) {
@@ -828,7 +851,11 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
             .show()
     }
 
-    /** Turning it off: one short confirm, then the User PIN (when one is set), then the switch. */
+    /**
+     * Turning it off: one short confirm, then the User PIN, then the switch.
+     * No PIN is asked when none is set (a hide from before the PIN was
+     * required), so the way back always works.
+     */
     private fun confirmShow() {
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(R.string.show_sentinel_confirm_title)

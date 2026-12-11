@@ -159,13 +159,13 @@ class LockScreenDialog() : DialogFragment() {
      * keeps both. Hide-overlays is refcounted so Import / Broadcast /
      * Send, which also acquire the host window, are not cleared when
      * the pad leaves. FLAG_SECURE otherwise goes back to Disable
-     * Screenshots.
+     * Screenshots, or stays while Hide as Tasks is on.
      */
     private fun restoreHostWindowProtections() {
         val host = activity ?: return
         host.window.releaseHideUntrustedOverlays(this)
         if (host.hasShowingLockScreen(except = this)) return
-        host.window.applyScreenshotPolicy(prefsUtil.displaySecure == true)
+        host.window.applyScreenshotPolicy(screenshotsBlocked(prefsUtil.displaySecure, prefsUtil.hideAsTasks))
     }
 
     fun setOnPinEntered(callback: ((String) -> Unit)) {

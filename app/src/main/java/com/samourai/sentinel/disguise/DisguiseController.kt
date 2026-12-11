@@ -19,6 +19,9 @@ import androidx.annotation.WorkerThread
  * - The destination entry is enabled and read back before the other one
  *   is disabled. If the read-back fails, nothing is disabled. There is
  *   never a moment with no launcher entry.
+ * - If the other entry can't be disabled, the destination goes back to
+ *   its previous state before FAILED is reported, so a failed switch
+ *   doesn't leave both icons showing.
  *
  * Blocking: on API 30+ writes are synchronous to disk, so call from a
  * background thread.
@@ -34,7 +37,7 @@ class DisguiseController(
         UNCHANGED,
         /** At least one entry was written and the end state matches. */
         SWITCHED,
-        /** The destination could not be enabled; the other entry was left alone. */
+        /** The switch didn't complete; both entries are back as they were. */
         FAILED,
     }
 
@@ -62,22 +65,47 @@ class DisguiseController(
         val (other, otherDefault) =
             if (hidden) mainEntry to true else stealthEntry to false
         var wrote = false
+        // The destination's state before this call, once it has been
+        // written, so a failure further on can put it back.
+        var destinationBefore: Int? = null
         try {
             if (!isEnabled(destination, destinationDefault)) {
+                val before = states.get(destination)
                 states.set(destination, PackageManager.COMPONENT_ENABLED_STATE_ENABLED)
+                destinationBefore = before
                 wrote = true
+                // The write didn't take, so there is nothing to put back.
                 if (!isEnabled(destination, destinationDefault)) return Result.FAILED
             }
             if (isEnabled(other, otherDefault)) {
                 states.set(other, PackageManager.COMPONENT_ENABLED_STATE_DISABLED)
                 wrote = true
+                if (isEnabled(other, otherDefault)) {
+                    destinationBefore?.let { rollBack(destination, it) }
+                    return Result.FAILED
+                }
             }
         } catch (e: RuntimeException) {
             // SecurityException or IllegalArgumentException from the
-            // package manager. Whatever was enabled stays enabled.
+            // package manager. A destination enabled by this call is put
+            // back, so the launcher is left with the entry it had.
+            destinationBefore?.let { rollBack(destination, it) }
             return Result.FAILED
         }
         return if (wrote) Result.SWITCHED else Result.UNCHANGED
+    }
+
+    /**
+     * Best effort: puts [component] back to [state]. A failure here is
+     * swallowed, so the caller still reports the original FAILED; the
+     * startup repair tries again on the next process start.
+     */
+    private fun rollBack(component: ComponentName, state: Int) {
+        try {
+            states.set(component, state)
+        } catch (e: RuntimeException) {
+            // Nothing more to do here.
+        }
     }
 
     /**

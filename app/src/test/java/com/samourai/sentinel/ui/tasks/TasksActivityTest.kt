@@ -25,7 +25,6 @@ import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowLooper
 import org.robolectric.shadows.ShadowToast
-import java.io.File
 
 /** The Tasks screen: the hand-off on five title taps, and edits reaching the list file. */
 @RunWith(RobolectricTestRunner::class)
@@ -112,13 +111,15 @@ class TasksActivityTest {
     }
 
     @Test
-    fun `the hand-off removes the Tasks task`() {
-        val source = listOf(
-            File("app/src/main/java/com/samourai/sentinel/ui/tasks/TasksActivity.kt"),
-            File("src/main/java/com/samourai/sentinel/ui/tasks/TasksActivity.kt"),
-        ).first { it.isFile }.readText()
-        assertTrue(Regex("""finishAndRemoveTask\s*\(""").containsMatchIn(source))
-        assertFalse(Regex("""^\s*finish\s*\(\s*\)""", RegexOption.MULTILINE).containsMatchIn(source))
+    fun `the hand-off removes the Tasks task rather than only finishing the screen`() {
+        val activity = launch().get()
+        var removed = 0
+        activity.closeTask = { removed++ }
+        tap(activity, 0, 200, 400, 600, 800)
+
+        assertEquals(1, removed)
+        assertNotNull(shadowOf(activity).nextStartedActivity)
+        assertFalse("only the task removal may end the screen", activity.isFinishing)
     }
 
     @Test

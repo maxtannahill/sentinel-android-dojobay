@@ -41,6 +41,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -184,6 +185,7 @@ class SettingsHideAsTasksTest {
 
     @Test
     fun `turning on shows the full confirmation with a 5 second countdown on Continue`() {
+        storePinInVault()
         val settings = openSettings()
         clickPref(settings, "hideAsTasks")
 
@@ -216,6 +218,7 @@ class SettingsHideAsTasksTest {
 
     @Test
     fun `Continue stays disabled until the countdown ends`() {
+        storePinInVault()
         val settings = openSettings()
         clickPref(settings, "hideAsTasks")
         val dialog = topAlert()
@@ -229,6 +232,7 @@ class SettingsHideAsTasksTest {
 
     @Test
     fun `cancelling at either confirmation changes nothing`() {
+        storePinInVault()
         val settings = openSettings()
         clickPref(settings, "hideAsTasks")
         topAlert().getButton(AlertDialog.BUTTON_NEGATIVE).performClick()
@@ -251,12 +255,12 @@ class SettingsHideAsTasksTest {
     }
 
     @Test
-    fun `with no PIN set the closing dialog comes first and OK runs the switch and closes`() {
-        assertFalse(prefs.isPinConfigured())
+    fun `after the PIN the closing dialog comes first and OK runs the switch and closes`() {
+        storePinInVault()
         val settings = openSettings()
         confirmHideThroughDialogs(settings)
 
-        assertFalse("no PIN set, so no pad", gatePadVisible(settings))
+        assertFalse(gatePadVisible(settings))
         // The dialog is up before anything has changed.
         assertTrue(anyDialogContains(CLOSING_HIDDEN))
         assertEquals(0, states.writes)
@@ -283,6 +287,7 @@ class SettingsHideAsTasksTest {
 
     @Test
     fun `OK closes the whole task through the real closer`() {
+        storePinInVault()
         val settings = openSettings(realCloser = true)
         confirmHideThroughDialogs(settings)
         topAlert().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
@@ -293,10 +298,11 @@ class SettingsHideAsTasksTest {
     @Test
     fun `the toggle still closes Sentinel when the system already finished the screens during the switch`() {
         // Opened from the Sentinel icon, disabling that entry makes Android finish the task.
+        storePinInVault()
+        val settings = openSettings()
         states.onWrite = {
             android.os.Handler(Looper.getMainLooper()).post { controller?.get()?.finish() }
         }
-        val settings = openSettings()
         confirmHideThroughDialogs(settings)
         topAlert().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         waitUntil("Sentinel closed") { closed.isNotEmpty() }
@@ -308,6 +314,7 @@ class SettingsHideAsTasksTest {
 
     @Test
     fun `leaving the closing dialog unanswered changes nothing`() {
+        storePinInVault()
         val settings = openSettings()
         confirmHideThroughDialogs(settings)
         assertTrue(anyDialogContains(CLOSING_HIDDEN))
@@ -326,7 +333,7 @@ class SettingsHideAsTasksTest {
         assertTrue(prefs.isPinConfigured())
 
         val settings = openSettings()
-        confirmHideThroughDialogs(settings, expectPinLine = true)
+        confirmHideThroughDialogs(settings, enterPin = false)
 
         assertTrue("the unlock pad must appear", gatePadVisible(settings))
         assertEquals("nothing switches before the PIN", 0, states.writes)
@@ -348,19 +355,63 @@ class SettingsHideAsTasksTest {
     }
 
     @Test
-    fun `the confirmation says the User PIN stays required, or that none is set`() {
-        val noPin = openSettings()
-        clickPref(noPin, "hideAsTasks")
-        assertTrue(dialogText(topAlert()).contains("No User PIN is set"))
+    fun `with no PIN set turning on asks for a PIN first and changes nothing`() {
+        assertFalse(prefs.isPinConfigured())
+        val settings = openSettings()
+        clickPref(settings, "hideAsTasks")
 
-        closeActivity()
-        ShadowDialog.reset()
-        storePinInVault()
-        val withPin = openSettings()
-        clickPref(withPin, "hideAsTasks")
         val text = dialogText(topAlert())
-        assertTrue(text.contains("Your User PIN will still be required"))
-        assertFalse(text.contains("No User PIN is set"))
+        assertTrue(text.contains("Set a User PIN first"))
+        assertTrue(text.contains("Hide as Tasks needs a User PIN"))
+        assertFalse("no countdown confirmation without a PIN", anyDialogContains("Hide Sentinel as Tasks?"))
+        topAlert().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+        idleUntilQuiet()
+
+        assertFalse(anyDialogContains("Hide Sentinel now?"))
+        assertFalse(gatePadVisible(settings))
+        assertEquals(false, prefs.hideAsTasks)
+        assertEquals(0, states.writes)
+        assertFalse(checkbox(settings).isChecked)
+        assertTrue(closed.isEmpty())
+    }
+
+    @Test
+    fun `with a PIN set the confirmation says the User PIN stays required`() {
+        storePinInVault()
+        val settings = openSettings()
+        clickPref(settings, "hideAsTasks")
+        assertTrue(dialogText(topAlert()).contains("Your User PIN will still be required"))
+    }
+
+    @Test
+    fun `the User PIN cannot be removed while Hide as Tasks is on`() {
+        storePinInVault()
+        prefs.pinEnabled = true
+        hideNow()
+        val settings = openSettings()
+        val pinBox = settingsFragment(settings).findPreference<CheckBoxPreference>("pinEnabled")!!
+        pinBox.isChecked = true
+        pinBox.performClick()
+        idle()
+
+        assertTrue(anyDialogContains("Turn off Hide as Tasks before you remove the User PIN"))
+        assertNull(settings.supportFragmentManager.findFragmentByTag(MainSettingsFragment.TAG_PIN_ENTER))
+        assertTrue(pinBox.isChecked)
+        assertTrue(prefs.isPinConfigured())
+        assertEquals(true, prefs.hideAsTasks)
+    }
+
+    @Test
+    fun `with Hide as Tasks off the User PIN removal pad still opens`() {
+        storePinInVault()
+        prefs.pinEnabled = true
+        val settings = openSettings()
+        val pinBox = settingsFragment(settings).findPreference<CheckBoxPreference>("pinEnabled")!!
+        pinBox.isChecked = true
+        pinBox.performClick()
+        idle()
+        assertFalse(anyDialogContains("Turn off Hide as Tasks before you remove the User PIN"))
+        assertNotNull(settings.supportFragmentManager.findFragmentByTag(MainSettingsFragment.TAG_PIN_ENTER))
     }
 
     @Test
@@ -413,6 +464,7 @@ class SettingsHideAsTasksTest {
 
     @Test
     fun `a failed icon switch changes nothing and does not close Sentinel`() {
+        storePinInVault()
         states.ignoreWritesTo = stealth
         val settings = openSettings()
         confirmHideThroughDialogs(settings)
@@ -551,15 +603,25 @@ class SettingsHideAsTasksTest {
     }
 
     /** Hide as Tasks confirmation, wait out the countdown, Continue, then the final confirm. */
-    private fun confirmHideThroughDialogs(settings: SettingsActivity, expectPinLine: Boolean = false) {
+    /**
+     * Hide as Tasks confirmation, wait out the countdown, Continue, the
+     * final confirm, then (with [enterPin]) the right PIN on the gate pad.
+     * A User PIN must be set: hiding is refused without one.
+     */
+    private fun confirmHideThroughDialogs(settings: SettingsActivity, enterPin: Boolean = true) {
         clickPref(settings, "hideAsTasks")
-        if (expectPinLine) assertTrue(dialogText(topAlert()).contains("Your User PIN will still be required"))
+        assertTrue(dialogText(topAlert()).contains("Your User PIN will still be required"))
         advance(5_500)
         topAlert().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         idle()
         assertTrue(anyDialogContains("Hide Sentinel now?"))
         topAlert().getButton(AlertDialog.BUTTON_POSITIVE).performClick()
         idle()
+        if (enterPin) {
+            assertTrue("the unlock pad must appear", gatePadVisible(settings))
+            enterGatePin(settings, RIGHT_PIN)
+            waitUntil("closing dialog") { anyDialogContains(CLOSING_HIDDEN) }
+        }
     }
 
     private fun confirmErase(settings: SettingsActivity) {
