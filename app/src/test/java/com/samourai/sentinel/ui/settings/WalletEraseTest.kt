@@ -5,7 +5,11 @@ import androidx.test.core.app.ApplicationProvider
 import com.samourai.sentinel.core.access.AccessFactory
 import com.samourai.sentinel.core.access.MemorySealMarker
 import com.samourai.sentinel.data.db.PayloadCipher
+import com.samourai.sentinel.data.db.PayloadRecord
 import com.samourai.sentinel.data.db.appWalletPayloads
+import com.samourai.sentinel.ui.dojo.gapprobe.FoundBeyondAddress
+import com.samourai.sentinel.ui.dojo.gapprobe.FoundBeyondStore
+import com.samourai.sentinel.ui.dojo.gapprobe.FoundReadHealth
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -90,6 +94,68 @@ class WalletEraseTest {
         assertTrue(prefs.pinKeyMaterial.isNullOrBlank())
         assertFalse(prefs.isPinConfigured())
         assertFalse(access.isPinProtected)
+    }
+
+    /**
+     * Gap probe: the shared erase path (Settings and the lock screen)
+     * forgets the found addresses in memory and on disk, and the
+     * read-health flags. A copy left in memory would be written back
+     * after the files are deleted.
+     */
+    @Test
+    fun eraseForgetsTheFoundAddressesAndTheReadHealthFlags() {
+        val record = PayloadRecord(File(app.filesDir, "app_wallet").absolutePath, "found.beyond.payload")
+        val store = FoundBeyondStore { record }
+        store.update { it + FoundBeyondAddress("col1", "pubA", 0, 1204, "addrA", 1L) }
+        FoundReadHealth.markUnavailable("col1", "pubA")
+        assertEquals(1, store.load().size)
+        assertTrue(FoundReadHealth.isUnavailable("col1", "pubA"))
+
+        try {
+            eraseWalletData(
+                payloadFilesDir = app.filesDir,
+                noBackupDir = app.noBackupFilesDir,
+                prefsUtil = prefs,
+                eraseStoredRows = {},
+                erasePayloadFiles = { eraseWalletPayloadFiles(app.filesDir) },
+                clearDojo = {},
+                resetCollections = {},
+                foundBeyond = { store },
+                marker = MemorySealMarker(),
+            )
+
+            assertTrue("the in-memory list must be empty", store.entries.value.isEmpty())
+            assertTrue(store.load().isEmpty())
+            assertFalse("the stored copy must be gone", record.file.exists())
+            assertFalse(FoundReadHealth.isUnavailable("col1", "pubA"))
+        } finally {
+            FoundReadHealth.clearAll()
+        }
+    }
+
+    /** A found-address store that cannot be opened does not stop the rest of the erase. */
+    @Test
+    fun aFoundAddressStoreThatCannotBeOpenedDoesNotStopTheErase() {
+        FoundReadHealth.markUnavailable("col1", "pubA")
+        val events = ArrayList<String>()
+        try {
+            eraseWalletData(
+                payloadFilesDir = app.filesDir,
+                noBackupDir = app.noBackupFilesDir,
+                prefsUtil = prefs,
+                eraseStoredRows = {},
+                erasePayloadFiles = { events += "files" },
+                clearDojo = {},
+                resetCollections = {},
+                foundBeyond = { error("no store") },
+                marker = MemorySealMarker(),
+            )
+
+            assertEquals(listOf("files", "files"), events)
+            assertFalse(FoundReadHealth.isUnavailable("col1", "pubA"))
+        } finally {
+            FoundReadHealth.clearAll()
+        }
     }
 
     /**

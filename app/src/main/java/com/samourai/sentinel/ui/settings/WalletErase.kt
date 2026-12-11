@@ -5,6 +5,8 @@ import com.samourai.sentinel.core.access.KeystoreSealMarker
 import com.samourai.sentinel.core.access.SealMarker
 import com.samourai.sentinel.ui.dojo.CommunityDojoCache
 import com.samourai.sentinel.ui.dojo.PayNymCache
+import com.samourai.sentinel.ui.dojo.gapprobe.FoundBeyondStore
+import com.samourai.sentinel.ui.dojo.gapprobe.FoundReadHealth
 import com.samourai.sentinel.data.db.appWalletPayloads
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import timber.log.Timber
@@ -21,6 +23,9 @@ import java.io.File
  * @param erasePayloadFiles deletes the payload files, primary, .bak and .tmp.
  * @param clearDojo disconnects the Dojo and deletes its stored payload.
  * @param resetCollections resets the in-memory collections and UTXO notes.
+ * @param foundBeyond supplies the store of addresses found past the gap
+ * limit; it is forgotten here, in memory and on disk, with the read-health
+ * flags that go with it.
  */
 internal fun eraseWalletData(
     payloadFilesDir: File,
@@ -31,6 +36,7 @@ internal fun eraseWalletData(
     erasePayloadFiles: () -> Unit,
     clearDojo: () -> Unit,
     resetCollections: () -> Unit,
+    foundBeyond: () -> FoundBeyondStore = { FoundBeyondStore.shared },
     marker: SealMarker = KeystoreSealMarker(),
     access: AccessFactory = AccessFactory.getInstance(null),
 ) {
@@ -68,6 +74,15 @@ internal fun eraseWalletData(
     access.pin = null
     access.setPinProtected(false)
     resetCollections()
+    // Gap probe: the found addresses go too, in memory as well as on
+    // disk, so the cached list is never written back. A store that
+    // cannot be opened must not stop the rest of the erase.
+    try {
+        foundBeyond().forgetAll()
+    } catch (e: Exception) {
+        Timber.e("Erase: could not forget the found addresses: %s", e.javaClass.simpleName)
+    }
+    FoundReadHealth.clearAll()
     // #298: erase the payload files too - reset()
     // and clearAll() above persist asynchronously
     // and their empty writes may land after this,
