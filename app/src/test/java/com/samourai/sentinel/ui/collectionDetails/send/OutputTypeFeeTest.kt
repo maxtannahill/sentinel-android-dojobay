@@ -63,7 +63,10 @@ import java.net.InetAddress
  * through [TransactionComposer.compose], the same
  * path the Send screen uses, with a funded P2WPKH coin at 1 sat/vB, so the
  * reported fee in sats is the estimated size in vB:
- * one P2WPKH input (85 + 1) + 10 overhead = 96, plus the outputs.
+ * #797: one P2WPKH input at its signed size (68 + 1) + 10 overhead = 79,
+ * plus the outputs. The input terms are the shared estimator's; before
+ * #797 they were padded (85 + 1), which made a typical one-in two-out
+ * P2WPKH spend pay about 12 percent over the chosen rate.
  *
  * A plain [Application] is used so this class does not boot Tor or the
  * production Koin graph, as in [PsbtChangeDerivationTest].
@@ -85,16 +88,16 @@ class OutputTypeFeeTest {
 
     @Test
     fun aP2wpkhPaymentIsCountedAt31vB() {
-        // 96 + 31 payment + 31 change
+        // 79 + 31 payment + 31 change
         val done = composeTo(P2WPKH, 50_000L)
-        assertEquals(158L, done.fee)
+        assertEquals(141L, done.fee)
         assertShape(done, P2WPKH_SCRIPT_LEN)
     }
 
     @Test
     fun aTaprootPaymentIsCountedAt43vB() {
         val done = composeTo(P2TR, 50_000L)
-        assertEquals("96 + 43 + 31", 170L, done.fee)
+        assertEquals("79 + 43 + 31", 153L, done.fee)
         assertShape(done, 34)
         assertEquals(0x51, done.paymentScript()[0].toInt() and 0xff)
     }
@@ -102,7 +105,7 @@ class OutputTypeFeeTest {
     @Test
     fun aP2wshPaymentIsCountedAt43vB() {
         val done = composeTo(P2WSH, 50_000L)
-        assertEquals("96 + 43 + 31", 170L, done.fee)
+        assertEquals("79 + 43 + 31", 153L, done.fee)
         assertShape(done, 34)
         assertEquals(0x00, done.paymentScript()[0].toInt() and 0xff)
     }
@@ -110,30 +113,30 @@ class OutputTypeFeeTest {
     @Test
     fun aP2shPaymentIsCountedAt32vB() {
         val done = composeTo(P2SH, 50_000L)
-        assertEquals("96 + 32 + 31", 159L, done.fee)
+        assertEquals("79 + 32 + 31", 142L, done.fee)
         assertShape(done, 23)
     }
 
     @Test
     fun aP2pkhPaymentIsCountedAt34vB() {
         val done = composeTo(P2PKH, 50_000L)
-        assertEquals("96 + 34 + 31", 161L, done.fee)
+        assertEquals("79 + 34 + 31", 144L, done.fee)
         assertShape(done, 25)
     }
 
     @Test
     fun aSpendAllCountsOnlyThePaymentOutput() {
-        // No change output: 96 + the one payment.
+        // No change output: 79 + the one payment.
         val coin = wallet.funded(value = 1_000_000L, index = 0)
         val sats = coin.utxo.value!!
-        assertEquals(127L, composeTo(P2WPKH, sats, listOf(coin)).fee)
-        assertEquals(128L, composeTo(P2SH, sats, listOf(coin)).fee)
-        assertEquals(130L, composeTo(P2PKH, sats, listOf(coin)).fee)
-        assertEquals(139L, composeTo(P2TR, sats, listOf(coin)).fee)
-        assertEquals(139L, composeTo(P2WSH, sats, listOf(coin)).fee)
+        assertEquals(110L, composeTo(P2WPKH, sats, listOf(coin)).fee)
+        assertEquals(111L, composeTo(P2SH, sats, listOf(coin)).fee)
+        assertEquals(113L, composeTo(P2PKH, sats, listOf(coin)).fee)
+        assertEquals(122L, composeTo(P2TR, sats, listOf(coin)).fee)
+        assertEquals(122L, composeTo(P2WSH, sats, listOf(coin)).fee)
         val taproot = composeTo(P2TR, sats, listOf(coin))
         assertEquals(1, taproot.tx.outputs.size)
-        assertEquals(1_000_000L - 139L, taproot.tx.getOutput(0).value.value)
+        assertEquals(1_000_000L - 122L, taproot.tx.getOutput(0).value.value)
     }
 
     @Test
@@ -150,38 +153,38 @@ class OutputTypeFeeTest {
         val suggested = SuggestedFee()
         suggested.defaultPerKB = BigInteger.valueOf(5000L)
         FeeUtil.getInstance().suggestedFee = suggested
-        assertEquals(158L * 5, composeTo(P2WPKH, 50_000L).fee)
-        assertEquals(170L * 5, composeTo(P2TR, 50_000L).fee)
-        // a fractional rate rounds up to the sat: 1.06 sat/vB on 170 vB is 180.2
+        assertEquals(141L * 5, composeTo(P2WPKH, 50_000L).fee)
+        assertEquals(153L * 5, composeTo(P2TR, 50_000L).fee)
+        // a fractional rate rounds up to the sat: 1.06 sat/vB on 153 vB is 162.18
         suggested.defaultPerKB = BigInteger.valueOf(1060L)
-        assertEquals(181L, composeTo(P2TR, 50_000L).fee)
+        assertEquals(163L, composeTo(P2TR, 50_000L).fee)
     }
 
     @Test
     fun coinSelectionUsesTheWiderFeeToo() {
-        // A coin that covers amount + dust + the 158 vB fee but not the 170 vB
+        // A coin that covers amount + dust + the 141 vB fee but not the 153 vB
         // one. For a Taproot payment it used to be picked, then failed with
         // "Change is dust 2" once the real fee came out higher.
         val amount = 50_000L
-        val tight = wallet.funded(value = amount + 546L + 158L, index = 0)
+        val tight = wallet.funded(value = amount + 546L + 141L, index = 0)
         val roomy = wallet.funded(value = 1_000_000L, index = 1)
         val pool = listOf(tight, roomy)
 
         val standard = composeTo(P2WPKH, amount, pool)
         assertEquals(1, standard.tx.inputs.size)
-        assertEquals(158L, standard.fee)
+        assertEquals(141L, standard.fee)
         assertEquals(
             "the tight coin pays the standard output",
-            tight.utxo.value!! - amount - 158L,
+            tight.utxo.value!! - amount - 141L,
             standard.tx.outputs.first { !it.scriptBytes.contentEquals(scriptOf(P2WPKH)) }.value.value
         )
 
         val taproot = composeTo(P2TR, amount, pool)
         assertEquals(1, taproot.tx.inputs.size)
-        assertEquals(170L, taproot.fee)
+        assertEquals(153L, taproot.fee)
         assertEquals(
             "the Taproot send takes the roomy coin",
-            roomy.utxo.value!! - amount - 170L,
+            roomy.utxo.value!! - amount - 153L,
             taproot.tx.outputs.first { !it.scriptBytes.contentEquals(scriptOf(P2TR)) }.value.value
         )
     }
@@ -195,12 +198,13 @@ class OutputTypeFeeTest {
         // change output, selection would stop after two coins and compose
         // would fail with "Change is dust 2".
         val amount = 50_000L
-        val twoInNoChange = 213L   // 2 * (85+1) + 10 + 31
-        val twoInWithChange = 244L // 2 * (85+1) + 10 + 31 + 31
-        val threeInWithChange = 330L
-        val first = wallet.funded(value = 25_390L, index = 0)
-        val second = wallet.funded(value = 25_390L, index = 1)
-        val third = wallet.funded(value = 200L, index = 2)
+        // #797: two signed P2WPKH inputs, 2 * (68 + 1) + 10, plus outputs
+        val twoInNoChange = 179L   // 2 * (68+1) + 10 + 31
+        val twoInWithChange = 210L // 2 * (68+1) + 10 + 31 + 31
+        val threeInWithChange = 279L
+        val first = wallet.funded(value = 25_370L, index = 0)
+        val second = wallet.funded(value = 25_370L, index = 1)
+        val third = wallet.funded(value = 900L, index = 2)
         val sumTwo = first.utxo.value!! + second.utxo.value!!
         assertTrue("two coins miss the with-change fee", sumTwo < amount + 546L + twoInWithChange)
         assertTrue("two coins cover the no-change fee", sumTwo >= amount + 546L + twoInNoChange)
@@ -211,7 +215,7 @@ class OutputTypeFeeTest {
 
         val done = composeTo(P2WPKH, amount, listOf(first, second, third))
         assertEquals(3, done.tx.inputs.size)
-        assertEquals(330L, done.fee)
+        assertEquals(279L, done.fee)
     }
 
     @Test

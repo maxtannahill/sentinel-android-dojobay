@@ -75,8 +75,8 @@ import java.net.InetAddress
  * the fingerprint sorts them by script; nothing else is normalized.
  *
  * Same fixture as [OutputTypeFeeTest]: a P2WPKH coin at 1 sat/vB, so the fee
- * in sats is the estimated size in vB (one P2WPKH input is 85 + 1, plus 10
- * of overhead).
+ * in sats is the estimated size in vB (#797: one P2WPKH input is 68 + 1,
+ * plus 10 of overhead; the input terms are the shared estimator's).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -155,7 +155,8 @@ class MultiOutputComposeTest {
                 FeeUtil.getInstance().suggestedFee = SuggestedFee().apply { defaultPerKB = BigInteger.valueOf(1060L) }
                 go(P2TR, 50_000L, listOf(wallet.funded(1_000_000L, 0)))
             },
-            "change would be dust" to { go(P2WPKH, 1_000_000L - 158L - 100L, listOf(wallet.funded(1_000_000L, 0))) },
+            // #797: 79 + 31 + 31 = 141 vB fee on one P2WPKH coin
+            "change would be dust" to { go(P2WPKH, 1_000_000L - 141L - 100L, listOf(wallet.funded(1_000_000L, 0))) },
             "change is the destination" to { go(wallet.changeAddress, 50_000L, listOf(wallet.funded(1_000_000L, 0))) },
             "pinned coins short of the fee" to {
                 go(P2WPKH, 40_000L, listOf(wallet.funded(40_100L, 0)), e = true)
@@ -226,7 +227,7 @@ class MultiOutputComposeTest {
         val golden = golden()
         assertTrue(golden.getValue("p2wpkh with change").contains("a1b2c3d4540000800000008000000080010000000400000"))
         assertTrue(golden.getValue("three coins by the multi-coin loop").startsWith("in=d6762d04"))
-        assertTrue(golden.getValue("spend all of two coins").contains("fee=225"))
+        assertTrue(golden.getValue("spend all of two coins").contains("fee=191"))
         assertEquals(14, golden.values.count { it.startsWith("in=") })
         // A Postmix P2PKH payment must produce P2PKH change (76a914...),
         // not the bech32 change a deposit BIP84 account would use.
@@ -250,14 +251,14 @@ class MultiOutputComposeTest {
             listOf(pay(P2WPKH, 50_000L), pay(P2TR, 60_000L), pay(P2SH, 70_000L)),
             listOf(wallet.funded(1_000_000L, 0))
         )
-        // 96 + 31 + 43 + 32 + 31 change
-        assertEquals(233L, done.fee)
+        // #797: 79 + 31 + 43 + 32 + 31 change
+        assertEquals(216L, done.fee)
         assertEquals(4, done.tx.outputs.size)
         assertEquals(50_000L, valueTo(done, P2WPKH))
         assertEquals(60_000L, valueTo(done, P2TR))
         assertEquals(70_000L, valueTo(done, P2SH))
         val change = done.tx.outputs.single { it.scriptBytes.contentEquals(wallet.changeScript) }
-        assertEquals(1_000_000L - 180_000L - 233L, change.value.value)
+        assertEquals(1_000_000L - 180_000L - 216L, change.value.value)
         assertEquals("inputs minus outputs is the fee", 1_000_000L - done.tx.outputs.sumOf { it.value.value }, done.fee)
         assertEquals(180_000L, composer.getComposedAmountSats())
         assertEquals(
@@ -273,8 +274,8 @@ class MultiOutputComposeTest {
             listOf(pay(P2PKH, 50_000L), pay(P2WSH, 60_000L), pay(wallet.receiveAddress(7), 70_000L)),
             listOf(wallet.funded(1_000_000L, 0))
         )
-        // 96 + 34 + 43 + 31 + 31 change
-        assertEquals(235L, done.fee)
+        // #797: 79 + 34 + 43 + 31 + 31 change
+        assertEquals(218L, done.fee)
         for ((i, out) in done.tx.outputs.withIndex()) {
             val derivations = done.outputMaps[i].filter { it.keyType == PSBT.PSBT_OUT_BIP32_DERIVATION.toInt() }
             if (out.scriptBytes.contentEquals(wallet.changeScript)) {
@@ -378,7 +379,8 @@ class MultiOutputComposeTest {
         assertNoOutputCarriesDerivation(bip44, listOf(payRest(P2PKH)), spendAll = true)
         assertNoOutputCarriesDerivation(postmix, listOf(payRest(P2WPKH)), spendAll = true)
         val exactP2wpkh = 50_000L
-        val exactFee = 127L
+        // #797: 79 + 31 = 110 vB, no change output
+        val exactFee = 110L
         assertNoOutputCarriesDerivation(
             bip84,
             listOf(pay(P2WPKH, exactP2wpkh)),
@@ -468,11 +470,11 @@ class MultiOutputComposeTest {
 
     @Test
     fun aLeftoverJustBelowTheNoChangeFeeIsNotEnoughFunds() {
-        // 1 sat/vB, one P2WPKH payment, no-change fee 127. A leftover
-        // of 125 or 126 cannot cover the fee, so the refusal is
+        // #797: 1 sat/vB, one P2WPKH payment, no-change fee 110 (79 + 31).
+        // A leftover of 108 or 109 cannot cover the fee, so the refusal is
         // "Not enough funds", not "Change is dust 1".
         val poolFor = { leftover: Long -> listOf(wallet.funded(50_000L + leftover, 0)) }
-        for (leftover in listOf(125L, 126L)) {
+        for (leftover in listOf(108L, 109L)) {
             assertEquals(
                 "leftover $leftover",
                 "refused ComposeException: Not enough funds",
@@ -620,17 +622,17 @@ class MultiOutputComposeTest {
             listOf(pay(P2TR, 100_000L), payRest(P2WPKH)),
             listOf(wallet.funded(300_000L, 0), wallet.funded(200_000L, 1))
         )
-        // two inputs 2 * 86 + 10, then 43 + 31, no change
-        assertEquals(256L, done.fee)
+        // #797: two inputs 2 * (68 + 1) + 10, then 43 + 31, no change
+        assertEquals(222L, done.fee)
         assertEquals(2, done.tx.inputs.size)
         assertEquals(2, done.tx.outputs.size)
         assertEquals(100_000L, valueTo(done, P2TR))
-        assertEquals(500_000L - 100_000L - 256L, valueTo(done, P2WPKH))
+        assertEquals(500_000L - 100_000L - 222L, valueTo(done, P2WPKH))
         assertTrue(done.tx.outputs.none { it.scriptBytes.contentEquals(wallet.changeScript) })
         assertTrue(done.outputMaps.all { m -> m.none { it.keyType == PSBT.PSBT_OUT_BIP32_DERIVATION.toInt() } })
-        assertEquals(500_000L - 256L, composer.getComposedAmountSats())
+        assertEquals(500_000L - 222L, composer.getComposedAmountSats())
         assertEquals(
-            listOf(pay(P2TR, 100_000L), payRest(P2WPKH).copy(amountSats = 399_744L)),
+            listOf(pay(P2TR, 100_000L), payRest(P2WPKH).copy(amountSats = 399_778L)),
             composer.getComposedPayments()
         )
     }
@@ -638,7 +640,7 @@ class MultiOutputComposeTest {
     @Test
     fun aSpendAllWhoseRestIsDustIsRefused() {
         val pool = listOf(wallet.funded(100_000L, 0))
-        // 96 + 43 + 31 = 170; the rest is 100_000 - 99_500 - 170 = 330
+        // #797: 79 + 43 + 31 = 153; the rest is 100_000 - 99_500 - 153 = 347
         assertEquals(
             "refused ComposeException: Amount after fee is dust",
             batch(listOf(pay(P2TR, 99_500L), payRest(P2WPKH)), pool)
@@ -713,9 +715,9 @@ class MultiOutputComposeTest {
             batch(listOf(pay(P2WPKH, 600_000L), pay(P2TR, 600_000L)), listOf(wallet.funded(1_000_000L, 0)))
         )
         // a pinned set says the selection is short, with the fee in the figure:
-        // 96 + 31 + 43 + 31 = 201
+        // #797: 79 + 31 + 43 + 31 = 184
         assertEquals(
-            "refused InsufficientSelectionException: Selected coins (100000 sats) do not cover amount + fee (100201 sats)",
+            "refused InsufficientSelectionException: Selected coins (100000 sats) do not cover amount + fee (100184 sats)",
             batch(listOf(pay(P2WPKH, 40_000L), pay(P2TR, 60_000L)), listOf(wallet.funded(100_000L, 0)), explicit = true)
         )
     }
@@ -723,15 +725,15 @@ class MultiOutputComposeTest {
     @Test
     fun leftoverChangeThatIsDustStillSaysSo() {
         // Pre-fee change is above dust, so this is not "Change is dust 1".
-        // After the 158 vB fee the leftover is 542, under the 546 dust
-        // limit: that is still "Change is dust 2".
-        val amount = 1_000_000L - 700L
+        // #797: after the 141 vB fee the leftover is 545, under the 546
+        // dust limit: that is still "Change is dust 2".
+        val amount = 1_000_000L - 686L
         assertEquals(
             "refused ComposeException: Change is dust 2",
             legacy(P2WPKH, amount, listOf(wallet.funded(1_000_000L, 0)))
         )
         // a batch whose leftover after a larger fee is also dust
-        // 96 + 31 + 43 + 31 = 201, leftover 499
+        // #797: 79 + 31 + 43 + 31 = 184, leftover 516
         assertEquals(
             "refused ComposeException: Change is dust 2",
             batch(
@@ -781,7 +783,7 @@ class MultiOutputComposeTest {
         // L1: the absorbed leftover is compared with < 546, so 546 is a
         // valid rest and 545 is refused, on both the batch and the
         // single-payment absorb path.
-        val noChangeP2wpkh = 127L // 96 + 31
+        val noChangeP2wpkh = 110L // #797: 79 + 31
         val acceptedCoin = 546L + noChangeP2wpkh
         val refusedCoin = 545L + noChangeP2wpkh
         assertTrue(
@@ -800,8 +802,8 @@ class MultiOutputComposeTest {
             legacy(P2WPKH, refusedCoin, listOf(wallet.funded(refusedCoin, 1)))
         )
 
-        // batch: no-change fee for P2TR + P2WPKH is 96 + 43 + 31 = 170
-        val noChangeBatch = 170L
+        // batch: no-change fee for P2TR + P2WPKH is 79 + 43 + 31 = 153
+        val noChangeBatch = 153L
         val coin = 100_000L
         assertTrue(
             batch(
@@ -892,8 +894,8 @@ class MultiOutputComposeTest {
     fun aBatchThatFitsExactlyHasNoChangeAndTheFeeCoversTheSignedSize() {
         // I3: coins == payments + the no-change fee. Payments stay at
         // the amounts given; there is no change output.
-        // 96 + 31 + 43 = 170
-        val feeNoChange = 170L
+        // #797: 79 + 31 + 43 = 153
+        val feeNoChange = 153L
         val payments = listOf(pay(P2WPKH, 50_000L), pay(P2TR, 40_000L))
         val coin = 90_000L + feeNoChange
         val funded = wallet.funded(coin, 0)
@@ -916,7 +918,7 @@ class MultiOutputComposeTest {
         assertEquals(coin - signed.outputs.sumOf { it.value.value }, done.fee)
 
         // the same exact fill on the single-payment path
-        val singleFee = 127L // 96 + 31
+        val singleFee = 110L // #797: 79 + 31
         val singleCoin = 50_000L + singleFee
         val singleFunded = wallet.funded(singleCoin, 1)
         val single = composeBatch(composer(), listOf(pay(P2WPKH, 50_000L)), listOf(singleFunded))
@@ -938,7 +940,7 @@ class MultiOutputComposeTest {
         // a batch whose total equals the coin does not touch either payment.
         assertTrue(batch(listOf(pay(P2WPKH, 1_000_000L)), listOf(wallet.funded(1_000_000L, 0))).startsWith("in="))
         assertEquals(
-            "refused InsufficientSelectionException: Selected coins (1000000 sats) do not cover amount + fee (1000201 sats)",
+            "refused InsufficientSelectionException: Selected coins (1000000 sats) do not cover amount + fee (1000184 sats)",
             batch(
                 listOf(pay(P2WPKH, 400_000L), pay(P2TR, 600_000L)),
                 listOf(wallet.funded(1_000_000L, 0)),
@@ -949,16 +951,16 @@ class MultiOutputComposeTest {
 
     @Test
     fun selectionCountsEveryOutputOfTheBatch() {
-        // A coin that covers the total + dust + a two-output fee (96 + 31 +
-        // 31 = 158) but not the three-output one (96 + 31 + 43 + 31 = 201)
+        // A coin that covers the total + dust + a two-output fee (79 + 31 +
+        // 31 = 141) but not the three-output one (79 + 31 + 43 + 31 = 184)
         // must be passed over for one that does.
         val total = 50_000L + 20_000L
-        val tight = wallet.funded(total + 546L + 158L, 0)
+        val tight = wallet.funded(total + 546L + 141L, 0)
         val roomy = wallet.funded(1_000_000L, 1)
         val done = composeBatch(composer(), listOf(pay(P2WPKH, 50_000L), pay(P2TR, 20_000L)), listOf(tight, roomy))
         assertEquals(1, done.tx.inputs.size)
         assertEquals(roomy.utxo.txHash, done.tx.inputs[0].outpoint.hash.toString())
-        assertEquals(201L, done.fee)
+        assertEquals(184L, done.fee)
     }
 
     @Test

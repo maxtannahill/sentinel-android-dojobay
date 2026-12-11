@@ -21,9 +21,18 @@ public class FeeUtil extends com.samourai.wallet.util.FeeUtil {
             "Samourai (bitcoind)",
     };
 
-    private static final int ESTIMATED_INPUT_LEN_P2PKH = 158;       // (148), compressed key (180 uncompressed key)
-    private static final int ESTIMATED_INPUT_LEN_P2SH_P2WPKH = 108; // p2sh, includes segwit discount (ex: 146)
-    private static final int ESTIMATED_INPUT_LEN_P2WPKH = 85;       // bech32, p2wpkh
+    /**
+     * #797: the signed virtual sizes of one input, the same terms the
+     * shared extlibj estimator uses (147/91/68; the sweep path has paid
+     * those figures since #722 and RealVsizeEstimateTest proves they
+     * cover the signed size for every input format). The padded terms
+     * this subclass used to carry (158/108/85) made a typical one-in
+     * two-out P2WPKH send pay about 12 percent over the chosen rate.
+     * The fixed overhead below stays 10 vB.
+     */
+    private static final int ESTIMATED_INPUT_LEN_P2PKH = 147;       // compressed key (180 uncompressed key)
+    private static final int ESTIMATED_INPUT_LEN_P2SH_P2WPKH = 91; // p2sh, includes segwit discount
+    private static final int ESTIMATED_INPUT_LEN_P2WPKH = 68;       // bech32, p2wpkh
     /**
      * #722: the size counted for an output with no script to read, the
      * largest standard output (P2WSH, P2TR), so it can never undershoot.
@@ -176,7 +185,13 @@ public class FeeUtil extends com.samourai.wallet.util.FeeUtil {
         return 8 + lengthPrefix + length;
     }
 
-    /** The inputs and the 10 vB of fixed transaction overhead. Input sizes are padded and unchanged. */
+    /**
+     * #797: the inputs at their signed virtual sizes (the shared
+     * estimator's terms, 147/91/68) plus 10 vB of fixed transaction
+     * overhead (version 4, input count, output count; the segwit
+     * marker and flag are discounted to a half vB each, so the 10.5
+     * rounds up under the weight math and the figure stays 10).
+     */
     private int inputsAndOverhead(int inputsP2PKH, int inputsP2SHP2WPKH, int inputsP2WPKH)   {
         return (inputsP2PKH * ESTIMATED_INPUT_LEN_P2PKH) + (inputsP2SHP2WPKH * ESTIMATED_INPUT_LEN_P2SH_P2WPKH) + (inputsP2WPKH * ESTIMATED_INPUT_LEN_P2WPKH) + inputsP2PKH + inputsP2SHP2WPKH + inputsP2WPKH + 8 + 1 + 1;
     }

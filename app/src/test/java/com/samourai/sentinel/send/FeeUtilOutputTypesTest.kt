@@ -78,17 +78,19 @@ class FeeUtilOutputTypesTest {
     }
 
     @Test
-    fun `the input terms are the padded ones they always were`() {
-        // 85 + 1, 158 + 1, 108 + 1 per input, 10 overhead, no outputs
-        assertEquals(96, fees.estimatedSizeForOutputs(0, 0, 1, emptyList()))
-        assertEquals((158 + 1) + 10, fees.estimatedSizeForOutputs(1, 0, 0, emptyList()))
-        assertEquals((108 + 1) + 10, fees.estimatedSizeForOutputs(0, 1, 0, emptyList()))
+    fun `the input terms are the signed sizes the shared estimator uses`() {
+        // #797: 68 + 1, 147 + 1, 91 + 1 per input, 10 overhead, no outputs.
+        // The padded terms (85/158/108) made a typical one-in two-out
+        // P2WPKH spend pay about 12 percent over the chosen rate.
+        assertEquals(79, fees.estimatedSizeForOutputs(0, 0, 1, emptyList()))
+        assertEquals((147 + 1) + 10, fees.estimatedSizeForOutputs(1, 0, 0, emptyList()))
+        assertEquals((91 + 1) + 10, fees.estimatedSizeForOutputs(0, 1, 0, emptyList()))
     }
 
     @Test
     fun `a mix of every type is counted by type, inputs untouched`() {
-        // 96 for one P2WPKH input plus overhead.
-        val inputs = 96
+        // 79 for one P2WPKH input plus overhead (#797: 68 + 1 + 10).
+        val inputs = 79
         assertEquals(inputs + 31 + 31, size(listOf(p2wpkh, p2wpkh)))
         assertEquals(inputs + 43 + 31, size(listOf(p2tr, p2wpkh)))
         assertEquals(inputs + 43 + 43, size(listOf(p2tr, p2wsh)))
@@ -109,27 +111,28 @@ class FeeUtilOutputTypesTest {
     fun `the change output type counts like any other`() {
         // Taproot change is not produced yet (change follows the sending
         // account), but the count must follow the script when it is.
-        assertEquals(96 + 31 + 43, size(listOf(p2wpkh, p2tr)))
-        assertEquals(96 + 43 + 43, size(listOf(p2tr, p2tr)))
+        assertEquals(79 + 31 + 43, size(listOf(p2wpkh, p2tr)))
+        assertEquals(79 + 43 + 43, size(listOf(p2tr, p2tr)))
     }
 
     @Test
-    fun `input types still weigh what they did`() {
-        // P2PKH 158 + 1, P2SH-P2WPKH 108 + 1, P2WPKH 85 + 1, overhead 10.
+    fun `input types weigh their signed sizes`() {
+        // #797: P2PKH 147 + 1, P2SH-P2WPKH 91 + 1, P2WPKH 68 + 1,
+        // overhead 10 - the shared estimator's terms.
         assertEquals(
-            (158 + 1) + (108 + 1) + (85 + 1) + 10 + 43 + 31,
+            (147 + 1) + (91 + 1) + (68 + 1) + 10 + 43 + 31,
             fees.estimatedSizeForOutputs(1, 1, 1, listOf(p2tr, p2wpkh))
         )
     }
 
     @Test
     fun `an output with no known script counts as the largest standard output`() {
-        assertEquals(96 + 31 + 43, size(listOf(p2wpkh, ByteArray(0))))
+        assertEquals(79 + 31 + 43, size(listOf(p2wpkh, ByteArray(0))))
     }
 
     @Test
     fun `no outputs is just inputs and overhead`() {
-        assertEquals(96, size(emptyList()))
+        assertEquals(79, size(emptyList()))
     }
 
     @Test
@@ -169,12 +172,16 @@ class FeeUtilOutputTypesTest {
 
     @Test
     fun `the fee follows the script-based size at the suggested rate`() {
-        assertEquals(170L, fees.estimatedFeeForOutputs(0, 0, 1, listOf(p2tr, p2wpkh)).toLong())
+        // #797: 79 + 43 + 31 = 153 vB for one P2WPKH input, a P2TR
+        // payment and a P2WPKH change at 1 sat/vB (was 170 padded).
+        assertEquals(153L, fees.estimatedFeeForOutputs(0, 0, 1, listOf(p2tr, p2wpkh)).toLong())
         val suggested = SuggestedFee()
         suggested.defaultPerKB = BigInteger.valueOf(10_000L)
         fees.suggestedFee = suggested
-        assertEquals(1_590L, fees.estimatedFeeForOutputs(0, 0, 1, listOf(p2wpkh, p2sh)).toLong())
-        assertEquals(1_700L, fees.estimatedFeeForOutputs(0, 0, 1, listOf(p2wsh, p2wpkh)).toLong())
+        // 79 + 31 + 32 = 142 vB at 10 sat/vB
+        assertEquals(1_420L, fees.estimatedFeeForOutputs(0, 0, 1, listOf(p2wpkh, p2sh)).toLong())
+        // 79 + 43 + 31 = 153 vB at 10 sat/vB
+        assertEquals(1_530L, fees.estimatedFeeForOutputs(0, 0, 1, listOf(p2wsh, p2wpkh)).toLong())
     }
 
     @Test
