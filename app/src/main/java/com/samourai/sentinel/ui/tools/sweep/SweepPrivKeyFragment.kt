@@ -44,6 +44,7 @@ import com.samourai.sentinel.data.PubKeyCollection
 import com.samourai.sentinel.data.PubKeyModel
 import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.data.repository.ExchangeRateRepository
+import com.samourai.sentinel.data.repository.FeeFreshness
 import com.samourai.sentinel.data.repository.FeeRepository
 import com.samourai.sentinel.data.repository.collapsedNormalPerVb
 import com.samourai.sentinel.data.repository.TransactionsRepository
@@ -728,6 +729,14 @@ class PreviewBottomSheet : GenericBottomSheet() {
 
     private var selectedFee: Long = 1000L
 
+    // #784: the user moved the slider or turned Custom on; a refreshed
+    // estimate then leaves their rate alone.
+    private var userChoseFeeRate = false
+    // #784: the freshness of the tiers this preview's slider is built on.
+    private var appliedTiersFreshness: FeeFreshness = FeeFreshness.Defaults
+    // #784: the repository tiers (per-kB, before normalisation) the slider was built on.
+    private var appliedRepositoryTiers: Triple<Long, Long, Long>? = null
+
     // #77: the typed fee rate (and freshness note) on the fee selector.
     private var customFeeControl: CustomFeeControl? = null
 
@@ -1085,41 +1094,9 @@ class PreviewBottomSheet : GenericBottomSheet() {
             binding.feeSelector.selectedFeeRate.text = formatted
             formatted
         }
-        if (feeLow == feeMed && feeMed == feeHigh) {
-            feeLow = (feeMed.toDouble() * 0.85).toLong()
-            feeHigh = (feeMed.toDouble() * 1.15).toLong()
-            val loSf = SuggestedFee()
-            loSf.defaultPerKB = BigInteger.valueOf(feeLow * 1000L)
-            feeRepository.setLowFee(loSf)
-            val hiSf = SuggestedFee()
-            hiSf.defaultPerKB = BigInteger.valueOf(feeHigh * 1000L)
-            feeRepository.setHighFee(hiSf)
-        } else if (feeLow == feeMed || feeMed == feeHigh) {
-            // #306: same always-true check as Send (#305). Stored
-            // per-KB value was High. Normal is the average, stored as Normal.
-            feeMed = collapsedNormalPerVb(feeLow, feeMed, feeHigh)
-            val miSf = SuggestedFee()
-            miSf.defaultPerKB = BigInteger.valueOf(feeMed * 1000L)
-            feeRepository.setNormalFee(miSf)
-        }
-        if (feeLow < 1L) {
-            feeLow = 1L
-            val loSf = SuggestedFee()
-            loSf.defaultPerKB = BigInteger.valueOf(feeLow * 1000L)
-            feeRepository.setLowFee(loSf)
-        }
-        if (feeMed < 1L) {
-            feeMed = 1L
-            val miSf = SuggestedFee()
-            miSf.defaultPerKB = BigInteger.valueOf(feeMed * 1000L)
-            feeRepository.setNormalFee(miSf)
-        }
-        if (feeHigh < 1L) {
-            feeHigh = 1L
-            val hiSf = SuggestedFee()
-            hiSf.defaultPerKB = BigInteger.valueOf(feeHigh * 1000L)
-            feeRepository.setHighFee(hiSf)
-        }
+        normalizeFeeTiers()
+        appliedRepositoryTiers = repositoryTiersPerKb()
+        appliedTiersFreshness = feeRepository.freshness()
         binding.feeSelector.selectedFeeRateLayman.text = getString(R.string.normal)
         feeRepository.sanitizeFee()
         binding.feeSelector.selectedFeeRate.text = ("$feeMed sat/vB")
@@ -1134,6 +1111,12 @@ class PreviewBottomSheet : GenericBottomSheet() {
             (((binding.feeSelector.feeSlider.value + multiplier) / multiplier)*1000).toLong()
         var nbBlocks = 6
         binding.feeSelector.feeSlider.addOnChangeListener { slider, sliderVal, fromUser ->
+            // #784: a slider the user moved is their own rate.
+            if (fromUser) {
+                userChoseFeeRate = true
+                // The rate is the user's now: the "updated" cue no longer applies.
+                customFeeControl?.showUpdatedCue(false)
+            }
             // #77: a typed rate owns the fee while Custom is on.
             if (customFeeControl?.active == true) return@addOnChangeListener
             val value = (sliderVal + multiplier) / multiplier
@@ -1203,9 +1186,120 @@ class PreviewBottomSheet : GenericBottomSheet() {
                 showCost(computeFee(bipFormat, utxoList, SweepFee.feePerVb(selectedFee)))
                 setSweepEnabled(true)
             },
+            onActiveChanged = { active ->
+                if (active) {
+                    userChoseFeeRate = true
+                    customFeeControl?.showUpdatedCue(false)
+                }
+            },
         ).also {
             it.attach()
-            it.showFreshness(feeRepository.freshness())
+            it.showFreshness(appliedTiersFreshness)
+        }
+        // #784: same as Send: a stale, unknown-age or defaults-only cache
+        // is refreshed when a Dojo is configured. Sweep's slider cost
+        // readout is not blocked while the fetch runs.
+        feeRepository.refreshIfStale()
+    }
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        if (_binding == null || !hasPreviewState()) return
+        feeRepository.getFees().observe(viewLifecycleOwner) {
+            onFeeEstimatesChanged()
+        }
+    }
+
+    /**
+     * #784: same rule as Send. New tiers are applied to the slider and the
+     * Normal tier re-applied unless the user moved the slider or picked
+     * Custom; then their rate stays and the note keeps describing the
+     * tiers this preview is using.
+     */
+    private fun onFeeEstimatesChanged() {
+        if (_binding == null) return
+        if (repositoryTiersPerKb() == appliedRepositoryTiers) {
+            appliedTiersFreshness = feeRepository.freshness()
+        } else if (!userChoseFeeRate) {
+            applyRefreshedTiers()
+        }
+        customFeeControl?.showFreshness(appliedTiersFreshness)
+    }
+
+    private fun repositoryTiersPerKb(): Triple<Long, Long, Long> = Triple(
+        feeRepository.getLowFee().defaultPerKB.toLong(),
+        feeRepository.getNormalFee().defaultPerKB.toLong(),
+        feeRepository.getHighFee().defaultPerKB.toLong(),
+    )
+
+    /** Re-reads the repository tiers and re-applies the Normal tier. */
+    private fun applyRefreshedTiers() {
+        val multiplier = 10000
+        val slider = binding.feeSelector.feeSlider
+        feeLow = feeRepository.getLowFee().defaultPerKB.toLong() / 1000L
+        feeMed = feeRepository.getNormalFee().defaultPerKB.toLong() / 1000L
+        feeHigh = feeRepository.getHighFee().defaultPerKB.toLong() / 1000L
+        val high = feeHigh / 2 + feeHigh
+        val feeHighSliderValue = (high * multiplier)
+        val valueTo = (feeHighSliderValue - multiplier).toFloat()
+        val sliderCeiling =
+            (if (valueTo <= 0) feeHighSliderValue.toFloat() else valueTo).coerceAtLeast(2F)
+        normalizeFeeTiers()
+        appliedRepositoryTiers = repositoryTiersPerKb()
+        appliedTiersFreshness = feeRepository.freshness()
+        if (slider.value > sliderCeiling) slider.value = sliderCeiling
+        if (slider.valueTo != sliderCeiling) slider.valueTo = sliderCeiling
+        val feeMedSliderValue = (feeMed * multiplier)
+        binding.feeSelector.selectedFeeRateLayman.text = getString(R.string.normal)
+        feeRepository.sanitizeFee()
+        binding.feeSelector.selectedFeeRate.text = ("$feeMed sat/vB")
+        slider.value = (feeMedSliderValue - multiplier + 1).toFloat().coerceIn(1F, sliderCeiling)
+        setFeeLabels()
+        val rate = (slider.value + multiplier) / multiplier
+        selectedFee = (rate * 1000).toLong()
+        showCost(computeFee(bipFormat, utxoList, SweepFee.feePerVb(selectedFee)))
+        // #784 L2: this preview is the confirm screen. Once it has been laid
+        // out, the user may be about to tap Sweep on the old cost, so say
+        // that the estimate moved. Before the first layout nothing was
+        // shown yet, so no cue. The cue names no amount (Street Mode).
+        customFeeControl?.showUpdatedCue(slider.isLaidOut)
+    }
+
+    private fun normalizeFeeTiers() {
+        if (feeLow == feeMed && feeMed == feeHigh) {
+            feeLow = (feeMed.toDouble() * 0.85).toLong()
+            feeHigh = (feeMed.toDouble() * 1.15).toLong()
+            val loSf = SuggestedFee()
+            loSf.defaultPerKB = BigInteger.valueOf(feeLow * 1000L)
+            feeRepository.setLowFee(loSf)
+            val hiSf = SuggestedFee()
+            hiSf.defaultPerKB = BigInteger.valueOf(feeHigh * 1000L)
+            feeRepository.setHighFee(hiSf)
+        } else if (feeLow == feeMed || feeMed == feeHigh) {
+            // #306: same always-true check as Send (#305). Stored
+            // per-KB value was High. Normal is the average, stored as Normal.
+            feeMed = collapsedNormalPerVb(feeLow, feeMed, feeHigh)
+            val miSf = SuggestedFee()
+            miSf.defaultPerKB = BigInteger.valueOf(feeMed * 1000L)
+            feeRepository.setNormalFee(miSf)
+        }
+        if (feeLow < 1L) {
+            feeLow = 1L
+            val loSf = SuggestedFee()
+            loSf.defaultPerKB = BigInteger.valueOf(feeLow * 1000L)
+            feeRepository.setLowFee(loSf)
+        }
+        if (feeMed < 1L) {
+            feeMed = 1L
+            val miSf = SuggestedFee()
+            miSf.defaultPerKB = BigInteger.valueOf(feeMed * 1000L)
+            feeRepository.setNormalFee(miSf)
+        }
+        if (feeHigh < 1L) {
+            feeHigh = 1L
+            val hiSf = SuggestedFee()
+            hiSf.defaultPerKB = BigInteger.valueOf(feeHigh * 1000L)
+            feeRepository.setHighFee(hiSf)
         }
     }
 

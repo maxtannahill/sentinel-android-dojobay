@@ -3,6 +3,7 @@ package com.samourai.sentinel.core.access
 import com.samourai.sentinel.data.db.PayloadCipher
 import com.samourai.sentinel.data.db.PayloadReadException
 import com.samourai.sentinel.data.db.PayloadRecord
+import com.samourai.sentinel.data.db.TestPayloadRecordIo
 import com.samourai.sentinel.util.Hash
 import com.samourai.wallet.crypto.AESUtil
 import com.samourai.wallet.crypto.AesGcm
@@ -45,8 +46,8 @@ class PinStorageMigrationTest {
     @Test
     fun migratesLegacyPinAndPayloadThenRejectsTamper() {
         val dir = tempDir()
-        val collections = PayloadRecord(dir.absolutePath, "collections.payload")
-        val dojo = PayloadRecord(dir.absolutePath, "dojo.payload")
+        val collections = TestPayloadRecordIo().record("collections.payload", dir)
+        val dojo = TestPayloadRecordIo().record("dojo.payload", dir)
         val collectionsPlain = """{"collections":[{"id":"wallet-1"}]}"""
         val dojoPlain = """{"pairing":{"url":"http://dojo.example","apikey":"node-key"}}"""
 
@@ -114,7 +115,7 @@ class PinStorageMigrationTest {
     @Test
     fun enableDoesNotStoreVerifierAndDisableWritesPlaintext() {
         val dir = tempDir()
-        val record = PayloadRecord(dir.absolutePath, "collections.payload")
+        val record = TestPayloadRecordIo().record("collections.payload", dir)
         val plain = """{"collections":[{"id":"fresh"}]}"""
         record.file.parentFile?.mkdirs()
         record.file.writeText(plain)
@@ -148,7 +149,7 @@ class PinStorageMigrationTest {
     @Test
     fun unlockRewritesPlaintextLeftAfterThePinWasSaved() {
         val dir = tempDir()
-        val record = PayloadRecord(dir.absolutePath, "collections.payload")
+        val record = TestPayloadRecordIo().record("collections.payload", dir)
         val plain = """{"collections":[{"id":"pending"}]}"""
         record.file.parentFile?.mkdirs()
         record.file.writeText(plain)
@@ -167,7 +168,7 @@ class PinStorageMigrationTest {
     @Test
     fun secondEnableKeepsThePayloadReadable() {
         val dir = tempDir()
-        val record = PayloadRecord(dir.absolutePath, "collections.payload")
+        val record = TestPayloadRecordIo().record("collections.payload", dir)
         val plain = """{"collections":[{"id":"again"}]}"""
         record.file.parentFile?.mkdirs()
         record.file.writeText(plain)
@@ -187,7 +188,7 @@ class PinStorageMigrationTest {
     @Test
     fun enableRefusesADifferentPinWhileThePreviousVerifierRemains() {
         val dir = tempDir()
-        val record = PayloadRecord(dir.absolutePath, "collections.payload")
+        val record = TestPayloadRecordIo().record("collections.payload", dir)
         val plain = """{"collections":[{"id":"legacy-enable"}]}"""
         writeLegacy(record, plain)
         val previous = record.file.readText()
@@ -218,7 +219,7 @@ class PinStorageMigrationTest {
     @Test
     fun writeRefusesPayloadWhenPinIsSetWithoutDataKey() {
         val dir = tempDir()
-        val record = PayloadRecord(dir.absolutePath, "collections.payload")
+        val record = TestPayloadRecordIo().record("collections.payload", dir)
         access.pin = PIN
         access.setPinProtected(true)
         try {

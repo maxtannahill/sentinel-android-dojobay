@@ -19,6 +19,7 @@ import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.data.repository.ExchangeRateRepository
 import com.samourai.sentinel.data.repository.FeeRepository
 import com.samourai.sentinel.test.LiveActivities
+import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.wallet.api.backend.beans.UnspentOutput
 import org.junit.After
@@ -75,6 +76,9 @@ class SweepCollectionRaceTest {
                     single { SentinelCollectionStore() }
                     single { FeeRepository() }
                     single { ExchangeRateRepository() }
+                    // #784: the sweep fee selector asks the fee cache to
+                    // refresh when not fresh; that check reads DojoUtility.
+                    single { DojoUtility() }
                 }
             )
         }

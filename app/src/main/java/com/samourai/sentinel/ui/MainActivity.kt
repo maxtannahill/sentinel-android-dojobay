@@ -12,11 +12,17 @@ import com.samourai.sentinel.BuildConfig
 import com.samourai.sentinel.R
 import com.samourai.sentinel.core.access.AccessFactory
 import com.samourai.sentinel.core.access.PinVault
+import com.samourai.sentinel.core.access.PrefsPinMaterialStore
 import com.samourai.sentinel.core.access.UnlockResult
+import com.samourai.sentinel.data.db.SentinelRoomDb
 import com.samourai.sentinel.data.db.appWalletPayloads
+import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.data.repository.FeeRepository
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.home.HomeActivity
+import com.samourai.sentinel.ui.settings.eraseWalletData
+import com.samourai.sentinel.ui.settings.eraseWalletPayloadFiles
+import com.samourai.sentinel.util.UtxoMetaUtil
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.ui.views.KdfProgressOverlay
 import com.samourai.sentinel.ui.views.LockScreenDialog
@@ -36,6 +42,8 @@ class MainActivity : AppCompatActivity() {
     private val dojoUtil: DojoUtility by inject(DojoUtility::class.java);
     private val accessFactory: AccessFactory by inject(AccessFactory::class.java);
     private val feeRepository: FeeRepository by inject(FeeRepository::class.java);
+    private val roomDb: SentinelRoomDb by inject(SentinelRoomDb::class.java)
+    private val collectionRepository: CollectionRepository by inject(CollectionRepository::class.java)
 
     /** #290: pushed over an expired activity rather than starting a fresh task. */
     private val isRelock: Boolean by lazy { intent?.getBooleanExtra(EXTRA_RELOCK, false) == true }
@@ -97,6 +105,9 @@ class MainActivity : AppCompatActivity() {
                 withContext(Dispatchers.IO) {
                     PinVault(prefsUtil).unlock(pin, appWalletPayloads(filesDir))
                 }
+            } catch (e: CancellationException) {
+                // The activity is gone; nothing below may touch its UI.
+                throw e
             } catch (e: Exception) {
                 Timber.e(e, "Unlock failed")
                 UnlockResult.Unavailable("Could not open saved unlock data. Try again.")
@@ -121,13 +132,100 @@ class MainActivity : AppCompatActivity() {
                     // and the toast repeats the same words.
                     dialog.resetPad(message)
                     Toast.makeText(this@MainActivity, message, Toast.LENGTH_LONG).show()
+                    // #790: a refusal a retry cannot clear needs a way out.
+                    if (result is UnlockResult.Unavailable && result.reason.offersErase()) {
+                        showRecoveryDialog(message)
+                    }
                 },
                 onSuccess = {
+                    // #790: unlock tried to seal the PIN data; say so if it still could not.
+                    warnIfPinWrapUnsealed(this@MainActivity, PrefsPinMaterialStore(prefsUtil))
                     delay(100)
                     dojoUtil.read()
                     navigate()
                 },
             )
+        }
+    }
+
+    /**
+     * #790: the saved PIN data cannot be used and a retry will not change
+     * that. Names the problem and offers the erase; Close is the default.
+     */
+    private fun showRecoveryDialog(reason: String) {
+        if (isFinishing || isDestroyed) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.pin_recovery_title)
+            .setMessage(getString(R.string.pin_recovery_body, reason))
+            .setPositiveButton(R.string.pin_recovery_close, null)
+            .setNeutralButton(R.string.pin_recovery_erase) { _, _ -> showEraseConfirmDialog() }
+            .show()
+    }
+
+    /** #790: the confirmation, which names what is deleted. */
+    private fun showEraseConfirmDialog() {
+        if (isFinishing || isDestroyed) return
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.pin_erase_confirm_title)
+            .setMessage(R.string.pin_erase_confirm_body)
+            .setPositiveButton(R.string.pin_erase_confirm_yes) { _, _ -> eraseFromLockScreen() }
+            .setNegativeButton(R.string.pin_erase_confirm_no, null)
+            .show()
+    }
+
+    /**
+     * #790: the Settings erase, run from the lock screen. The payload files
+     * go first and the PIN data after, as in Settings, and then the app
+     * starts as a new install.
+     */
+    private fun eraseFromLockScreen() {
+        if (unlockBusy) return
+        unlockBusy = true
+        kdfOverlay.show("Erasing\u2026")
+        val filesDir = applicationContext.filesDir
+        val noBackupDir = applicationContext.noBackupFilesDir
+        lifecycleScope.launch {
+            var erased = false
+            try {
+                withContext(Dispatchers.IO) {
+                    eraseWalletData(
+                        payloadFilesDir = filesDir,
+                        noBackupDir = noBackupDir,
+                        prefsUtil = prefsUtil,
+                        erasePayloadFiles = { eraseWalletPayloadFiles(filesDir) },
+                        eraseStoredRows = {
+                            // A database that cannot be opened holds nothing
+                            // readable; the rest of the erase must still run.
+                            try {
+                                roomDb.eraseStoredRows()
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Timber.w("Erase: could not clear the stored rows: %s", e.javaClass.simpleName)
+                            }
+                        },
+                        clearDojo = { dojoUtil.clearDojo() },
+                        resetCollections = {
+                            collectionRepository.reset()
+                            UtxoMetaUtil.clearAll()
+                        },
+                    )
+                }
+                erased = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(e, "Erase from the lock screen failed")
+            } finally {
+                kdfOverlay.dismiss()
+                unlockBusy = false
+            }
+            if (erased) {
+                Toast.makeText(this@MainActivity, R.string.pin_erase_done, Toast.LENGTH_LONG).show()
+                navigate()
+            } else {
+                Toast.makeText(this@MainActivity, "Could not erase wallet data. Try again.", Toast.LENGTH_LONG).show()
+            }
         }
     }
 

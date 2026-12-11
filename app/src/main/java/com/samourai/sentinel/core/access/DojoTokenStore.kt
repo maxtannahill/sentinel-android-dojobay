@@ -105,6 +105,13 @@ class DojoTokenStore internal constructor(
         } catch (e: IllegalStateException) {
             Timber.w("Dojo token file did not open, ignoring it")
             deleteFiles()
+        } catch (e: LinkageError) {
+            // A broken vendor keystore provider, after the probe passed.
+            Timber.w("Dojo token file did not open, ignoring it")
+            deleteFiles()
+        } catch (e: AssertionError) {
+            Timber.w("Dojo token file did not open, ignoring it")
+            deleteFiles()
         }
     }
 
@@ -138,6 +145,10 @@ class DojoTokenStore internal constructor(
         } catch (e: IllegalStateException) {
             keepInMemoryOnly()
         } catch (e: IllegalArgumentException) {
+            keepInMemoryOnly()
+        } catch (e: LinkageError) {
+            keepInMemoryOnly()
+        } catch (e: AssertionError) {
             keepInMemoryOnly()
         }
     }
