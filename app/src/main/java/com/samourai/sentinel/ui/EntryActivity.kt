@@ -18,6 +18,7 @@ import com.samourai.sentinel.data.db.SentinelRoomDb
 import com.samourai.sentinel.data.db.appWalletPayloads
 import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.data.repository.FeeRepository
+import com.samourai.sentinel.disguise.DisguiseCoordinator
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.home.HomeActivity
 import com.samourai.sentinel.ui.settings.eraseWalletData
@@ -45,6 +46,14 @@ open class EntryActivity : AppCompatActivity() {
     private val feeRepository: FeeRepository by inject(FeeRepository::class.java);
     private val roomDb: SentinelRoomDb by inject(SentinelRoomDb::class.java)
     private val collectionRepository: CollectionRepository by inject(CollectionRepository::class.java)
+
+    /**
+     * Puts the Sentinel icon back and clears the Tasks list and payment
+     * notifications before the lock-screen erase, as Settings Erase does.
+     * Tests replace it to inject a failing package manager.
+     */
+    internal var disguiseCoordinatorProvider: () -> DisguiseCoordinator =
+        { DisguiseCoordinator.forApp(this, prefsUtil) }
 
     /** #290: pushed over an expired activity rather than starting a fresh task. */
     private val isRelock: Boolean by lazy { intent?.getBooleanExtra(EXTRA_RELOCK, false) == true }
@@ -175,9 +184,9 @@ open class EntryActivity : AppCompatActivity() {
     }
 
     /**
-     * #790: the Settings erase, run from the lock screen. The payload files
-     * go first and the PIN data after, as in Settings, and then the app
-     * starts as a new install.
+     * #790: the Settings erase, run from the lock screen. The Sentinel icon
+     * is restored first, then the payload files go and the PIN data after,
+     * as in Settings, and then the app starts as a new install.
      */
     private fun eraseFromLockScreen() {
         if (unlockBusy) return
@@ -185,34 +194,43 @@ open class EntryActivity : AppCompatActivity() {
         kdfOverlay.show("Erasing\u2026")
         val filesDir = applicationContext.filesDir
         val noBackupDir = applicationContext.noBackupFilesDir
+        val disguise = disguiseCoordinatorProvider()
         lifecycleScope.launch {
             var erased = false
+            var iconRestored = true
             try {
-                withContext(Dispatchers.IO) {
-                    eraseWalletData(
-                        payloadFilesDir = filesDir,
-                        noBackupDir = noBackupDir,
-                        prefsUtil = prefsUtil,
-                        erasePayloadFiles = { eraseWalletPayloadFiles(filesDir) },
-                        eraseStoredRows = {
-                            // A database that cannot be opened holds nothing
-                            // readable; the rest of the erase must still run.
-                            try {
-                                roomDb.eraseStoredRows()
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                Timber.w("Erase: could not clear the stored rows: %s", e.javaClass.simpleName)
-                            }
-                        },
-                        clearDojo = { dojoUtil.clearDojo() },
-                        resetCollections = {
-                            collectionRepository.reset()
-                            UtxoMetaUtil.clearAll()
-                        },
-                    )
+                // As in Settings Erase: the Sentinel icon comes back and the
+                // Tasks list and payment notifications go before anything is
+                // wiped. If the icon can't be restored nothing is erased, so
+                // the user is not left with a hidden, empty app.
+                iconRestored = withContext(Dispatchers.IO) { disguise.restoreForErase() }
+                if (iconRestored) {
+                    withContext(Dispatchers.IO) {
+                        eraseWalletData(
+                            payloadFilesDir = filesDir,
+                            noBackupDir = noBackupDir,
+                            prefsUtil = prefsUtil,
+                            erasePayloadFiles = { eraseWalletPayloadFiles(filesDir) },
+                            eraseStoredRows = {
+                                // A database that cannot be opened holds nothing
+                                // readable; the rest of the erase must still run.
+                                try {
+                                    roomDb.eraseStoredRows()
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Timber.w("Erase: could not clear the stored rows: %s", e.javaClass.simpleName)
+                                }
+                            },
+                            clearDojo = { dojoUtil.clearDojo() },
+                            resetCollections = {
+                                collectionRepository.reset()
+                                UtxoMetaUtil.clearAll()
+                            },
+                        )
+                    }
+                    erased = true
                 }
-                erased = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -224,6 +242,8 @@ open class EntryActivity : AppCompatActivity() {
             if (erased) {
                 Toast.makeText(this@EntryActivity, R.string.pin_erase_done, Toast.LENGTH_LONG).show()
                 navigate()
+            } else if (!iconRestored) {
+                Toast.makeText(this@EntryActivity, R.string.erase_icon_failed, Toast.LENGTH_LONG).show()
             } else {
                 Toast.makeText(this@EntryActivity, "Could not erase wallet data. Try again.", Toast.LENGTH_LONG).show()
             }
