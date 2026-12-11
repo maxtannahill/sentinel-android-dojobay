@@ -1,12 +1,15 @@
 package com.samourai.sentinel.core.access
 
+import com.samourai.sentinel.data.db.PayloadChangedException
 import com.samourai.sentinel.data.db.PayloadCipher
 import com.samourai.sentinel.data.db.PayloadRecord
 import com.samourai.sentinel.data.db.isLegacyOpenSslPayload
 import com.samourai.sentinel.ui.utils.PrefsUtil
+import com.samourai.wallet.crypto.AESUtil
 import com.samourai.wallet.crypto.AesGcm
 import com.samourai.wallet.crypto.Argon2Kdf
 import com.samourai.wallet.crypto.AuthTagException
+import com.samourai.wallet.util.CharSequenceX
 import org.bouncycastle.util.encoders.Base64
 import org.json.JSONObject
 import com.samourai.sentinel.helpers.JsonSource
@@ -166,69 +169,122 @@ class PinVault(
 
     /**
      * Rewrite payload files that are still plaintext or in the previous
-     * format. Returns false when a previous-format file could not be read,
-     * leaving it in place.
+     * format. Returns false when a previous-format file could not be read
+     * or rewritten, leaving it in place.
+     *
+     * #786: the rewrite never keeps the replaced file as `.bak`
+     * ([PayloadRecord.rewriteProtected]), and for a payload that is already
+     * current, a plaintext or previous-format `.bak` left by an earlier
+     * version is removed once the live file has opened
+     * ([PayloadRecord.dropUnprotectedLeftovers]). That cleanup does not
+     * change the return value: a leftover that could not be removed is
+     * logged and tried again on the next unlock.
      */
     fun upgradeExisting(records: List<PayloadRecord>): Boolean {
         var complete = true
         for (record in records) {
-            val target = record.file
-            if (!target.exists() || target.length() == 0L) {
-                continue
+            // #786: the rewrite only replaces the bytes it was derived from.
+            // If a newer write landed in between, read again once.
+            var outcome = upgradeOne(record)
+            if (outcome == Upgrade.CHANGED) {
+                outcome = upgradeOne(record)
             }
-            val raw = try {
-                target.readText()
-            } catch (e: Exception) {
-                Timber.w(e, "Could not read %s", record.name)
-                complete = false
-                continue
-            }
-            if (PayloadCipher.isModern(raw)) {
-                try {
-                    record.decrypt(raw)
-                } catch (e: Exception) {
-                    Timber.w(e, "Current payload %s did not open", record.name)
-                    complete = false
-                }
-                continue
-            }
-            val plain = try {
-                if (isLegacyOpenSslPayload(raw)) record.decrypt(raw) else raw
-            } catch (e: Exception) {
-                Timber.w(e, "Previous payload %s left unchanged", record.name)
-                complete = false
-                continue
-            }
-            try {
-                record.writeToFile(plain)
-                val written = record.decrypt(record.file.readText())
-                if (written != plain) {
-                    complete = false
-                }
-            } catch (e: Exception) {
-                Timber.w(e, "Could not rewrite %s", record.name)
+            if (outcome != Upgrade.DONE) {
                 complete = false
             }
         }
         return complete
     }
 
+    private enum class Upgrade { DONE, FAILED, CHANGED }
+
+    private fun upgradeOne(record: PayloadRecord): Upgrade {
+        val raw = try {
+            record.readRaw() ?: return Upgrade.DONE
+        } catch (e: Exception) {
+            Timber.w(e, "Could not read %s", record.name)
+            return Upgrade.FAILED
+        }
+        if (PayloadCipher.isModern(raw)) {
+            try {
+                record.decrypt(raw)
+            } catch (e: Exception) {
+                Timber.w(e, "Current payload %s did not open", record.name)
+                return Upgrade.FAILED
+            }
+            // Existing installs get the protection marker here, from the
+            // payload that just opened with the data key.
+            record.markProtectedQuietly()
+            if (!record.dropUnprotectedLeftovers()) {
+                Timber.w("Leftover copy of %s not removed yet", record.name)
+            }
+            return Upgrade.DONE
+        }
+        val plain = try {
+            if (isLegacyOpenSslPayload(raw)) record.decrypt(raw) else raw
+        } catch (e: Exception) {
+            Timber.w(e, "Previous payload %s left unchanged", record.name)
+            return Upgrade.FAILED
+        }
+        return try {
+            // Verifies the replacement before the old bytes go, and
+            // drops the old .bak only after that (keepBackup=false).
+            record.rewriteProtected(raw, plain)
+            Upgrade.DONE
+        } catch (e: PayloadChangedException) {
+            Timber.w("%s changed while it was being rewritten", record.name)
+            Upgrade.CHANGED
+        } catch (e: Exception) {
+            Timber.w(e, "Could not rewrite %s", record.name)
+            Upgrade.FAILED
+        }
+    }
+
+    /**
+     * Writes [plain] back for one payload. If the payload changed since it
+     * was read, reads it again once (with the kept key, since the session
+     * key is already cleared) and tries again; a second change fails the
+     * removal, which restores protection.
+     */
+    private fun removeProtection(
+        record: PayloadRecord,
+        raw: String,
+        plain: String,
+        key: ByteArray?,
+        pin: String?,
+    ) {
+        try {
+            record.writeForPinRemoval(raw, plain)
+        } catch (e: PayloadChangedException) {
+            val again = record.readRaw() ?: return
+            record.writeForPinRemoval(again, plainOf(again, key, pin))
+        }
+    }
+
+    private fun plainOf(raw: String, key: ByteArray?, pin: String?): String = when {
+        PayloadCipher.isModern(raw) -> PayloadCipher.decrypt(
+            raw,
+            key ?: throw IllegalStateException("No data key to read the payload"),
+        )
+        isLegacyOpenSslPayload(raw) -> AESUtil.decryptSHA256(
+            raw,
+            CharSequenceX(pin ?: throw IllegalStateException("No PIN to read the payload")),
+            AESUtil.DefaultPBKDF2HMACSHA256Iterations,
+        )
+        else -> raw
+    }
+
     fun disable(pin: String, records: List<PayloadRecord>): Boolean {
         if (unlock(pin, records) != UnlockResult.Success) {
             return false
         }
-        val plains = ArrayList<Pair<PayloadRecord, String>>()
+        // #786: each payload is read under its file lock together with the
+        // exact bytes it came from, so a write that lands before the
+        // plaintext goes back is noticed instead of overwritten.
+        val reads = ArrayList<Pair<PayloadRecord, Pair<String, String>>>()
         for (record in records) {
-            if (!record.file.exists() || record.file.length() == 0L) {
-                continue
-            }
-            val raw = record.file.readText()
-            val plain = if (PayloadCipher.isModern(raw) || isLegacyOpenSslPayload(raw)) {
-                record.decrypt(raw)
-            } else {
-                raw
-            }
-            plains.add(record to plain)
+            val raw = record.readRaw() ?: continue
+            reads.add(record to (raw to plainOf(raw, access.dataKey, access.pin)))
         }
         val keep = access.dataKey?.copyOf()
         val savedPin = access.pin
@@ -236,8 +292,15 @@ class PinVault(
         access.pin = null
         access.setPinProtected(false)
         return try {
-            for ((record, plain) in plains) {
-                record.writeToFile(plain, keepBackup = false)
+            // The marker goes first: a stop partway leaves PIN data in
+            // place, and the next unlock marks the payloads again.
+            for (record in records) {
+                if (!record.clearProtectionMarker()) {
+                    throw IllegalStateException("Could not clear the protection marker")
+                }
+            }
+            for ((record, read) in reads) {
+                removeProtection(record, read.first, read.second, keep, savedPin)
             }
             store.pinHash = ""
             store.pinKeyMaterial = ""
