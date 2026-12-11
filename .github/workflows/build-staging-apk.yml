@@ -101,10 +101,14 @@ jobs:
           set -euo pipefail
 
           yes | sdkmanager --licenses >/dev/null || true
+          # Pin cmdline-tools (not latest) so a future bump cannot change
+          # lint behaviour without a review. 24.0 is the version latest
+          # resolved to on the 7 Dec 2026 CI run of this workflow.
           sdkmanager \
             "platform-tools" \
             "platforms;android-35" \
-            "build-tools;34.0.0"
+            "build-tools;34.0.0" \
+            "cmdline-tools;24.0"
 
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
@@ -184,6 +188,22 @@ jobs:
 
       - name: Run staging unit tests
         run: ./gradlew --stacktrace :hummingbird-android:testDebugUnitTest :app:testStagingDebugUnitTest
+
+      - name: Guard - NewApi lint
+        # Restricted to NewApi so pre-existing lint findings do not fail CI.
+        # abortOnError is turned on by -Psentinel.lintNewApiOnly=true.
+        # checkDependencies covers Android library modules such as
+        # hummingbird-android. Java-library modules are checked by the
+        # following step, because Gradle lint cannot set a minSdk on them.
+        run: ./gradlew --stacktrace :app:lintStagingDebug -Psentinel.lintNewApiOnly=true
+
+      - name: Guard - NewApi lint for java-library modules
+        shell: bash
+        run: bash scripts/lint-newapi-java-libraries.sh
+
+      - name: Guard - no unjustified NewApi suppression
+        shell: bash
+        run: python3 scripts/check-newapi-suppressions.py
 
       - name: Collect APK and checksum
         if: always()

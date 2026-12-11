@@ -3,7 +3,9 @@ package com.samourai.sentinel.ui.utils
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.samourai.sentinel.core.access.AtRestSealer
+import com.samourai.sentinel.core.access.AtRestSealers
 import com.samourai.sentinel.core.access.DojoTokenStore
+import com.samourai.sentinel.core.access.SealKeyLostException
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -196,6 +198,81 @@ class DojoTokenStorageTest {
         assertEquals("", reopened.authorization)
         assertEquals("", reopened.refreshToken)
         assertFalse(tokenFile.exists())
+    }
+
+    /** #790: a vendor keystore Error in the shared probe must not crash token access. */
+    @Test
+    fun aKeystoreErrorInTheProbeKeepsTokensInMemoryWithoutACrash() {
+        for (error in listOf<Throwable>(
+            UnsatisfiedLinkError("synthetic"),
+            NoClassDefFoundError("synthetic"),
+            ExceptionInInitializerError("synthetic"),
+        )) {
+            DojoTokenStore.installForTest(context, AtRestSealers.probe { throw error })
+            val p = PrefsUtil(context)
+            p.authorization = "mem-access"
+            assertEquals("mem-access", p.authorization)
+            assertFalse(tokenFile.exists())
+        }
+    }
+
+    /** #790: a lost keystore key reads as no tokens and drops the blob, as before. */
+    @Test
+    fun aLostKeystoreKeyReadsAsNoTokensAndIsDeleted() {
+        prefs.authorization = "a"
+        assertTrue(tokenFile.exists())
+        DojoTokenStore.installForTest(context, object : AtRestSealer {
+            override val seals: Boolean = true
+            override fun seal(plain: ByteArray): ByteArray = sealer.seal(plain)
+            override fun open(sealed: ByteArray): ByteArray = throw SealKeyLostException()
+        })
+        assertEquals("", PrefsUtil(context).authorization)
+        assertFalse(tokenFile.exists())
+    }
+
+    /** #790: a linkage or assertion error after a good probe is handled like any other keystore failure. */
+    @Test
+    fun aLinkageOrAssertionErrorAfterAGoodProbeIsHandledNotACrash() {
+        for (error in listOf<Throwable>(UnsatisfiedLinkError("synthetic"), AssertionError("synthetic"))) {
+            // Seal side: the tokens stay in memory and nothing is written.
+            DojoTokenStore.installForTest(context, object : AtRestSealer {
+                override val seals: Boolean = true
+                override fun seal(plain: ByteArray): ByteArray = throw error
+                override fun open(sealed: ByteArray): ByteArray = sealer.open(sealed)
+            })
+            val sealing = PrefsUtil(context)
+            sealing.authorization = "mem-access"
+            assertEquals("mem-access", sealing.authorization)
+            assertFalse(tokenFile.exists())
+
+            // Open side: the blob reads as no tokens and is dropped.
+            DojoTokenStore.installForTest(context, sealer)
+            PrefsUtil(context).authorization = "a"
+            assertTrue(tokenFile.exists())
+            DojoTokenStore.installForTest(context, object : AtRestSealer {
+                override val seals: Boolean = true
+                override fun seal(plain: ByteArray): ByteArray = sealer.seal(plain)
+                override fun open(sealed: ByteArray): ByteArray = throw error
+            })
+            assertEquals("", PrefsUtil(context).authorization)
+            assertFalse(tokenFile.exists())
+        }
+    }
+
+    /** #790: an out-of-memory error is not a keystore failure and is not swallowed. */
+    @Test
+    fun aProcessLevelErrorFromTheKeystoreIsNotSwallowed() {
+        DojoTokenStore.installForTest(context, object : AtRestSealer {
+            override val seals: Boolean = true
+            override fun seal(plain: ByteArray): ByteArray = throw OutOfMemoryError("synthetic")
+            override fun open(sealed: ByteArray): ByteArray = sealer.open(sealed)
+        })
+        try {
+            PrefsUtil(context).authorization = "x"
+            org.junit.Assert.fail("the error was swallowed")
+        } catch (e: OutOfMemoryError) {
+            // expected
+        }
     }
 
     @Test

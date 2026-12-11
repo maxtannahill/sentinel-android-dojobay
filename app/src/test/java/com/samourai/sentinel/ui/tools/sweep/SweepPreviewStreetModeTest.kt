@@ -58,8 +58,9 @@ class SweepPreviewStreetModeTest {
         )
         assertFalse(Regex("""\} sats"|\bfee sats"""").containsMatchIn(preview))
 
-        // Initial render, slider change, custom rate and back-to-slider all repaint through showCost.
-        assertEquals(4, Regex("""\bshowCost\(""").findAll(preview).count() - 1)
+        // Initial render, slider change, custom rate, back-to-slider and the
+        // #784 refresh re-apply all repaint through showCost.
+        assertEquals(5, Regex("""\bshowCost\(""").findAll(preview).count() - 1)
 
         assertTrue(preview.contains("prefsUtil.streetMode == true"))
     }

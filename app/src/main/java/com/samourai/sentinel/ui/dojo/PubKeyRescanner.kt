@@ -5,6 +5,7 @@ import androidx.appcompat.app.AppCompatActivity
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.samourai.sentinel.R
 import com.samourai.sentinel.api.ApiService
+import com.samourai.sentinel.data.AddressTypes
 import com.samourai.sentinel.data.PubKeyModel
 import com.samourai.sentinel.data.repository.TransactionsRepository
 import com.samourai.sentinel.ui.utils.PrefsUtil
@@ -145,7 +146,10 @@ object PubKeyRescanner {
     }
 
     /**
-     * Refreshes the Dojo login once, then rescans each key.
+     * Refreshes the Dojo login once, then rescans each HD key.
+     * Single-address keys are skipped (Dojo rejects them on /xpub)
+     * and counted as succeeded so the later collection refresh can
+     * load them the usual way.
      *
      * Dojo access tokens last 15 minutes, so Rescan Xpub often runs with
      * an already-expired token. One refresh up front means a collection
@@ -172,6 +176,18 @@ object PubKeyRescanner {
 
         keys.forEachIndexed { index, key ->
             onProgress?.invoke(index)
+            // POST /xpub rejects a loose address as "Invalid xpub". That
+            // started in c284c206, which posts every key. Addresses are
+            // loaded on every sync by fetchFromServer via GET
+            // /wallet?active=, which already runs after a successful
+            // rescan. Counting them as succeeded means an address-only
+            // collection reports success and still gets that refresh,
+            // and a mix still surfaces real xpub failures. The add path
+            // also posts /xpub (importAddress) and is left unchanged.
+            if (key.type == AddressTypes.ADDRESS) {
+                succeeded++
+                return@forEachIndexed
+            }
             try {
                 val response = apiService.rescanPubKey(key.pubKey, key.type)
                 val body = response.body?.string()

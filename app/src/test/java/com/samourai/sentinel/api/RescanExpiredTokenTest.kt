@@ -576,6 +576,69 @@ class RescanExpiredTokenTest {
         assertEquals(2, xpubCount())
     }
 
+    @Test
+    fun `a mix of xpub and address keys never posts the address to xpub`() = withPairedDojo {
+        seedExpiredToken()
+        serveAuthThen { req ->
+            if (isXpub(req) && hasFresh(req)) ok()
+            else if (isXpub(req)) expired()
+            else error("unexpected ${req.path}")
+        }
+        val keys = listOf(
+            PubKeyModel(XPUB, "Deposit", AddressTypes.BIP84),
+            PubKeyModel(ADDRESS, "Paper", AddressTypes.ADDRESS),
+        )
+        val outcome = runBlocking { PubKeyRescanner.rescanKeys(keys) }
+        assertEquals(2, outcome.succeeded)
+        assertEquals(0, outcome.stillRunning)
+        assertTrue(outcome.failures.isEmpty())
+        assertEquals(1, xpubCount())
+        assertTrue(xpubHits().none { ADDRESS in it.body || ADDRESS in it.path })
+        assertTrue(walletHits().isEmpty())
+    }
+
+    @Test
+    fun `an address-only collection reports success and does not post xpub`() = withPairedDojo {
+        seedExpiredToken()
+        serveAuthThen { req ->
+            error("unexpected ${req.method} ${req.path}")
+        }
+        val keys = listOf(
+            PubKeyModel(ADDRESS, "Paper 1", AddressTypes.ADDRESS),
+            PubKeyModel(ADDRESS, "Paper 2", AddressTypes.ADDRESS),
+        )
+        val outcome = runBlocking { PubKeyRescanner.rescanKeys(keys) }
+        assertEquals(2, outcome.succeeded)
+        assertEquals(0, outcome.stillRunning)
+        assertTrue(outcome.failures.isEmpty())
+        assertEquals(0, xpubCount())
+        assertTrue(walletHits().isEmpty())
+    }
+
+    @Test
+    fun `an xpub failure still surfaces when an address key is also present`() = withPairedDojo {
+        seedExpiredToken()
+        serveAuthThen { req ->
+            if (isXpub(req)) {
+                MockResponse().setResponseCode(400)
+                    .setBody("""{"status":"error","error":"Invalid xpub"}""")
+            } else {
+                error("unexpected ${req.path}")
+            }
+        }
+        val keys = listOf(
+            PubKeyModel(XPUB, "Deposit", AddressTypes.BIP84),
+            PubKeyModel(ADDRESS, "Paper", AddressTypes.ADDRESS),
+        )
+        val outcome = runBlocking { PubKeyRescanner.rescanKeys(keys) }
+        assertEquals(1, outcome.succeeded)
+        assertEquals(0, outcome.stillRunning)
+        assertEquals(listOf("Deposit: Invalid xpub"), outcome.failures)
+        assertEquals(1, xpubCount())
+        assertTrue(xpubHits().none { ADDRESS in it.body || ADDRESS in it.path })
+        assertTrue(walletHits().isEmpty())
+    }
+
     //
     // Harness
     //
@@ -623,6 +686,9 @@ class RescanExpiredTokenTest {
     private fun hasFresh(req: RecordedRequest) = req.path.orEmpty().contains("at=$FRESH")
     private fun xpubHits() = seen.filter { isXpub(it) && it.method == "POST" }
     private fun xpubCount() = xpubHits().size
+    private fun walletHits() = seen.filter {
+        it.path.substringBefore("?").let { path -> path == "/wallet" || path.endsWith("/wallet") }
+    }
     private fun authCount() = seen.count {
         it.path.substringBefore("?").endsWith("/auth/refresh") ||
             it.path.substringBefore("?").endsWith("/auth/login")
@@ -756,6 +822,8 @@ class RescanExpiredTokenTest {
         // Well-known BIP32 test vector; used only as a syntactically valid xpub.
         private const val XPUB =
             "xpub6CUGRUonZSQ4TWtTMmzXdrXDtypWKiKrhko4egpiMZbpiaQL2jkwSB1icqYh2cfDfVxdx4df189oLKnC5fSwqPfgyP3hooxujYzAu3fDVmz"
+        // BIP173 test-vector testnet address.
+        private const val ADDRESS = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
         private val SIX_KEYS = listOf(
             PubKeyModel(XPUB, "Deposit BIP84", AddressTypes.BIP84),
             PubKeyModel(XPUB, "Premix", AddressTypes.BIP84),

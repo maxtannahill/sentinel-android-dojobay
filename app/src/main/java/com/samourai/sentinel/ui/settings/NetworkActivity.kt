@@ -16,6 +16,7 @@ import com.samourai.sentinel.core.DojoContact
 import com.samourai.sentinel.core.DojoReachability
 import com.samourai.sentinel.core.SentinelState
 import com.samourai.sentinel.data.repository.CollectionRepository
+import com.samourai.sentinel.data.repository.FeeRepository
 import com.samourai.sentinel.tor.EnumTorState
 import com.samourai.sentinel.tor.TorLivenessPhase
 import com.samourai.sentinel.tor.SentinelTorManager
@@ -123,6 +124,7 @@ class NetworkActivity : SentinelActivity() {
     private val dojoUtility: DojoUtility by inject(DojoUtility::class.java);
     private val repository: CollectionRepository by inject(CollectionRepository::class.java)
     private val apiService: ApiService by inject(ApiService::class.java)
+    private val feeRepository: FeeRepository by inject(FeeRepository::class.java)
 
     // #85: erase-all-data unsets the Dojo pairing while this activity's
     // IO launches can still be mid-flight; a failure there must reach
@@ -595,11 +597,15 @@ class NetworkActivity : SentinelActivity() {
         dojoCheckingSince = System.currentTimeMillis()
         dojoProbe = lifecycleScope.launch {
             try {
-                apiService.getFees().close()
+                // #784: the probe is a fees read; a green row must not
+                // sit next to an hours-old cache. Let the repository take
+                // the answer instead of dropping the body.
+                feeRepository.getDynamicFees()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // callOn already recorded Unreachable or DojoError.
+                // callOn already recorded Unreachable or DojoError; the
+                // fee cache keeps its own last-good tiers.
             } finally {
                 dojoCheckingSince = null
                 dojoRetrying = false

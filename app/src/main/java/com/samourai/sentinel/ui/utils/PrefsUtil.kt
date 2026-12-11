@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import com.samourai.sentinel.core.access.DojoTokenStore
+import com.samourai.sentinel.core.access.encryptedPayloadOnDisk
+import com.samourai.sentinel.core.access.modernPayloadOnDisk
+import com.samourai.sentinel.data.db.appWalletPayloads
 import com.samourai.sentinel.data.repository.FeeRepository
 import com.samourai.sentinel.ui.webview.ExplorerBinding
 import org.json.JSONObject
@@ -245,10 +248,26 @@ class PrefsUtil(context: Context) : Preferences(context, "${context.packageName}
         return !this.apiEndPointTor.isNullOrEmpty() && !this.apiEndPoint.isNullOrEmpty()
     }
 
-    /** True when an unlock step is required, including an install that still has the previous verifier. */
+    /**
+     * True when an unlock step is required, including an install that still has the previous verifier.
+     *
+     * #790 tripwire: also true when the PIN data is gone from these
+     * preferences but payload files on disk are encrypted. Losing or
+     * clearing the PIN data must not turn the PIN off: the lock screen and
+     * the Export and Erase gates stay, and unlock reports the missing data.
+     */
     fun isPinConfigured(): Boolean {
-        return !pinKeyMaterial.isNullOrBlank() || !pinHash.isNullOrBlank()
+        return !pinKeyMaterial.isNullOrBlank() || !pinHash.isNullOrBlank() || hasEncryptedPayloads()
     }
+
+    /**
+     * #790: any wallet payload file on disk is stored encrypted. A function,
+     * not a property, so [export] (which reflects over properties) skips it.
+     */
+    fun hasEncryptedPayloads(): Boolean = encryptedPayloadOnDisk(appWalletPayloads(appContext.filesDir))
+
+    /** #790: any wallet payload file on disk is in the current encrypted format. */
+    fun hasModernPayloads(): Boolean = modernPayloadOnDisk(appWalletPayloads(appContext.filesDir))
 
 
     /**

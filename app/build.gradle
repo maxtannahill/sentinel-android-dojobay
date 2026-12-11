@@ -260,6 +260,19 @@ android {
     lint {
         abortOnError = false
         checkReleaseBuilds = false
+        // fatal += 'NewApi' has no effect in a regular build: abortOnError is
+        // false and checkReleaseBuilds is false, so assemble does not run or
+        // fail on lint. The CI NewApi-only pass (see build-staging-apk.yml)
+        // is the real guard.
+        fatal += 'NewApi'
+        if (findProperty('sentinel.lintNewApiOnly') == 'true') {
+            abortOnError = true
+            checkOnly += 'NewApi'
+            // Android library modules such as hummingbird-android are included.
+            // Java-library modules are not: lint has no minSdk for them, so CI
+            // runs scripts/lint-newapi-java-libraries.sh instead.
+            checkDependencies = true
+        }
     }
     // #210: Robolectric needs the merged app resources + manifest on the
     // classpath so the bottom-sheet recreation test can inflate real
