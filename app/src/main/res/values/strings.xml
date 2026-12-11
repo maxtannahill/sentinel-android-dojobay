@@ -503,6 +503,16 @@
     <string name="gap_report_copy" translatable="false">Copy</string>
     <string name="gap_report_share" translatable="false">Share</string>
     <string name="gap_report_copied" translatable="false">Copied</string>
+    <string name="gap_probe_implausible" translatable="false">The check stopped after %1$d of %2$d addresses because more than half of one batch came back used. That usually means your Dojo hasn\'t imported this account\'s history (a rescan fixes that) or its answers can\'t be trusted. Nothing was added.</string>
+    <string name="gap_probe_cap_reached" translatable="false">%1$d of the used addresses weren\'t added because Sentinel keeps at most %2$d found addresses per chain. The lowest indexes were kept.</string>
+    <string name="gap_found_unavailable" translatable="false">Sentinel couldn\'t read these addresses from your Dojo on the last refresh, so their coins aren\'t in the balance right now. The account\'s own coins are shown as usual.</string>
+    <string name="gap_forget_menu" translatable="false">Forget found addresses</string>
+    <string name="gap_forget_title" translatable="false">Forget found addresses?</string>
+    <plurals name="gap_forget_message" translatable="false">
+        <item quantity="one">Sentinel will stop adding the %d address the look-ahead found. Its coins leave the balance until your Dojo tracks it or you run the look-ahead again.</item>
+        <item quantity="other">Sentinel will stop adding the %d addresses the look-ahead found. Their coins leave the balance until your Dojo tracks them or you run the look-ahead again.</item>
+    </plurals>
+    <string name="gap_forget_confirm" translatable="false">Forget</string>
     <string name="rescan_xpub_title" translatable="false">Rescan Xpub</string>
     <string name="rescan_xpub_settings_summary" translatable="false">Help querying correct balance</string>
     <string name="rescan_xpub_warning_message" translatable="false">This will rescan your xpub on the current connected dojo. Giving a dojo your xpub shows them all of your wallet addresses in order to query a correct balance. Run your own dojo for maximum privacy.</string>

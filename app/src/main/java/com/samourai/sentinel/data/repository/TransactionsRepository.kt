@@ -34,6 +34,7 @@ import com.samourai.sentinel.util.UtxoMetaUtil
 import com.samourai.sentinel.util.apiScope
 import com.samourai.sentinel.ui.dojo.gapprobe.FoundBeyondStore
 import com.samourai.sentinel.ui.dojo.gapprobe.FoundMerge
+import com.samourai.sentinel.ui.dojo.gapprobe.FoundReadHealth
 import com.samourai.sentinel.ui.dojo.gapprobe.GapProbeConfig
 import com.samourai.sentinel.ui.dojo.gapprobe.dojoCovers
 import com.samourai.sentinel.ui.dojo.gapprobe.foundMerge
@@ -188,7 +189,10 @@ class TransactionsRepository {
             Timber.e("found-beyond read %s", e.javaClass.simpleName)
             return null
         }
-        if (entries.none { it.collectionId == collectionId && it.pubKey == pub.pubKey }) return null
+        if (entries.none { it.collectionId == collectionId && it.pubKey == pub.pubKey }) {
+            FoundReadHealth.clear(collectionId, pub.pubKey)
+            return null
+        }
         val own = dojo.addresses?.find { it.address == pub.pubKey }
         val receiveNext = own?.accountIndex ?: pub.account_index
         val changeNext = own?.changeIndex ?: pub.change_index
@@ -206,19 +210,34 @@ class TransactionsRepository {
                 Timber.e("found-beyond retire %s", e.javaClass.simpleName)
             }
         }
-        if (live.isEmpty()) return null
-        val replies = live.map { it.address }.distinct().chunked(GapProbeConfig.CHUNK_SIZE).map { chunk ->
-            val res = apiService.getWalletForAddresses(chunk)
-            res.use {
-                if (!it.isSuccessful) throw UnusableWalletResponse()
-                val body = it.body?.string() ?: throw UnusableWalletResponse()
-                fromUntrustedJson<WalletResponse>(
-                    body,
-                    maxChars = SafeJson.WALLET_MAX_BYTES,
-                    maxValues = SafeJson.WALLET_MAX_VALUES,
-                ) ?: throw UnusableWalletResponse()
-            }
+        if (live.isEmpty()) {
+            FoundReadHealth.clear(collectionId, pub.pubKey)
+            return null
         }
+        // A failed read of the found addresses must not cost the account
+        // its own data: the account's reply is applied as usual and only
+        // the found part is left out, marked unavailable for the UI.
+        val replies = try {
+            live.map { it.address }.distinct().chunked(GapProbeConfig.CHUNK_SIZE).map { chunk ->
+                val res = apiService.getWalletForAddresses(chunk)
+                res.use {
+                    if (!it.isSuccessful) throw UnusableWalletResponse()
+                    val body = it.body?.string() ?: throw UnusableWalletResponse()
+                    fromUntrustedJson<WalletResponse>(
+                        body,
+                        maxChars = SafeJson.WALLET_MAX_BYTES,
+                        maxValues = SafeJson.WALLET_MAX_VALUES,
+                    ) ?: throw UnusableWalletResponse()
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.e("found-beyond fetch %s", e.javaClass.simpleName)
+            FoundReadHealth.markUnavailable(collectionId, pub.pubKey)
+            return null
+        }
+        FoundReadHealth.clear(collectionId, pub.pubKey)
         return foundMerge(pub.pubKey, live, dojo, replies)
     }
 
@@ -354,8 +373,9 @@ class TransactionsRepository {
                             }
                         // Gap probe: addresses found past the Dojo's window
                         // are read in their own request and merged into
-                        // this account. A failed read fails this pub for
-                        // the round, so its previous state is kept whole.
+                        // this account. A failed read leaves them out for
+                        // this round (null) and marks them unavailable;
+                        // the account's own reply is still applied.
                         val found = foundMergeFor(collectionId, pubKeyAssociated, response)
                         Timber.i("fetchFromServer: ${response.info.fees}")
                         if (!response.info.fees.isNullOrEmpty()) sawFeeTable = true

@@ -38,6 +38,8 @@ import com.samourai.sentinel.ui.dojo.CommunityDojoCache
 import com.samourai.sentinel.ui.dojo.PayNymCache
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.dojo.PubKeyRescanner
+import com.samourai.sentinel.ui.dojo.gapprobe.FoundBeyondStore
+import com.samourai.sentinel.ui.dojo.gapprobe.FoundReadHealth
 import com.samourai.sentinel.ui.dojo.gapprobe.GapProbeDialogs
 import com.samourai.sentinel.ui.collectionDetails.send.RecentlyPaidOwnAddresses
 import com.samourai.sentinel.ui.home.HomeActivity
@@ -589,6 +591,11 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
                                     AccessFactory.getInstance(null).setPinProtected(false)
                                     collectionRepository.reset()
                                     UtxoMetaUtil.clearAll()
+                                    // Gap probe: the found addresses go too,
+                                    // in memory as well as on disk, so the
+                                    // cached list is never written back.
+                                    FoundBeyondStore.shared.forgetAll()
+                                    FoundReadHealth.clearAll()
                                     // #298: erase the payload files too - reset()
                                     // and clearAll() above persist asynchronously
                                     // and their empty writes may land after this,

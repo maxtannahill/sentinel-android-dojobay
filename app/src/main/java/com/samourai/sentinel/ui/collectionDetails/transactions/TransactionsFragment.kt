@@ -42,6 +42,8 @@ import com.samourai.sentinel.util.BalanceDisplayFormatter
 import com.samourai.sentinel.ui.dojo.gapprobe.ChainGap
 import com.samourai.sentinel.ui.dojo.gapprobe.FoundBeyondAddress
 import com.samourai.sentinel.ui.dojo.gapprobe.FoundBeyondStore
+import com.samourai.sentinel.ui.dojo.gapprobe.FoundReadHealth
+import com.samourai.sentinel.ui.dojo.gapprobe.gapReportClip
 import com.samourai.sentinel.ui.dojo.gapprobe.GapProbeDialogs
 import com.samourai.sentinel.ui.dojo.gapprobe.chainGaps
 import com.samourai.sentinel.ui.dojo.gapprobe.gapMenuTitle
@@ -447,8 +449,26 @@ class TransactionsFragment : Fragment() {
         if (gaps.isNotEmpty()) {
             warning.title = gapMenuTitle(gaps.maxOf { neededLookahead(it.second) })
         }
+        menu.findItem(R.id.collection_details_gap_forget)?.isVisible =
+            ::collection.isInitialized && storedFoundInScope().isNotEmpty()
         menu.findItem(R.id.collection_details_gap_probe)?.isVisible =
             ::collection.isInitialized && collection.pubs.any { isProbeable(it) }
+    }
+
+    /** Stored found addresses of the selected account, or of the whole collection on the All tab. */
+    private fun storedFoundInScope(): List<FoundBeyondAddress> {
+        val pubKeys = (selectedPub()?.let { listOf(it) } ?: collection.pubs).map { it.pubKey }.toSet()
+        return foundEntries.filter { it.collectionId == collection.id && it.pubKey in pubKeys }
+    }
+
+    private fun forgetFoundAddresses() {
+        val pubs = selectedPub()?.let { listOf(it) } ?: collection.pubs
+        GapProbeDialogs.confirmForget(
+            requireActivity() as SentinelActivity,
+            collection.id,
+            pubs,
+            storedFoundInScope().size,
+        )
     }
 
     private fun startGapProbe() {
@@ -465,15 +485,20 @@ class TransactionsFragment : Fragment() {
         // One report per account, so on the All tab each key stays with
         // its own numbers. Copy and Share send only this text; the
         // warning about the public key stays on the screen.
-        val text = gapsByPub().joinToString("\n\n") { (pub, gaps) -> gapReportText(pub, gaps) }
+        val shown = gapsByPub()
+        val text = shown.joinToString("\n\n") { (pub, gaps) -> gapReportText(pub, gaps) }
         if (text.isEmpty()) return
+        // A failed read of the found addresses on the last refresh is said
+        // on screen only; the copied report is for the operator.
+        val unavailable = shown.any { (pub, _) -> FoundReadHealth.isUnavailable(collection.id, pub.pubKey) }
+        val notice = if (unavailable) getString(R.string.gap_found_unavailable) + "\n\n" else ""
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(getString(R.string.gap_probe_menu))
-            .setMessage(GAP_REPORT_KEY_WARNING + "\n\n" + text)
+            .setMessage(notice + GAP_REPORT_KEY_WARNING + "\n\n" + text)
             .setPositiveButton(getString(R.string.gap_report_copy)) { _, _ ->
                 val clipboard = requireContext().getSystemService(android.content.Context.CLIPBOARD_SERVICE)
                     as android.content.ClipboardManager
-                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Dojo look-ahead report", text))
+                clipboard.setPrimaryClip(gapReportClip(text))
                 Toast.makeText(requireContext(), getString(R.string.gap_report_copied), Toast.LENGTH_SHORT).show()
             }
             .setNeutralButton(getString(R.string.gap_report_share)) { _, _ ->
@@ -524,6 +549,10 @@ class TransactionsFragment : Fragment() {
         }
         if (item.itemId == R.id.collection_details_gap_warning) {
             showGapReport()
+            return true
+        }
+        if (item.itemId == R.id.collection_details_gap_forget) {
+            forgetFoundAddresses()
             return true
         }
         if (item.itemId == R.id.collection_details_transaction_rescan) {

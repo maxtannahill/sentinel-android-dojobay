@@ -50,7 +50,30 @@ object GapProbeConfig {
 
     /** How many used paths the result lists before it summarizes. */
     const val MAX_LISTED_PATHS = 10
+
+    /**
+     * Found addresses kept per chain of one account. Every refresh reads
+     * the kept ones with `/wallet?active=`, [CHUNK_SIZE] to a request, so
+     * this bounds the extra requests to two per chain (four per account).
+     * The lowest indexes are kept: they are the ones closest to what the
+     * Dojo tracks, so they are what an operator rescan reaches first.
+     */
+    const val MAX_FOUND_PER_CHAIN = 2 * CHUNK_SIZE
+
+    /**
+     * The probe stops when more than half of one batch comes back used.
+     * The window starts at the Dojo's own next unused index, so a real
+     * wallet has at most a scattering of used addresses here. A batch
+     * that is mostly used means the Dojo has not imported this account's
+     * history (a rescan is the fix) or its answers can't be trusted.
+     * Batches smaller than [IMPLAUSIBLE_MIN_BATCH] are not judged.
+     */
+    const val IMPLAUSIBLE_MIN_BATCH = 20
 }
+
+/** True when [used] of a batch of [size] addresses is more than half of it. See [GapProbeConfig.IMPLAUSIBLE_MIN_BATCH]. */
+internal fun isImplausibleBatch(size: Int, used: Int): Boolean =
+    size >= GapProbeConfig.IMPLAUSIBLE_MIN_BATCH && used * 2 > size
 
 const val CHAIN_RECEIVE = 0
 const val CHAIN_CHANGE = 1
@@ -152,7 +175,12 @@ class GapProbeHttpError(val code: Int) : Exception("Dojo answered $code")
 /** The Dojo answered with something that is not a `/seen` reply. */
 class GapProbeBadReply : Exception("unexpected reply")
 
-enum class GapProbeStatus { COMPLETE, CANCELLED, FAILED, UNSUPPORTED }
+/**
+ * How a run ended. [IMPLAUSIBLE]: a batch came back mostly used (see
+ * [GapProbeConfig.IMPLAUSIBLE_MIN_BATCH]), so the run stopped there and
+ * nothing it found is kept.
+ */
+enum class GapProbeStatus { COMPLETE, CANCELLED, FAILED, UNSUPPORTED, IMPLAUSIBLE }
 
 data class UsedAddress(val chain: Int, val index: Int, val address: String, val balanceSats: Long?)
 
@@ -229,8 +257,9 @@ class GapProbeRun(
                 }
                 val reply = normalize(source.check(addresses.map { it.address }))
                 currentCoroutineContext().ensureActive()
-                record(addresses, reply)
+                val usedInBatch = record(addresses, reply)
                 onProgress(synchronized(lock) { asked.sum() }, total)
+                if (isImplausibleBatch(batch.size, usedInBatch)) return snapshot(GapProbeStatus.IMPLAUSIBLE)
             }
             snapshot(GapProbeStatus.COMPLETE)
         } catch (e: CancellationException) {
@@ -252,15 +281,21 @@ class GapProbeRun(
         GapProbeResult(status, report(CHAIN_RECEIVE), report(CHAIN_CHANGE), total, error)
     }
 
-    private fun record(addresses: List<ProbeAddress>, reply: Map<String, AddressActivity>) = synchronized(lock) {
+    /** Records one answered batch and returns how many of it came back used. */
+    private fun record(addresses: List<ProbeAddress>, reply: Map<String, AddressActivity>): Int = synchronized(lock) {
+        var usedHere = 0
         for (a in addresses) {
             asked[a.chain]++
             val activity = reply[normalizeAddress(a.address)]
             when {
                 activity == null -> unknown[a.chain]++
-                activity.used -> used[a.chain] += UsedAddress(a.chain, a.index, a.address, activity.balanceSats)
+                activity.used -> {
+                    used[a.chain] += UsedAddress(a.chain, a.index, a.address, activity.balanceSats)
+                    usedHere++
+                }
             }
         }
+        usedHere
     }
 
     private fun normalize(reply: Map<String, AddressActivity>): Map<String, AddressActivity> =

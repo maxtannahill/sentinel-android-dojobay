@@ -1,6 +1,10 @@
 package com.samourai.sentinel.ui.dojo.gapprobe
 
+import android.content.ClipData
+import android.content.ClipDescription
 import android.content.Context
+import android.os.Build
+import android.os.PersistableBundle
 
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -15,7 +19,9 @@ import com.samourai.sentinel.data.repository.TransactionsRepository
 import com.samourai.sentinel.util.apiScope
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -155,33 +161,89 @@ object GapProbeDialogs {
 
     private fun showResult(activity: AppCompatActivity, pub: PubKeyModel, collectionId: String?, result: GapProbeResult) {
         if (result.error != null) Timber.e("gap-probe stopped %s", result.error.javaClass.simpleName)
-        val added = result.anyUsed && collectionId != null
-        if (added) addToAccount(collectionId!!, pub, result)
-        MaterialAlertDialogBuilder(activity)
-            .setTitle(activity.getString(R.string.gap_probe_title))
-            .setMessage(resultText(activity, result, added))
-            .setPositiveButton(android.R.string.ok, null)
-            .show()
+        // A run stopped as implausible keeps nothing it found.
+        val added = result.anyUsed && collectionId != null && result.status != GapProbeStatus.IMPLAUSIBLE
+        // The store update runs on apiScope so it outlives this screen;
+        // the dialog waits for it only to say how many were not kept.
+        val adding = if (added) addToAccount(collectionId!!, pub, result) else null
+        activity.lifecycleScope.launch {
+            val dropped = adding?.await() ?: 0
+            if (activity.isFinishing || activity.isDestroyed) return@launch
+            var text = resultText(activity, result, added)
+            if (dropped > 0) {
+                text += "\n\n" + activity.getString(R.string.gap_probe_cap_reached, dropped, GapProbeConfig.MAX_FOUND_PER_CHAIN)
+            }
+            MaterialAlertDialogBuilder(activity)
+                .setTitle(activity.getString(R.string.gap_probe_title))
+                .setMessage(text)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+        }
     }
 
     /**
      * Keeps the found addresses and refreshes the collection, which
      * merges them into the account. The Dojo imports each one on that
-     * first read.
+     * first read. Returns how many found addresses were not kept
+     * because the account is at [GapProbeConfig.MAX_FOUND_PER_CHAIN].
      */
-    private fun addToAccount(collectionId: String, pub: PubKeyModel, result: GapProbeResult) {
-        apiScope.launch {
+    private fun addToAccount(collectionId: String, pub: PubKeyModel, result: GapProbeResult): Deferred<Int> =
+        apiScope.async {
+            var dropped = 0
             try {
                 FoundBeyondStore.shared.update {
                     mergeFound(it, collectionId, pub.pubKey, result.used, System.currentTimeMillis())
                 }
-                transactionsRepository.fetchFromServer(collectionId)
+                dropped = notKept(FoundBeyondStore.shared.load(), collectionId, result.used)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Timber.e("gap-probe add %s", e.javaClass.simpleName)
+                return@async 0
             }
+            launch {
+                try {
+                    transactionsRepository.fetchFromServer(collectionId)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Timber.e("gap-probe refresh %s", e.javaClass.simpleName)
+                }
+            }
+            dropped
         }
+
+    /**
+     * "Forget found addresses": asks first, then drops the stored found
+     * addresses of [pubs] in [collectionId] and refreshes, so their coins
+     * leave the balance until the Dojo tracks them or the look-ahead runs
+     * again.
+     */
+    fun confirmForget(activity: AppCompatActivity, collectionId: String, pubs: List<PubKeyModel>, count: Int) {
+        if (count <= 0) return
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(activity.getString(R.string.gap_forget_title))
+            .setMessage(activity.resources.getQuantityString(R.plurals.gap_forget_message, count, count))
+            .setPositiveButton(activity.getString(R.string.gap_forget_confirm)) { _, _ ->
+                apiScope.launch {
+                    try {
+                        forget(collectionId, pubs.map { it.pubKey }.toSet())
+                        transactionsRepository.fetchFromServer(collectionId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Timber.e("gap-probe forget %s", e.javaClass.simpleName)
+                    }
+                }
+            }
+            .setNegativeButton(activity.getString(R.string.cancel), null)
+            .show()
+    }
+
+    /** Drops the found addresses of [pubKeys] in [collectionId] and their unavailable marks. */
+    internal fun forget(collectionId: String, pubKeys: Set<String>, store: FoundBeyondStore = FoundBeyondStore.shared) {
+        store.forget(collectionId, pubKeys)
+        pubKeys.forEach { FoundReadHealth.clear(collectionId, it) }
     }
 
     internal fun resultText(context: Context, r: GapProbeResult, added: Boolean): String {
@@ -190,6 +252,9 @@ object GapProbeDialogs {
         }
         // A cancel or error before any address was checked is not "none
         // found in the part that was checked" — nothing was checked.
+        if (r.status == GapProbeStatus.IMPLAUSIBLE) {
+            return context.getString(R.string.gap_probe_implausible, r.asked, r.total)
+        }
         if (r.asked == 0 && (r.status == GapProbeStatus.CANCELLED || r.status == GapProbeStatus.FAILED)) {
             return context.getString(
                 if (r.status == GapProbeStatus.CANCELLED) R.string.gap_probe_nothing_checked_cancelled
@@ -201,7 +266,7 @@ object GapProbeDialogs {
             GapProbeStatus.CANCELLED -> parts += context.getString(R.string.gap_probe_cancelled, r.asked, r.total)
             GapProbeStatus.FAILED, GapProbeStatus.UNSUPPORTED ->
                 parts += context.getString(R.string.gap_probe_failed, r.asked, r.total)
-            GapProbeStatus.COMPLETE -> Unit
+            GapProbeStatus.COMPLETE, GapProbeStatus.IMPLAUSIBLE -> Unit
         }
         if (r.unknown > 0) parts += context.getString(R.string.gap_probe_unknown, r.unknown)
 
@@ -255,6 +320,21 @@ object GapProbeDialogs {
             .setPositiveButton(android.R.string.ok, null)
             .show()
     }
+}
+
+/**
+ * The clip for a look-ahead report. The report carries the account's
+ * public key, so like the Dojo pairing payload it is marked sensitive,
+ * which keeps it out of the clipboard preview on Android 13+.
+ */
+internal fun gapReportClip(text: String, sdkInt: Int = Build.VERSION.SDK_INT): ClipData {
+    val clip = ClipData.newPlainText("Dojo look-ahead report", text)
+    if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+        clip.description.extras = PersistableBundle().apply {
+            putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+        }
+    }
+    return clip
 }
 
 /** One account the gap probe can check, with a label for the picker. */

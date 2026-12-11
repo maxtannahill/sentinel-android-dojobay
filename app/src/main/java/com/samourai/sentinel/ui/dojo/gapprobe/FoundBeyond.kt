@@ -27,19 +27,63 @@ data class FoundBeyondAddress(
     val foundAt: Long,
 )
 
-/** Adds [used] for [pubKey] in [collectionId]. An address already kept is left as it is. */
+/**
+ * Adds [used] for [pubKey] in [collectionId]. An address already kept is
+ * left as it is. Each chain of the account keeps at most [maxPerChain]
+ * entries (see [GapProbeConfig.MAX_FOUND_PER_CHAIN]); past that the
+ * lowest new indexes are added and the rest dropped.
+ */
 internal fun mergeFound(
     existing: List<FoundBeyondAddress>,
     collectionId: String,
     pubKey: String,
     used: List<UsedAddress>,
     now: Long,
+    maxPerChain: Int = GapProbeConfig.MAX_FOUND_PER_CHAIN,
 ): List<FoundBeyondAddress> {
     val known = existing.map { key(it.collectionId, it.address) }.toHashSet()
+    val room = IntArray(2) { chain ->
+        maxPerChain - existing.count { it.collectionId == collectionId && it.pubKey == pubKey && it.chain == chain }
+    }
     val added = used
+        .sortedWith(compareBy({ it.chain }, { it.index }))
+        .filter { (it.chain == CHAIN_RECEIVE || it.chain == CHAIN_CHANGE) && room[it.chain] > 0 }
         .filter { known.add(key(collectionId, it.address)) }
+        .filter { room[it.chain]-- > 0 }
         .map { FoundBeyondAddress(collectionId, pubKey, it.chain, it.index, it.address, now) }
     return existing + added
+}
+
+/** How many of [used] are not kept in [entries] for [collectionId] (dropped by the cap). */
+internal fun notKept(entries: List<FoundBeyondAddress>, collectionId: String, used: List<UsedAddress>): Int {
+    val kept = entries.filter { it.collectionId == collectionId }.map { normalizeAddress(it.address) }.toHashSet()
+    return used.map { normalizeAddress(it.address) }.distinct().count { it !in kept }
+}
+
+/**
+ * Drops the entries of [pubKeys] in [collectionId], or every entry of
+ * the collection when [pubKeys] is null. The user's "forget" action.
+ */
+internal fun forgetFound(
+    existing: List<FoundBeyondAddress>,
+    collectionId: String,
+    pubKeys: Set<String>?,
+): List<FoundBeyondAddress> = existing.filterNot {
+    it.collectionId == collectionId && (pubKeys == null || it.pubKey in pubKeys)
+}
+
+/**
+ * [existing] pruned against the full list of [collections] just
+ * written: entries of a collection that is gone are dropped, and each
+ * remaining collection goes through [pruneFound] (a removed key's
+ * entries go, entries the Dojo now covers retire).
+ */
+internal fun pruneFoundTo(
+    existing: List<FoundBeyondAddress>,
+    collections: List<PubKeyCollection>,
+): List<FoundBeyondAddress> {
+    val ids = collections.map { it.id }.toHashSet()
+    return collections.fold(existing.filter { it.collectionId in ids }) { acc, c -> pruneFound(acc, c) }
 }
 
 /**

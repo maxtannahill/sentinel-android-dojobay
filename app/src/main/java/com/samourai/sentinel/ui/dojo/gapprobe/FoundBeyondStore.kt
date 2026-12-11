@@ -5,7 +5,10 @@ import com.samourai.sentinel.data.db.SentinelCollectionStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.koin.java.KoinJavaComponent
+import com.samourai.sentinel.data.PubKeyCollection
+import timber.log.Timber
 
 /**
  * Stored found-beyond addresses, in their own app payload
@@ -46,9 +49,54 @@ class FoundBeyondStore(private val recordProvider: () -> PayloadRecord) {
 
     fun removeCollection(collectionId: String) = update { list -> list.filterNot { it.collectionId == collectionId } }
 
+    /** Forgets the entries of [pubKeys] in [collectionId] (all of the collection when null). */
+    fun forget(collectionId: String, pubKeys: Set<String>?) = update { forgetFound(it, collectionId, pubKeys) }
+
+    /** Prunes against the full list of collections just written. See [pruneFoundTo]. */
+    fun pruneTo(collections: List<PubKeyCollection>) = update { pruneFoundTo(it, collections) }
+
+    /**
+     * Erase: drops every entry, in memory and on disk, whether or not the
+     * stored copy could be read. The wipe deletes the payload files
+     * afterwards; this keeps the in-memory copy from being written back.
+     */
+    @Synchronized
+    fun forgetAll() {
+        state.value = emptyList()
+        loaded = true
+        try {
+            record.write(ArrayList<FoundBeyondAddress>())
+        } catch (e: Exception) {
+            Timber.e("found-beyond erase %s", e.javaClass.simpleName)
+        }
+    }
+
     companion object {
         val shared: FoundBeyondStore by lazy {
             FoundBeyondStore { KoinJavaComponent.get<SentinelCollectionStore>(SentinelCollectionStore::class.java).getFoundBeyond() }
         }
+    }
+}
+
+/**
+ * Accounts whose found addresses could not be read on their last
+ * refresh (in memory only). The account's own Dojo data is applied as
+ * usual; only the found part is missing until a later read succeeds.
+ */
+object FoundReadHealth {
+    private val state = MutableStateFlow<Set<String>>(emptySet())
+
+    val unavailable: StateFlow<Set<String>> get() = state.asStateFlow()
+
+    private fun slot(collectionId: String, pubKey: String) = collectionId + "\u0000" + pubKey
+
+    fun markUnavailable(collectionId: String, pubKey: String) = state.update { it + slot(collectionId, pubKey) }
+
+    fun clear(collectionId: String, pubKey: String) = state.update { it - slot(collectionId, pubKey) }
+
+    fun isUnavailable(collectionId: String, pubKey: String): Boolean = slot(collectionId, pubKey) in state.value
+
+    fun clearAll() {
+        state.value = emptySet()
     }
 }

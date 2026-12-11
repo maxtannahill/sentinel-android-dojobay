@@ -5,6 +5,7 @@ import androidx.lifecycle.MutableLiveData
 import com.samourai.sentinel.data.PubKeyCollection
 import com.samourai.sentinel.data.db.PayloadReadException
 import com.samourai.sentinel.data.db.SentinelCollectionStore
+import com.samourai.sentinel.ui.dojo.gapprobe.FoundBeyondStore
 import com.samourai.sentinel.util.CollectionImportDecision
 import com.samourai.sentinel.util.applyCollectionImportPlan
 import com.samourai.sentinel.util.dataBaseScope
@@ -118,6 +119,7 @@ class CollectionRepository {
                     sentinelCollectionStore.getCollectionStore().write(next)
                     pubKeyCollections.clear()
                     pubKeyCollections.addAll(next)
+                    pruneFoundAddresses(next)
                 }
             }
         }
@@ -199,8 +201,24 @@ class CollectionRepository {
             writeMutex.withLock {
                 sentinelCollectionStore.getCollectionStore().write(snapshot)
             }
+            pruneFoundAddresses(snapshot)
         }
         this.emit()
+    }
+
+    /**
+     * Gap probe: after a collections write, the stored found addresses
+     * follow the list just written. A deleted collection's entries go,
+     * and so do the entries of a key removed from a collection. Only
+     * called after a write that landed, so never against a list that
+     * was not read. A found payload that can't be read is left alone.
+     */
+    private fun pruneFoundAddresses(written: List<PubKeyCollection>) {
+        try {
+            FoundBeyondStore.shared.pruneTo(written)
+        } catch (e: Exception) {
+            Timber.e("found-beyond prune %s", e.javaClass.simpleName)
+        }
     }
 
     /**
@@ -230,6 +248,7 @@ class CollectionRepository {
                 }
                 try {
                     sentinelCollectionStore.getCollectionStore().write(snapshot)
+                    pruneFoundAddresses(snapshot)
                 } catch (e: Exception) {
                     Timber.e(e, "Failed to persist collections")
                 }

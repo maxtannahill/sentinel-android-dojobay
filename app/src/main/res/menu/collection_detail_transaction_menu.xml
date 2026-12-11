@@ -24,4 +24,8 @@
         android:title="@string/gap_probe_menu"
         android:id="@+id/collection_details_gap_warning"
         android:visible="false" />
+    <item
+        android:title="@string/gap_forget_menu"
+        android:id="@+id/collection_details_gap_forget"
+        android:visible="false" />
 </menu>
