@@ -7,7 +7,11 @@ import com.samourai.sentinel.data.db.SentinelCollectionStore
 import com.samourai.sentinel.helpers.SafeJson
 import com.samourai.sentinel.helpers.toJSON
 import com.samourai.sentinel.send.SuggestedFee
+import com.samourai.sentinel.ui.dojo.DojoUtility
+import com.samourai.sentinel.util.apiScope
 import com.samourai.sentinel.util.dataBaseScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import com.samourai.wallet.util.FeeUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -15,6 +19,7 @@ import org.json.JSONObject
 import org.koin.java.KoinJavaComponent.inject
 import timber.log.Timber
 import java.math.BigInteger
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 /**
@@ -24,6 +29,7 @@ class FeeRepository : FeeUtil() {
 
     private val apiService: ApiService by inject(ApiService::class.java)
     private var fees: MutableLiveData<ArrayList<SuggestedFee>> = MutableLiveData(arrayListOf())
+    private val dojoUtility: DojoUtility by inject(DojoUtility::class.java)
     private val sentinelCollectionStore: SentinelCollectionStore by inject(SentinelCollectionStore::class.java)
 
     private var lowFee: SuggestedFee? = null
@@ -87,10 +93,45 @@ class FeeRepository : FeeUtil() {
             // extends Throwable, not Exception — an `catch (Exception)`
             // here let it escape and kill the sync round's coroutine
             // (#73).
+        } catch (e: CancellationException) {
+            // Cancellation is not a fee failure: rethrow it unchanged so
+            // the caller's own cancellation handling (refreshIfStale, the
+            // Network probe) sees it instead of a plain Exception.
+            throw e
         } catch (e: Exception) {
             throw Exception(e.message)
         }
     }
+
+    /**
+     * #784: a stale, unknown-age or defaults-only cache is refreshed
+     * when a Dojo is configured, instead of waiting for the next sync
+     * round. Fire-and-forget: callers compose on the tiers they have,
+     * the [getFees] LiveData lets Send and Sweep apply the new tiers and
+     * redraw the freshness note when the answer lands, and a failure
+     * leaves the note as it was. At most one refresh runs at a time.
+     */
+    fun refreshIfStale(scope: CoroutineScope = apiScope) {
+        if (freshness() !is FeeFreshness.Fresh && dojoUtility.isDojoEnabled()) {
+            // One refresh at a time: repeated Send or Sweep opens while a
+            // fetch is still out do not start another Tor fee fetch.
+            if (!refreshInFlight.compareAndSet(false, true)) return
+            val job = scope.launch {
+                try {
+                    getDynamicFees()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // A failed refresh is the stale note's own message.
+                }
+            }
+            // invokeOnCompletion also runs when the scope was already
+            // cancelled and the body never started.
+            job.invokeOnCompletion { refreshInFlight.set(false) }
+        }
+    }
+
+    private val refreshInFlight = AtomicBoolean(false)
 
     public fun parse(jsonObject: JSONObject) {
         // #77: a payload older than the estimates already held - above all

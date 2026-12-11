@@ -58,6 +58,25 @@
         tools:text="Fee estimates are 3 h old. Check the mempool, or set a custom fee."
         tools:visibility="visible" />
 
+    <!-- #784 L2: a short cue when a refresh that landed after this screen
+         was laid out moved the slider's tiers (and so the rate and cost)
+         while the rate was untouched. Carries no amount, so Street Mode
+         masking is unaffected. Hidden otherwise. -->
+    <TextView
+        android:id="@+id/feeUpdatedCue"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:layout_marginEnd="16dp"
+        android:text="@string/fee_updated_to_current_estimate"
+        android:textColor="@color/accent"
+        android:textSize="12sp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="@+id/textView6"
+        app:layout_constraintTop_toBottomOf="@+id/feeFreshnessNote"
+        tools:visibility="visible" />
+
     <com.google.android.material.slider.Slider
         android:id="@+id/feeSlider"
         android:layout_width="0dp"
@@ -67,7 +86,7 @@
         android:splitTrack="false"
         app:layout_constraintEnd_toStartOf="@+id/linearLayout2"
         app:layout_constraintStart_toStartOf="@+id/textView6"
-        app:layout_constraintTop_toBottomOf="@+id/feeFreshnessNote"
+        app:layout_constraintTop_toBottomOf="@+id/feeUpdatedCue"
         app:thumbColor="@color/accent"
         app:thumbRadius="8dp"
         app:trackColor="#0D5170" />

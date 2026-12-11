@@ -32,6 +32,7 @@ import androidx.fragment.app.viewModels
 import androidx.lifecycle.viewModelScope
 import androidx.transition.TransitionManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.slider.Slider
 import com.google.android.material.transition.MaterialContainerTransform
 import com.samourai.sentinel.R
 import com.samourai.sentinel.core.SentinelState
@@ -40,6 +41,7 @@ import com.samourai.sentinel.data.AddressTypes
 import com.samourai.sentinel.data.PubKeyCollection
 import com.samourai.sentinel.data.PubKeyModel
 import com.samourai.sentinel.data.repository.ExchangeRateRepository
+import com.samourai.sentinel.data.repository.FeeFreshness
 import com.samourai.sentinel.data.repository.FeeRepository
 import com.samourai.sentinel.data.repository.collapsedNormalPerVb
 import com.samourai.sentinel.databinding.FragmentBroadcastTxBinding
@@ -101,6 +103,13 @@ class SendFragment : Fragment() {
     private var feeLow: Long = 0L
     private var feeMed: Long = 0L
     private var feeHigh: Long = 0L
+    // #784: the user moved the slider or turned Custom on; a refreshed
+    // estimate then leaves their rate alone.
+    private var userChoseFeeRate = false
+    // #784: the freshness of the tiers this screen's slider is built on.
+    private var appliedTiersFreshness: FeeFreshness = FeeFreshness.Defaults
+    // #784: the repository tiers (per-kB, before normalisation) the slider was built on.
+    private var appliedRepositoryTiers: Triple<Long, Long, Long>? = null
     var mCollection: PubKeyCollection? = null
     private val decimalFormat = DecimalFormat("##.00")
     // #77: the typed fee rate (and freshness note) on the fee selector.
@@ -1457,41 +1466,9 @@ class SendFragment : Fragment() {
             fragmentSpendBinding.fragmentComposeTx.feeSelector.selectedFeeRate.text = formatted
             formatted
         }
-        if (feeLow == feeMed && feeMed == feeHigh) {
-            feeLow = (feeMed.toDouble() * 0.85).toLong()
-            feeHigh = (feeMed.toDouble() * 1.15).toLong()
-            val loSf = SuggestedFee()
-            loSf.defaultPerKB = BigInteger.valueOf(feeLow * 1000L)
-            feeRepository.setLowFee(loSf)
-            val hiSf = SuggestedFee()
-            hiSf.defaultPerKB = BigInteger.valueOf(feeHigh * 1000L)
-            feeRepository.setHighFee(hiSf)
-        } else if (feeLow == feeMed || feeMed == feeHigh) {
-            // #305: the old check compared a tier to itself, so it always
-            // ran, and the stored per-KB value was High. Normal is the average.
-            feeMed = collapsedNormalPerVb(feeLow, feeMed, feeHigh)
-            val miSf = SuggestedFee()
-            miSf.defaultPerKB = BigInteger.valueOf(feeMed * 1000L)
-            feeRepository.setNormalFee(miSf)
-        }
-        if (feeLow < 1L) {
-            feeLow = 1L
-            val loSf = SuggestedFee()
-            loSf.defaultPerKB = BigInteger.valueOf(feeLow * 1000L)
-            feeRepository.setLowFee(loSf)
-        }
-        if (feeMed < 1L) {
-            feeMed = 1L
-            val miSf = SuggestedFee()
-            miSf.defaultPerKB = BigInteger.valueOf(feeMed * 1000L)
-            feeRepository.setNormalFee(miSf)
-        }
-        if (feeHigh < 1L) {
-            feeHigh = 1L
-            val hiSf = SuggestedFee()
-            hiSf.defaultPerKB = BigInteger.valueOf(feeHigh * 1000L)
-            feeRepository.setHighFee(hiSf)
-        }
+        normalizeFeeTiers()
+        appliedRepositoryTiers = repositoryTiersPerKb()
+        appliedTiersFreshness = feeRepository.freshness()
         fragmentSpendBinding.fragmentComposeTx.feeSelector.selectedFeeRateLayman.text = getString(R.string.normal)
         feeRepository.sanitizeFee()
         fragmentSpendBinding.fragmentComposeTx.feeSelector.selectedFeeRate.text = ("$feeMed sat/vB")
@@ -1505,6 +1482,12 @@ class SendFragment : Fragment() {
         viewModel.setFee(((fragmentSpendBinding.fragmentComposeTx.feeSelector.feeSlider.value + multiplier) / multiplier)*1000)
         val nbBlocks = 6
         fragmentSpendBinding.fragmentComposeTx.feeSelector.feeSlider.addOnChangeListener { slider, sliderVal, fromUser ->
+            // #784: a slider the user moved is their own rate.
+            if (fromUser) {
+                userChoseFeeRate = true
+                // The rate is the user's now: the "updated" cue no longer applies.
+                customFeeControl?.showUpdatedCue(false)
+            }
             // #77: a typed rate owns the fee while Custom is on.
             if (customFeeControl?.active == true) return@addOnChangeListener
             val value = (sliderVal + multiplier) / multiplier
@@ -1545,13 +1528,134 @@ class SendFragment : Fragment() {
                 showEstimatedBlocks(CustomFee.estimatedBlocks(value, feeLow, feeMed, feeHigh))
                 viewModel.setFee(value * 1000)
             },
+            onActiveChanged = { active ->
+                if (active) {
+                    userChoseFeeRate = true
+                    customFeeControl?.showUpdatedCue(false)
+                }
+            },
         ).also {
             it.attach()
-            it.showFreshness(feeRepository.freshness())
+            it.showFreshness(appliedTiersFreshness)
         }
-        // A sync round that lands while Send is open refreshes the note.
+        // #784: not fresh (stale, unknown age, or the defaults) with a
+        // Dojo configured: fetch again now instead of showing a possibly
+        // hours-old rate. Non-blocking; the observer below applies the
+        // answer when it lands.
+        feeRepository.refreshIfStale()
         feeRepository.getFees().observe(viewLifecycleOwner) {
-            customFeeControl?.showFreshness(feeRepository.freshness())
+            onFeeEstimatesChanged()
+        }
+    }
+
+    /**
+     * #784: the repository accepted new tiers (the refresh on open, a sync
+     * round). Unless the user moved the slider or picked Custom, rebuild
+     * the slider on the new tiers and put it back on Normal, so the rate,
+     * the range, the labels and the block estimate agree with the note.
+     * If the user chose a rate, keep it and keep the note on the tiers
+     * this screen is actually using.
+     */
+    private fun onFeeEstimatesChanged() {
+        if (_fragmentSpendBinding == null) return
+        if (repositoryTiersPerKb() == appliedRepositoryTiers) {
+            // Same tiers, possibly a newer stamp: the tiers in use are
+            // as fresh as the repository says.
+            appliedTiersFreshness = feeRepository.freshness()
+        } else if (!userChoseFeeRate) {
+            applyRefreshedTiers()
+        }
+        customFeeControl?.showFreshness(appliedTiersFreshness)
+    }
+
+    private fun repositoryTiersPerKb(): Triple<Long, Long, Long> = Triple(
+        feeRepository.getLowFee().defaultPerKB.toLong(),
+        feeRepository.getNormalFee().defaultPerKB.toLong(),
+        feeRepository.getHighFee().defaultPerKB.toLong(),
+    )
+
+    /** Re-reads the repository tiers and re-applies the Normal tier. */
+    private fun applyRefreshedTiers() {
+        val multiplier = FEE_SLIDER_MULTIPLIER
+        val slider = fragmentSpendBinding.fragmentComposeTx.feeSelector.feeSlider
+        feeLow = feeRepository.getLowFee().defaultPerKB.toLong() / 1000L
+        feeMed = feeRepository.getNormalFee().defaultPerKB.toLong() / 1000L
+        feeHigh = feeRepository.getHighFee().defaultPerKB.toLong() / 1000L
+        val sliderCeiling = sliderCeiling(feeHigh, multiplier)
+        normalizeFeeTiers()
+        appliedRepositoryTiers = repositoryTiersPerKb()
+        appliedTiersFreshness = feeRepository.freshness()
+        setSliderCeiling(slider, sliderCeiling)
+        val feeMedSliderValue = (feeMed * multiplier)
+        fragmentSpendBinding.fragmentComposeTx.feeSelector.selectedFeeRateLayman.text = getString(R.string.normal)
+        feeRepository.sanitizeFee()
+        fragmentSpendBinding.fragmentComposeTx.feeSelector.selectedFeeRate.text = ("$feeMed sat/vB")
+        slider.value = (feeMedSliderValue - multiplier + 1).toFloat().coerceIn(1F, sliderCeiling)
+        setFeeLabels()
+        val rate = sliderRate()
+        showEstimatedBlocks(CustomFee.estimatedBlocks(rate, feeLow, feeMed, feeHigh))
+        viewModel.setFee(rate * 1000)
+        // #784 L2: once the screen has been laid out, the user may have seen
+        // (and be about to review) the old rate. Say that it moved. Before
+        // the first layout nothing was shown yet, so no cue.
+        customFeeControl?.showUpdatedCue(slider.isLaidOut)
+    }
+
+    /** The slider's top, 1.5 x High, floored so every payload is usable (#348). */
+    private fun sliderCeiling(feeHigh: Long, multiplier: Int): Float {
+        val feeHighSliderValue = ((feeHigh / 2 + feeHigh) * multiplier)
+        val valueTo = (feeHighSliderValue - multiplier).toFloat()
+        return (if (valueTo <= 0) feeHighSliderValue.toFloat() else valueTo).coerceAtLeast(2F)
+    }
+
+    /**
+     * Moves the slider's top without tripping the Slider's value check:
+     * a lower top first pulls the value down, a higher top is set first.
+     */
+    private fun setSliderCeiling(slider: Slider, ceiling: Float) {
+        if (slider.value > ceiling) slider.value = ceiling
+        if (slider.valueTo != ceiling) slider.valueTo = ceiling
+    }
+
+    /**
+     * Collapsed-tier spread (#305) and the 1 sat/vB floor, as setUpFee
+     * always applied them; the adjusted tiers are written back.
+     */
+    private fun normalizeFeeTiers() {
+        if (feeLow == feeMed && feeMed == feeHigh) {
+            feeLow = (feeMed.toDouble() * 0.85).toLong()
+            feeHigh = (feeMed.toDouble() * 1.15).toLong()
+            val loSf = SuggestedFee()
+            loSf.defaultPerKB = BigInteger.valueOf(feeLow * 1000L)
+            feeRepository.setLowFee(loSf)
+            val hiSf = SuggestedFee()
+            hiSf.defaultPerKB = BigInteger.valueOf(feeHigh * 1000L)
+            feeRepository.setHighFee(hiSf)
+        } else if (feeLow == feeMed || feeMed == feeHigh) {
+            // #305: the old check compared a tier to itself, so it always
+            // ran, and the stored per-KB value was High. Normal is the average.
+            feeMed = collapsedNormalPerVb(feeLow, feeMed, feeHigh)
+            val miSf = SuggestedFee()
+            miSf.defaultPerKB = BigInteger.valueOf(feeMed * 1000L)
+            feeRepository.setNormalFee(miSf)
+        }
+        if (feeLow < 1L) {
+            feeLow = 1L
+            val loSf = SuggestedFee()
+            loSf.defaultPerKB = BigInteger.valueOf(feeLow * 1000L)
+            feeRepository.setLowFee(loSf)
+        }
+        if (feeMed < 1L) {
+            feeMed = 1L
+            val miSf = SuggestedFee()
+            miSf.defaultPerKB = BigInteger.valueOf(feeMed * 1000L)
+            feeRepository.setNormalFee(miSf)
+        }
+        if (feeHigh < 1L) {
+            feeHigh = 1L
+            val hiSf = SuggestedFee()
+            hiSf.defaultPerKB = BigInteger.valueOf(feeHigh * 1000L)
+            feeRepository.setHighFee(hiSf)
         }
     }
 
