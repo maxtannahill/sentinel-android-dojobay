@@ -121,12 +121,10 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
         setUpViewPager()
 
         liveScan().setOnScanListener {
-            // #232: same order, new contract - validate() decides whether
-            // the decode was consumed; the raw scan lands in pubKeyString
-            // either way (pre-existing overwrite: validateXPUB re-reads it).
-            val handled = validate(it)
-            pubKeyString = it
-            handled
+            // #232: validate() decides whether the decode was consumed.
+            // validate() keeps only a trimmed, recognized public key in
+            // pubKeyString; the raw scan (a descriptor payload, say) is not kept.
+            validate(it)
         }
 
         liveScan().setOnMultiKeyScanListener { account ->
@@ -181,7 +179,6 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
 
         if (pubKey.isNotEmpty()) {
             validate(pubKey)
-            pubKeyString = pubKey
         }
     }
 
@@ -253,23 +250,17 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
         collection.collectionLabel = label
         collection.pubs = ArrayList(keys)
         lifecycleScope.launch(Dispatchers.Main) {
-            try {
-                ExportImportUtil().startImportCollections(
-                    arrayListOf(collection),
-                    false
-                )
-                Toast.makeText(
-                    context,
-                    "Imported ${keys.size} keys",
-                    Toast.LENGTH_LONG
-                ).show()
+            val failure = importCollectionsGuarded {
+                ExportImportUtil().startImportCollections(arrayListOf(collection), false)
+            }
+            // The sheet may be gone by the time the import lands.
+            val ctx = context
+            if (!isAdded || ctx == null || view == null) return@launch
+            if (failure == null) {
+                Toast.makeText(ctx, ctx.getString(R.string.descriptor_imported_keys, keys.size), Toast.LENGTH_LONG).show()
                 this@AddNewPubKeyBottomSheet.dismiss()
-            } catch (e: Exception) {
-                Toast.makeText(
-                    context,
-                    "Import failed: ${e.message}",
-                    Toast.LENGTH_LONG
-                ).show()
+            } else {
+                Toast.makeText(ctx, R.string.descriptor_import_failed, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -296,9 +287,9 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
                     .show()
             }
             is DescriptorImport.Parsed -> {
-                if (SentinelState.isNetworkEstablished() &&
-                    result.accounts.any { it.testnet != null && it.testnet != SentinelState.isTestNet() }
-                ) {
+                // Checked whether or not the wallet's network is established
+                // yet: the payload was parsed against the app's network.
+                if (DescriptorImportParser.wrongNetwork(result, SentinelState.isTestNet())) {
                     val message = if (SentinelState.isTestNet())
                         "Can't track Mainnet public keys in Testnet"
                     else
@@ -415,6 +406,7 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
     }
 
     private fun validate(code: String): Boolean {
+        pubKeyString = ""
         if (ImportLimits.exceedsSensitivePaste(code)) {
             Toast.makeText(context, "Invalid public key or payload", Toast.LENGTH_LONG).show()
             return false
@@ -473,9 +465,10 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
                 }
             }
             FormatsUtil.isValidXpub(payload) -> {
+                // Only the trimmed key is kept for the type picker.
+                pubKeyString = payload
                 //show option to choose xpub type
                 if (type == AddressTypes.BIP84 || type == AddressTypes.BIP49) {
-                    pubKeyString = payload
                     validateXPUB(type)
                 }
                 else {
@@ -1216,4 +1209,23 @@ class ChooseCollectionFragment : Fragment() {
     }
 
 
+}
+/**
+ * Runs a collection import and returns what it failed with, or null.
+ * Only the failures an import is expected to raise are caught;
+ * cancellation always propagates, so a torn-down sheet stops cleanly.
+ */
+internal suspend fun importCollectionsGuarded(block: suspend () -> Unit): Exception? = try {
+    block()
+    null
+} catch (e: kotlinx.coroutines.CancellationException) {
+    throw e
+} catch (e: java.io.IOException) {
+    e
+} catch (e: org.json.JSONException) {
+    e
+} catch (e: IllegalStateException) {
+    e
+} catch (e: IllegalArgumentException) {
+    e
 }

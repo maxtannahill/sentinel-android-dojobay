@@ -52,6 +52,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowLooper
+import org.robolectric.shadows.ShadowToast
 
 /**
  * #617: a descriptor pasted or scanned on the add-key sheet reaches the
@@ -292,6 +293,41 @@ class DescriptorImportConfirmFirstTest {
         )
         imported.pubs.forEach { assertEquals(F.MASTER_FINGERPRINT, it.fingerPrint) }
         assertEquals(emptyList<Hit>(), xpubPosts())
+    }
+
+    @Test
+    fun `a wrong-network descriptor is refused on a wallet with no keys`() {
+        val empty = PubKeyCollection(collectionLabel = "Empty", pubs = arrayListOf())
+        repository.addNew(empty)
+        val activity = open(empty.id)
+        val sheet = openSheet(activity)
+        val x = XPUB(F.BIP84_ACCOUNT_XPUB).also { it.decode() }
+        val zpub = XPUB.makeXPUB(XPUB.MAGIC_XPUB, x.depth, x.fingerprint, x.child, x.chain, x.pubkey)
+        val body = "wpkh([59cf6b58/84h/0h/0h]" + zpub + "/<0;1>/*)"
+
+        assertTrue(validate(sheet, body + "#" + DescriptorImportParser.checksum(body)))
+        ShadowLooper.idleMainLooper()
+        assertEquals("Can't track Mainnet public keys in Testnet", ShadowToast.getTextOfLatestToast())
+        assertTrue(ShadowDialog.getShownDialogs().filterIsInstance<AlertDialog>().none { it.isShowing })
+        settle()
+        assertEquals(emptyList<Hit>(), seen.toList())
+    }
+
+    @Test
+    fun `the sheet does not keep the raw payload text`() {
+        val id = storedCollection()
+        val activity = open(id)
+        val sheet = openSheet(activity)
+        val field = AddNewPubKeyBottomSheet::class.java.getDeclaredField("pubKeyString").apply { isAccessible = true }
+
+        assertTrue(validate(sheet, F.BIP84_EXPORT_TXT))
+        ShadowLooper.idleMainLooper()
+        assertEquals("", field.get(sheet))
+        dismissDialogs()
+
+        assertTrue(validate(sheet, "  " + F.BIP44_ACCOUNT_XPUB + "\n"))
+        ShadowLooper.idleMainLooper()
+        assertEquals(F.BIP44_ACCOUNT_XPUB, field.get(sheet))
     }
 
     private fun validate(sheet: AddNewPubKeyBottomSheet, payload: String): Boolean =
