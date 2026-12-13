@@ -8,10 +8,10 @@ Run it from the repository root as `tools/sentinel-release/sentinel-release` (or
 
 ```sh
 # 1. SHA256SUMS for the signed APK and the source zip
-tools/sentinel-release/sentinel-release sums --apk Sentinel_V6.1.0.apk --source-zip sentinel-android-v6.1.0-source.zip
+tools/sentinel-release/sentinel-release sums --apk Sentinel_v6.1.0_production.apk --source-zip sentinel-android-v6.1.0-source.zip
 
 # 2. MESSAGE.txt (spec 7.1). Reads the package, versionCode and signer cert from the APK
-tools/sentinel-release/sentinel-release message --apk Sentinel_V6.1.0.apk --tag v6.1.0 --commit <full commit hash>
+tools/sentinel-release/sentinel-release message --apk Sentinel_v6.1.0_production.apk --tag v6.1.0 --commit <full commit hash>
 
 # 3. UPDATE-NOTICE.txt (spec 7.2). Expires is 180 days after Issued
 tools/sentinel-release/sentinel-release notice --changelog changelog.txt [--security-fix yes] [--signer-list changed]
@@ -39,6 +39,8 @@ Release tags use a lowercase `v`: `v<major>.<minor>.<patch>`, so 6.1.0 is `v6.1.
 When verifying, a `Tag` with the historical capital `V` (`V6.1.0`, as `V6.0.0` was tagged) is still accepted in `MESSAGE.txt` and `UPDATE-NOTICE.txt`, and so is a source zip named with it. The notice and `MESSAGE.txt` must still name the same tag, and `--prepare` looks up the tag exactly as written.
 
 Release candidates are tagged `v<major>.<minor>.<patch>-dojobay.N`, for example `v6.1.0-dojobay.1`. They're published as pre-releases and never appear in the stable notice, so the tool rejects them.
+
+APK file names follow the published release assets, `Sentinel_<tag>_production.apk`, for example `Sentinel_v6.1.0_production.apk` (and `Sentinel_V6.0.0_production.apk` for the historical `V6.0.0`). The tool takes the APK name as given rather than deriving or checking it against the tag: `SHA256SUMS` and the notice's `APK file` must name the same file, which must be a plain `.apk` name.
 
 The app builds each download URL from the onion address compiled into the app plus the tag from the notice, under `/releases/<tag>/`. It checks that the tag is `v<major>.<minor>.<patch>`, and that the file name matches a fixed pattern, so a mirror can't point it at another host or path.
 

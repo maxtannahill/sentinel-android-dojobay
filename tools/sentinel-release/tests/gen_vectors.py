@@ -28,7 +28,7 @@ COMMIT = hashlib.sha1(b"sentinel-release test commit").hexdigest()
 OTHER_COMMIT = hashlib.sha1(b"sentinel-release other test commit").hexdigest()
 ISSUED = datetime.datetime(2027, 1, 15, 12, 0, 0, tzinfo=datetime.timezone.utc)
 NOW = "2027-02-01T00:00:00Z"
-APK_NAME = "Sentinel_V6.1.0.apk"
+APK_NAME = "Sentinel_%s_production.apk" % TAG
 CHANGELOG = ["- In-app updates over Tor, checked against 2 of 3 release signers", "- Test vector release; not a real build"]
 DESKTOP_PREFIX = dict(layouts.LAYOUTS)["desktop"]
 
@@ -119,14 +119,15 @@ def release_cases():
     add("commit-mismatch", "The notice and MESSAGE.txt name different commits", sign_all(base_files(msg_commit=OTHER_COMMIT)), "chain-mismatch")
     hist = base_files(tag_prefix="V")
     old_zip, new_zip = sums.source_zip_name(TAG).encode(), sums.source_zip_name("V" + VERSION).encode()
-    hist["SHA256SUMS"] = hist["SHA256SUMS"].replace(old_zip, new_zip)
+    hist_apk = "Sentinel_V%s_production.apk" % VERSION
+    hist["SHA256SUMS"] = hist["SHA256SUMS"].replace(old_zip, new_zip).replace(APK_NAME.encode(), hist_apk.encode())
     m = hist["MESSAGE.txt"]
     m = m.replace(b"Tag: " + TAG.encode(), b"Tag: V" + VERSION.encode())
     m = m.replace(b"SHA256(SHA256SUMS): " + sha(base_files()["SHA256SUMS"]).encode(), b"SHA256(SHA256SUMS): " + sha(hist["SHA256SUMS"]).encode())
     hist["MESSAGE.txt"] = m
     hist["UPDATE-NOTICE.txt"] = hist["UPDATE-NOTICE.txt"].replace(
         b"SHA256(MESSAGE.txt): " + sha(base_files()["MESSAGE.txt"]).encode(),
-        b"SHA256(MESSAGE.txt): " + sha(m).encode())
+        b"SHA256(MESSAGE.txt): " + sha(m).encode()).replace(APK_NAME.encode(), hist_apk.encode())
     add("historical-uppercase-tag", "A release whose Tag uses the historical capital V, as V6.0.0 did; still accepted when verifying", sign_all(hist), "valid")
     add("wrong-repo", "The release names a different repository", sign_all(base_files(repo="github.com/example/sentinel-android")), "chain-mismatch")
     f = sign_all(base)

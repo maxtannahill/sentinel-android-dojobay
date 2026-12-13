@@ -10,7 +10,7 @@ Shared vectors for every implementation of the release signature rules: `tools/s
 | `real-signatures.json` | Real signatures from each listed release signer over public texts, checked against `docs/release-signers.md`, with their provenance |
 | `releases/<case>/` | Complete sets of signed release files (`UPDATE-NOTICE.txt`, `MESSAGE.txt`, `SHA256SUMS` and signature files) with a `case.json` giving the time, optional `minIssued`, `minVersion` and `installedVersion`, the expected certificate and the expected result |
 
-The release cases use the lowercase tag style settled in #823: `Tag: v6.1.0`, and the source zip `sentinel-android-v6.1.0-source.zip`. `historical-uppercase-tag` is a valid release whose `Tag` and source zip use the capital `V` that `V6.0.0` used; it shows that verification still accepts that form. The APK file name `Sentinel_V6.1.0.apk` is an example file name, not a tag, and is unchanged.
+The release cases use the lowercase tag style settled in #823: `Tag: v6.1.0`, and the source zip `sentinel-android-v6.1.0-source.zip`. `historical-uppercase-tag` is a valid release whose `Tag` and source zip use the capital `V` that `V6.0.0` used; it shows that verification still accepts that form. APK file names follow the published release assets, `Sentinel_<tag>_production.apk`: `Sentinel_v6.1.0_production.apk` in the lowercase cases, and `Sentinel_V6.1.0_production.apk` in `historical-uppercase-tag`, as in the published `Sentinel_V6.0.0_production.apk`.
 
 Signed texts are stored as JSON strings, so their bytes (LF line endings, indentation, no trailing newline) are exact.
 

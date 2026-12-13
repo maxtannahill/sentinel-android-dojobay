@@ -18,7 +18,7 @@ from sentinel_release import cli, remote
 from sentinel_release.errors import ReleaseError
 
 TAG = "v6.1.0"
-APK = "Sentinel_V6.1.0.apk"
+APK = "Sentinel_v6.1.0_production.apk"
 ZIP = "sentinel-android-v6.1.0-source.zip"
 ONION = "http://" + "a" * 56 + ".onion"
 
@@ -199,7 +199,7 @@ class EndToEndTest(unittest.TestCase):
 
     def test_second_apk_in_release(self):
         self.sign()
-        self.put("Sentinel_V6.1.0-unsigned.apk", fixtures.build_apk())
+        self.put("Sentinel_v6.1.0_production-unsigned.apk", fixtures.build_apk())
         self.assertFails("extra-apk")
 
     def test_remote_refuses_clearnet_before_connecting(self):

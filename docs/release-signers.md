@@ -27,6 +27,8 @@ Release tags use a lowercase `v`: `v<major>.<minor>.<patch>`, so 6.1.0 is tagged
 
 The in-app updater builds each download URL from the onion address compiled into the app plus the notice's tag, under `/releases/<tag>/`. It checks that the tag matches `v<major>.<minor>.<patch>` and that the file name matches a fixed pattern, so a mirror can't point the app at another host or path. `V6.0.0` keeps its capital `V` as published; a `Tag` with a capital `V` is only accepted when verifying older files, never written for a new release.
 
+The APK is published as `Sentinel_<tag>_production.apk`, for example `Sentinel_v6.1.0_production.apk`; `V6.0.0` was published as `Sentinel_V6.0.0_production.apk`.
+
 ## How to verify
 
 - Ashigaru Desktop (Tools → Verifier) or Ashigaru Mobile (the PayNym message verifier), checking that the address is the one listed above.

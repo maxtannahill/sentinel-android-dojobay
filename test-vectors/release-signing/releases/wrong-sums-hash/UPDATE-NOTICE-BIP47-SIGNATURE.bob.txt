@@ -6,7 +6,7 @@ Version: 6.1.0
 Tag: v6.1.0
 Commit: ebf83921b7152303b77ec9e90aa97aa4bdb80cb6
 SHA256(MESSAGE.txt): bbe60a242725b197a6620ea7f181afa72d7ed5445b7a38624d1a6800e7076f9c
-APK file: Sentinel_V6.1.0.apk
+APK file: Sentinel_v6.1.0_production.apk
 APK bytes: 779
 Issued: 2027-01-15T12:00:00Z
 Expires: 2027-07-14T12:00:00Z
@@ -22,5 +22,5 @@ BIP47: PM8TJhsVbBaa22nzgXEZPxQtmqyHRowjMNB4uKmpQpd8MXg44oDdqyYun2by77Gr9btZ9BkUQ
 Version: Bitcoin-qt (1.0)
 Address: 114ud4V7BJ2h1rDk7yFxwcTD4SeraUTgFD
 
-IBpVHDbaWblp3Zlv6OhEREQJxzBxnWhfVdB5P2I4FItGDZH8daW8wm0Lof2ktnAemjddhLV0+vdKgracn8kI6+s=
+IKDxM3PPPKhuhPbVmmHMFMbqh++u2vIP8yynVJZRt3CPevgSFWIEXdjQXF9ES6AG31SB2avFDHw623/8oibEQkw=
 -----END BITCOIN SIGNATURE-----

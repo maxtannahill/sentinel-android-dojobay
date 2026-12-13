@@ -13,7 +13,7 @@ COMMIT = "cd" * 20
 
 def make_notice(**kw):
     args = dict(repo=common.REPO, channel="stable", version="6.1.0", commit=COMMIT, message_sha256=H,
-                apk_file="Sentinel_V6.1.0.apk", apk_bytes=58269082,
+                apk_file="Sentinel_v6.1.0_production.apk", apk_bytes=58269082,
                 issued=datetime.datetime(2027, 1, 15, 12, tzinfo=UTC), security_fix="no",
                 min_supported="6.0.0", signer_list="unchanged", changelog=["- First line", "- Second line"])
     args.update(kw)
@@ -99,7 +99,7 @@ class NoticeTest(unittest.TestCase):
             good.replace("Minimum supported version: 6.0.0", "Minimum supported version: 6.2.0"),
             good.replace("Expires: 2027-07-14T12:00:00Z", "Expires: 2027-07-15T12:00:00Z"),
             good.replace("APK bytes: 58269082", "APK bytes: 058269082"),
-            good.replace("APK file: Sentinel_V6.1.0.apk", "APK file: ../evil.apk"),
+            good.replace("APK file: Sentinel_v6.1.0_production.apk", "APK file: ../evil.apk"),
             good.replace("Changelog:", "Changelog:\n"),
             good.replace("Channel: stable\n", "") ,
             good.replace("Repo:", "Unknown: x\nRepo:"),
@@ -119,13 +119,13 @@ class NoticeTest(unittest.TestCase):
 
 class SumsTest(unittest.TestCase):
     def test_render_and_parse(self):
-        text = sums.render({"Sentinel_V6.1.0.apk": H, "sentinel-android-v6.1.0-source.zip": "ef" * 32})
-        self.assertEqual(text, "%s  Sentinel_V6.1.0.apk\n%s  sentinel-android-v6.1.0-source.zip\n" % (H, "ef" * 32))
+        text = sums.render({"Sentinel_v6.1.0_production.apk": H, "sentinel-android-v6.1.0-source.zip": "ef" * 32})
+        self.assertEqual(text, "%s  Sentinel_v6.1.0_production.apk\n%s  sentinel-android-v6.1.0-source.zip\n" % (H, "ef" * 32))
         self.assertEqual(len(sums.parse(text.encode())), 2)
 
     def test_rejects(self):
         z = "ef" * 32 + "  sentinel-android-v6.1.0-source.zip\n"
-        a = H + "  Sentinel_V6.1.0.apk\n"
+        a = H + "  Sentinel_v6.1.0_production.apk\n"
         for bad, code in (
             (a, "sums-format"),
             (a + H + "  Other.apk\n" + z, "sums-format"),
@@ -133,7 +133,7 @@ class SumsTest(unittest.TestCase):
             ((a + z).replace("\n", "\r\n"), "line-endings"),
             ((a + z)[:-1], "sums-format"),
             (a + z + "\n", "sums-format"),
-            (H + " *Sentinel_V6.1.0.apk\n" + z, "sums-format"),
+            (H + " *Sentinel_v6.1.0_production.apk\n" + z, "sums-format"),
         ):
             with self.assertRaises(ReleaseError) as cm:
                 sums.parse(bad.encode())
@@ -162,7 +162,7 @@ class TagStyleTest(unittest.TestCase):
         # A re-issued historical notice keeps its tag.
         old = notice.parse(n.replace("Tag: v6.1.0", "Tag: V6.1.0").encode())
         self.assertEqual(notice.reissue(old, datetime.datetime(2027, 6, 13, tzinfo=UTC)).tag, "V6.1.0")
-        self.assertEqual(len(sums.parse(sums.render({"Sentinel_V6.1.0.apk": H, "sentinel-android-V6.1.0-source.zip": H}).encode())), 2)
+        self.assertEqual(len(sums.parse(sums.render({"Sentinel_v6.1.0_production.apk": H, "sentinel-android-V6.1.0-source.zip": H}).encode())), 2)
 
     def test_notice_copies_the_message_tag(self):
         n = make_notice(tag="V6.1.0")

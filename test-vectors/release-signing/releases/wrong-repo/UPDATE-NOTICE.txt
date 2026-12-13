@@ -4,8 +4,8 @@ Channel: stable
 Version: 6.1.0
 Tag: v6.1.0
 Commit: ebf83921b7152303b77ec9e90aa97aa4bdb80cb6
-SHA256(MESSAGE.txt): 782a06a210c84e8c70d6b550d5110f50a0eeb288d32f238a6a65f0f5163ecc84
-APK file: Sentinel_V6.1.0.apk
+SHA256(MESSAGE.txt): 44c3a317a44078a6977789e848ecf3fdc958dc216f26e5ecf0de1cef1e54868d
+APK file: Sentinel_v6.1.0_production.apk
 APK bytes: 779
 Issued: 2027-01-15T12:00:00Z
 Expires: 2027-07-14T12:00:00Z
