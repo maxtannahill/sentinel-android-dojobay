@@ -21,7 +21,8 @@
     <string name="tasks_priority_high">High</string>
     <string name="tasks_priority_medium">Medium</string>
     <string name="tasks_priority_low">Low</string>
-    <string name="tasks_save">Save</string>
+    <string name="tasks_save_task">Save task</string>
+    <string name="tasks_save_changes">Save changes</string>
     <string name="tasks_delete">Delete</string>
     <string name="tasks_deleted">Task deleted</string>
     <string name="tasks_undo">Undo</string>

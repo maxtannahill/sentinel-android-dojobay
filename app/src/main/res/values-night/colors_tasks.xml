@@ -11,6 +11,7 @@
     <color name="tasks_surface_variant">#3F4946</color>
     <color name="tasks_surface_tonal">#252B2A</color>
     <color name="tasks_on_surface_variant">#BEC9C5</color>
+    <color name="tasks_outline">#899390</color>
     <color name="tasks_error">#FFB4AB</color>
     <color name="tasks_priority_high">#FFB4AB</color>
     <color name="tasks_priority_medium">#FFB95C</color>

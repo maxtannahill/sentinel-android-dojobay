@@ -15,8 +15,10 @@ import java.util.Calendar
 import java.util.TimeZone
 
 /**
- * Add and edit sheet: title, due date (Today, Tomorrow, Pick date, None)
- * and priority. Results go back to the Tasks screen as a fragment result
+ * Add and edit sheet: title, due date (a 2 x 2 grid of Today, Tomorrow,
+ * Pick date and None) and priority (a three-segment High, Medium, Low bar).
+ * Adding saves with "Save task"; editing saves with "Save changes" and also
+ * offers Delete. Results go back to the Tasks screen as a fragment result
  * under [REQUEST_KEY].
  */
 class TaskSheet : BottomSheetDialogFragment() {
@@ -39,6 +41,7 @@ class TaskSheet : BottomSheetDialogFragment() {
         val today = args.getString(ARG_TODAY) ?: TaskDays.today()
         binding.sheetHeading.setText(if (editId == null) R.string.tasks_sheet_add else R.string.tasks_sheet_edit)
         binding.sheetDelete.visibility = if (editId == null) View.GONE else View.VISIBLE
+        binding.sheetSave.setText(if (editId == null) R.string.tasks_save_task else R.string.tasks_save_changes)
 
         if (savedInstanceState == null) {
             binding.sheetTitle.setText(args.getString(ARG_TITLE).orEmpty())
@@ -55,7 +58,13 @@ class TaskSheet : BottomSheetDialogFragment() {
             labelPicked()
         }
 
-        binding.duePick.setOnClickListener { showDatePicker(today) }
+        binding.dueToday.setOnClickListener { checkDue(R.id.dueToday) }
+        binding.dueTomorrow.setOnClickListener { checkDue(R.id.dueTomorrow) }
+        binding.dueNone.setOnClickListener { checkDue(R.id.dueNone) }
+        binding.duePick.setOnClickListener {
+            checkDue(R.id.duePick)
+            showDatePicker(today)
+        }
         binding.sheetSave.setOnClickListener { save(editId, today) }
         binding.sheetDelete.setOnClickListener {
             parentFragmentManager.setFragmentResult(
@@ -67,15 +76,24 @@ class TaskSheet : BottomSheetDialogFragment() {
         dialog?.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
     }
 
+    private fun dueButtons() = listOf(binding.dueToday, binding.dueTomorrow, binding.duePick, binding.dueNone)
+
+    /** The Due pills sit in a grid, not one group, so exactly one stays checked here. */
+    private fun checkDue(id: Int) {
+        dueButtons().forEach { it.isChecked = it.id == id }
+    }
+
+    private fun checkedDue(): Int = dueButtons().firstOrNull { it.isChecked }?.id ?: View.NO_ID
+
     private fun selectDue(due: String?, today: String) {
         val tomorrow = TaskDays.plus(today, 1)
         when (due) {
-            null -> binding.sheetDue.check(R.id.dueNone)
-            today -> binding.sheetDue.check(R.id.dueToday)
-            tomorrow -> binding.sheetDue.check(R.id.dueTomorrow)
+            null -> checkDue(R.id.dueNone)
+            today -> checkDue(R.id.dueToday)
+            tomorrow -> checkDue(R.id.dueTomorrow)
             else -> {
                 pickedDay = due
-                binding.sheetDue.check(R.id.duePick)
+                checkDue(R.id.duePick)
                 labelPicked()
             }
         }
@@ -100,7 +118,7 @@ class TaskSheet : BottomSheetDialogFragment() {
             val utc = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = millis }
             pickedDay = TaskDays.of(utc)
             labelPicked()
-            binding.sheetDue.check(R.id.duePick)
+            checkDue(R.id.duePick)
         }
         picker.addOnNegativeButtonClickListener { if (pickedDay == null) selectDue(null, today) }
         picker.addOnCancelListener { if (pickedDay == null) selectDue(null, today) }
@@ -113,13 +131,13 @@ class TaskSheet : BottomSheetDialogFragment() {
             binding.sheetTitleLayout.error = " "
             return
         }
-        val due = when (binding.sheetDue.checkedChipId) {
+        val due = when (checkedDue()) {
             R.id.dueToday -> today
             R.id.dueTomorrow -> TaskDays.plus(today, 1)
             R.id.duePick -> pickedDay
             else -> null
         }
-        val priority = when (binding.sheetPriority.checkedChipId) {
+        val priority = when (binding.sheetPriority.checkedButtonId) {
             R.id.priorityHigh -> Priority.HIGH
             R.id.priorityLow -> Priority.LOW
             else -> Priority.MEDIUM

@@ -13,6 +13,7 @@
     <color name="tasks_surface_variant">#DAE5E1</color>
     <color name="tasks_surface_tonal">#E8F0ED</color>
     <color name="tasks_on_surface_variant">#3F4946</color>
+    <color name="tasks_outline">#6F7977</color>
     <color name="tasks_error">#BA1A1A</color>
     <color name="tasks_priority_high">#BA1A1A</color>
     <color name="tasks_priority_medium">#B26A00</color>
