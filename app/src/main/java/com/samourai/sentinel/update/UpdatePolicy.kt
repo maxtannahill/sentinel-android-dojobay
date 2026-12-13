@@ -55,6 +55,13 @@ interface UpdateStateStore {
     var autoChecks: Boolean
     var pendingChangelog: String?
     var whatsNewShownFor: Long?
+    /** The verified notice and MESSAGE.txt of the update on offer, for the update screen and download. */
+    var availableNotice: String?
+    var availableMessage: String?
+    var lastCheckedAtMs: Long?
+    var lastOutcome: String?
+    /** Set just before an install is committed; the new version cleans up on start. */
+    var pendingInstallVersionCode: Long?
 }
 
 /** Raises the anti-replay values only, never lowers them. */

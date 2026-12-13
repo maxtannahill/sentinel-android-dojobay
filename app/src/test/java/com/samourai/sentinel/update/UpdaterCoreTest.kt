@@ -201,13 +201,18 @@ class UpdaterCoreTest {
     }
 
     // ---- state and What's new ----
-    private class MemStore : UpdateStateStore {
+    internal class MemStore : UpdateStateStore {
         override var highestSeen: String? = null
         override var lastIssuedEpochSeconds: Long? = null
         override var nextAutoCheckAtMs: Long? = null
         override var autoChecks: Boolean = true
         override var pendingChangelog: String? = null
         override var whatsNewShownFor: Long? = null
+        override var availableNotice: String? = null
+        override var availableMessage: String? = null
+        override var lastCheckedAtMs: Long? = null
+        override var lastOutcome: String? = null
+        override var pendingInstallVersionCode: Long? = null
     }
 
     @Test fun stateOnlyRisesAndWhatsNewShowsOnce() {
