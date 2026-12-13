@@ -1,0 +1,7 @@
+# Sentinel release hash log. Append-only: one line per stable release, added
+# through a pull request after the release is published. See docs/releasing.md.
+#
+# <tag> <commit> apk=<sha256> unsigned-apk=<sha256> source-zip=<sha256> SHA256SUMS=<sha256> MESSAGE.txt=<sha256>
+#
+# apk is the signed APK as published, unsigned-apk the attested unsigned APK
+# from the tag's CI run. scripts/release_hash_log.py check validates this file.

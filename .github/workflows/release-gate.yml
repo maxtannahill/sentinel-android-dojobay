@@ -1,0 +1,157 @@
+name: Release gate
+
+# Checks a draft release before it's published, and publishes it only if
+# everything verifies. Run it by hand once the draft holds every final asset:
+# the offline-signed APK, the source zip, SHA256SUMS, MESSAGE.txt,
+# UPDATE-NOTICE.txt and the signature files. See docs/releasing.md.
+#
+# It runs "sentinel-release verify" with the in-app updater's rules (2 of the
+# pinned signers on MESSAGE.txt and on the notice, the hash chain, the APK
+# cert), checks the source zip against the tag, and fails if the release has
+# more than one APK or anything unexpected. No signing key is used here.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Stable release tag, for example v6.1.0"
+        required: true
+        type: string
+      publish:
+        description: "Publish the draft if every check passes"
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: release-gate-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify draft release assets
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      # GitHub lists draft releases only to tokens with write access. This
+      # job reads the draft and its assets and changes nothing.
+      contents: write
+    outputs:
+      assets-digest: ${{ steps.fetch.outputs.digest }}
+
+    steps:
+      - name: Check out repository
+        # v5.1.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          # Tags and history, for the source zip and signer list checks.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the tag
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$TAG' isn't a stable release tag (v<major>.<minor>.<patch>). Release candidates are pre-releases and don't go through the gate."
+            exit 1
+          fi
+          git rev-parse --verify "refs/tags/$TAG^{commit}"
+
+      - name: Download draft release assets
+        id: fetch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/gate"
+          mkdir -p "$work/assets"
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > "$work/releases.json"
+          python3 scripts/release_gate.py select --tag "$TAG" "$work/releases.json" "$work/release.json"
+          python3 scripts/release_gate.py assets "$work/release.json" > "$work/assets.txt"
+          while read -r id name; do
+            gh api -H "Accept: application/octet-stream" \
+              "repos/${GITHUB_REPOSITORY}/releases/assets/$id" > "$work/assets/$name"
+          done < "$work/assets.txt"
+          ls -l "$work/assets"
+          echo "digest=$(python3 scripts/release_gate.py digest "$work/release.json")" >> "$GITHUB_OUTPUT"
+          echo "GATE_DIR=$work" >> "$GITHUB_ENV"
+
+      - name: Put apksigner 35.0.0 on PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          if [ ! -x "$sdk/build-tools/35.0.0/apksigner" ]; then
+            yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0" > /dev/null
+          fi
+          echo "$sdk/build-tools/35.0.0" >> "$GITHUB_PATH"
+
+      - name: Verify with sentinel-release
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release_gate.py check \
+            --tag "$TAG" \
+            --assets "$GATE_DIR/assets" \
+            --git-dir . \
+            --tool tools/sentinel-release/sentinel-release \
+            --require-apksigner
+          {
+            echo "### Release gate passed for $TAG"
+            echo
+            echo '~~~'
+            (cd "$GATE_DIR/assets" && sha256sum -- *)
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish the draft release
+    if: inputs.publish
+    needs: verify
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    # Configure required reviewers on this environment so publishing also
+    # needs a maintainer's approval.
+    environment: release
+    permissions:
+      contents: write
+
+    steps:
+      - name: Check out repository
+        # v5.1.0
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+
+      - name: Publish if the assets are unchanged
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          VERIFIED_DIGEST: ${{ needs.verify.outputs.assets-digest }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/publish"
+          mkdir -p "$work"
+          gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > "$work/releases.json"
+          python3 scripts/release_gate.py select --tag "$TAG" "$work/releases.json" "$work/release.json"
+          digest="$(python3 scripts/release_gate.py digest "$work/release.json")"
+          if [ -z "$VERIFIED_DIGEST" ] || [ "$digest" != "$VERIFIED_DIGEST" ]; then
+            echo "::error::The draft's assets changed after they were verified. Run the gate again."
+            exit 1
+          fi
+          id="$(python3 -c 'import json, sys; print(int(json.load(open(sys.argv[1]))["id"]))' "$work/release.json")"
+          gh api --method PATCH "repos/${GITHUB_REPOSITORY}/releases/$id" \
+            -F draft=false \
+            -F prerelease=false \
+            -f make_latest=true \
+            --jq '.html_url'
