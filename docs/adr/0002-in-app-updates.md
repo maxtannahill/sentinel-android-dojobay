@@ -2,6 +2,7 @@
 
 - Status: Proposed. It becomes Accepted when this ADR merges.
 - Date: 2026-12-12
+- Updated: 2026-12-13, after maintainer review: recorded the decisions on Tor for the update check, the signature check on the downloaded APK, tag style, CI signing and Hide as Tasks
 - Target release: 6.1 or later. This isn't part of 6.0.0, and there is no 6.0.1.
 - Code reviewed: `master` at `353262b62e07c03db47aef6f517334dac535988d` (#799, committed 2026-12-11), which includes #795, #796, #799, #806 and #816
 - Source: the Sentinel in-app updates design spec, version 4 of 3 December 2026 (referred to below as "the spec")
@@ -13,7 +14,7 @@ Sentinel users update today through Obtainium, or by downloading the APK from Gi
 
 The proposal is an in-app updater. Sentinel checks over Tor, against an onion mirror, whether there's a newer release, shows what changed, and installs it only after the user agrees on Android's own confirmation screen. The check doesn't reveal who is checking or which version they run. No single maintainer, compromised GitHub account, compromised mirror or network attacker should be able to get a bad APK installed through it.
 
-This ADR records the design, the decisions already taken on 26 November and 3 December 2026, the proposals still to be confirmed, and everything in the spec that doesn't fit the code on `master` or Android's rules for API 24 to 34.
+This ADR records the design, the decisions already taken on 26 November and 3 December 2026, the maintainers' decisions of 13 December 2026, the proposals still to be confirmed, and everything in the spec that doesn't fit the code on `master` or Android's rules for API 24 to 34.
 
 ### What the code looks like today
 
@@ -38,7 +39,7 @@ This review is against this repository's `master`. The org repository's workflow
 
 ## Decision
 
-The following is the proposed design. Decisions already taken are listed under "Decisions of 26 November 2026" and "Decisions of 3 December 2026". Points still to be confirmed are under "Proposed, for the team to confirm" and "Still open".
+The following is the proposed design. Decisions already taken are listed under "Decisions of 26 November 2026", "Decisions of 3 December 2026" and "Decisions of 13 December 2026". Points still to be confirmed are under "Proposed, for the team to confirm" and "Still open".
 
 ### Two layers of trust
 
@@ -66,14 +67,14 @@ Each signer signs two short texts as Bitcoin signed messages, from the mainnet n
 Sentinel release attestation
 Repo: github.com/Sentinel-Watch-OSP/sentinel-android
 Version: 6.1.0
-Tag: V6.1.0
+Tag: v6.1.0
 Commit: <full commit hash>
 SHA256(SHA256SUMS): <hash of the SHA256SUMS file>
 APK SHA256: <sha256 of the production APK>
 Signing cert SHA256: <APK signing certificate fingerprint>
 ```
 
-`UPDATE-NOTICE.txt` (proposed) binds `MESSAGE.txt` by hash and adds what the app needs: freshness, download details and the changelog. Fields, in this order: `Sentinel update notice`, `Repo`, `Channel` (stable), `Version`, `Tag`, `Commit`, `SHA256(MESSAGE.txt)`, `APK file`, `APK bytes`, `Issued`, `Expires`, `Security fix`, `Minimum supported version`, `Signer list` and `Changelog` (last, as `- ` lines).
+`UPDATE-NOTICE.txt` (proposed) binds `MESSAGE.txt` by hash and adds what the app needs: freshness, download details and the changelog. Fields, in this order: `Sentinel update notice`, `Repo`, `Channel` (stable), `Version`, `Tag`, `Commit`, `SHA256(MESSAGE.txt)`, `APK file`, `APK bytes`, `Issued`, `Expires`, `Security fix`, `Minimum supported version`, `Signer list` and `Changelog` (last, as `- ` lines). `Tag` is the git tag, a lowercase `v` followed by the version, so it must match `v<major>.<minor>.<patch>`, for example `v6.1.0` (agreed on 13 December 2026).
 
 Signature files are `RELEASE-BIP47-SIGNATURE.<name>.txt` and `UPDATE-NOTICE-BIP47-SIGNATURE.<name>.txt`, one per signer, fetched by fixed name.
 
@@ -83,7 +84,7 @@ The chain the app checks, every link required:
 2. `SHA256(MESSAGE.txt)` in the notice matches the fetched `MESSAGE.txt`, which also has 2 valid signatures from different pinned codes (not necessarily the same two people).
 3. `Version`, `Tag` and `Commit` agree between the notice and `MESSAGE.txt`.
 4. `SHA256(SHA256SUMS)` matches the fetched `SHA256SUMS`, which lists the notice's `APK file` with the same hash as `APK SHA256`.
-5. After the download, the APK's size equals `APK bytes`, its sha256 equals `APK SHA256`, its package and versionCode are right, and its signer matches the installed app and `Signing cert SHA256`.
+5. After the download, the APK's size equals `APK bytes`, its sha256 equals `APK SHA256`, its package and versionCode are right, and its signer matches the installed app and `Signing cert SHA256`. The signer is read from the archive's `SigningInfo` (on API 24 to 27, from `GET_SIGNATURES`), not through `hasSigningCertificate`, and the installed app's cert must be the archive's signer or appear in its lineage (see mismatch 13).
 
 Parsing is strict: UTF-8 only, LF only, exactly these keys in this order, no duplicates, unknown keys refused. The notice is capped at 16 KiB, the changelog at 20 lines and 1,500 characters, each signature file at 4 KiB, and a whole check at 64 KiB. A check is at most 9 small GETs at fixed paths, the same for every user.
 
@@ -171,7 +172,7 @@ The app's signer list is compiled into each release. There's no separate signer-
 
 - APKs stay out of the Pages repo. They're about 40 to 60 MB each (V6.0.0 is 58,269,082 bytes), and every APK committed there would stay in its git history.
 - The onion mirror pulls from GitHub over Tor, verifies everything with the app's rules (signatures, threshold, chain) before an atomic switch, keeps serving the previous release on any failure, and holds no keys or GitHub credentials.
-- The app builds every URL from the onion address compiled into it, plus a tag that must match `V<major>.<minor>.<patch>` and a file name that must match a fixed pattern, so the notice can't point it elsewhere.
+- The app builds every URL from the onion address compiled into it, plus a tag that must match `v<major>.<minor>.<patch>` and a file name that must match a fixed pattern, so the notice can't point it elsewhere.
 - Each release also carries a source zip made with `git archive` from the signed tag and listed in `SHA256SUMS`. GitHub's generated "Source code" archives aren't used for verification, because their bytes aren't guaranteed to stay the same.
 
 ### Onion-only fetch over Tor
@@ -180,15 +181,15 @@ The app's signer list is compiled into each release. There's no separate signer-
 - **Client.** The updater builds its own OkHttp client on a fresh `TorIsolatedSocks` instance, the way `CommunityDojoRepository.buildClient` does: `Proxy.NO_PROXY`, the isolated socket factory and `Dns`, no redirects, per-file byte caps. Its isolation token is separate from wallet, Dojo and PayNym traffic. OkHttp's default User-Agent names the OkHttp version, so the updater sets a fixed generic one. Requests carry no query string, cookie, version, ID or locale. `network_security_config.xml` already allows cleartext to `*.onion`.
 - **Readiness.** A check starts only when `SentinelTorManager.isTorReady()` is true, not when the state is merely ON. It reads `getProxy()` at the start of each attempt, because the SOCKS port changes on every Tor restart. A stalled first onion connection gets one retry with fresh credentials, as in `CommunityDojoFetchPolicy`.
 - **When Tor is on** (Tor Routing on, or Tor already running): automatic checks are on by default, run only while Sentinel is open, at most every 24 to 72 hours with a random gap, and 1 to 10 minutes after Tor is ready. There's no background job and no new notification.
-- **When Tor is off:** no automatic checks, and the app never starts Tor in the background for an update. **Check now** opens an explanation screen in the style of the existing Tor-required and Tor-wait states, offering **Start Tor and check** and naming Obtainium and the download page as alternatives. See mismatch 1 for what "for that check only" has to mean.
-- **While hidden.** A process started from the Tasks icon makes no network calls (ADR 0001). The updater respects `HiddenStartup.torDeferred` and never checks from the Tasks screens. See mismatch 2.
+- **When Tor is off:** no automatic checks, and the app never starts Tor in the background for an update. **Check now** opens an explanation screen in the style of the existing Tor-required and Tor-wait states, offering **Start Tor and check** and naming Obtainium and the download page as alternatives. **Start Tor and check** starts Tor once for the check and leaves the Tor Routing setting untouched. Tor stops afterward only if the updater started it and nothing else is using it (option (b) in mismatch 1, agreed on 13 December 2026).
+- **While hidden.** A process started from the Tasks icon makes no network calls (ADR 0001). The updater respects `HiddenStartup.torDeferred` and never checks from a process started by the Tasks icon. The update screen warns that installing reveals the app while Hide as Tasks is on, and a test pins both launcher alias names (see mismatch 2, agreed on 13 December 2026).
 
 ### In-app flow and install
 
 1. Verify as above, then show a badge on Settings → Updates and a dismissible home banner.
-2. The update screen shows the version, issue date, size, the signed changelog, the APK sha256, the cert fingerprint, the signers' names from the pinned list, the source zip link and a note when `Signer list: changed`.
+2. The update screen shows the version, issue date, size, the signed changelog, the APK sha256, the cert fingerprint, the signers' names from the pinned list, the source zip link and a note when `Signer list: changed`. While Hide as Tasks is on, it also warns that Android's install screens show the Sentinel name and icon.
 3. **Download and install** downloads over Tor on the same isolation tag into app-private storage, stops at `APK bytes`, and can resume.
-4. Check size, sha256, package name, versionCode (from `Version` with the Gradle packing rule) and signer. See "Android platform rules" for the APIs.
+4. Check size, sha256, package name, versionCode (from `Version` with the Gradle packing rule) and signer. The signer is read from the downloaded APK's archive, and the installed cert must be the archive's signer or appear in its lineage. See "Android platform rules" for the APIs.
 5. Install through a `PackageInstaller` session that always needs the user's confirmation, never `USER_ACTION_NOT_REQUIRED`.
 6. Before Android's "Install unknown apps" step, explain it.
 7. Delete the downloaded file afterwards (see mismatch 9 for the success case).
@@ -225,6 +226,18 @@ No telemetry, no IDs, no "install succeeded" ping. Release builds log nothing ab
 | 9 | Releases | No 6.0.1. The updater ships in 6.1 or later | |
 | 10 | Changing the signer list or threshold | Only through the signer-list rule | Changes take a release to reach the app |
 
+### Decisions of 13 December 2026
+
+Agreed with the maintainers on 13 December 2026, in review of this ADR.
+
+| # | Question | Decision | Trade-off |
+|---|---|---|---|
+| 1 | Tor for the update check with Tor off | Option (b) in mismatch 1. **Start Tor and check** starts Tor once for the check and leaves the Tor Routing setting untouched. Tor stops afterward only if the updater started it and nothing else is using it | Matches the spec's wording and doesn't change how the wallet connects. It's new Tor lifecycle code, so it gets its own tests (mismatch 1) |
+| 2 | Signature check on the downloaded APK | Read `SigningInfo` from the archive instead of calling `hasSigningCertificate`, and confirm the installed cert is the archive's signer or appears in its lineage. Android stays the final gatekeeper | Works across a v3 rotation, which `hasSigningCertificate` on the installed package doesn't answer for an upgrade |
+| 3 | Tag style | Lowercase `v`. 6.1 ships as `v6.1.0`, and release candidates keep the `-dojobay.N` form (`v6.1.0-dojobay.N`). The notice's `Tag` pattern and the app's URL rule use lowercase `v` too | Matches this repository's workflow, which only runs on `v*` tags. `V6.0.0` stays as the historical tag it was |
+| 4 | CI signing | Attach `ciRelease` to the staging flavor only, so the production APK stays unsigned in CI | The release workflow change grows to include this Gradle change, beyond adding an attestation step |
+| 5 | Hide as Tasks | No update checks from a process started by the Tasks icon, a warning on the update screen while Hide as Tasks is on, and a test pinning both launcher alias names, `.ui.MainActivity` and `.StealthLauncher` | A hidden user who wants to update has to open Sentinel first, and is warned before installing reveals the app |
+
 ### Proposed, for the team to confirm
 
 These are the spec's recommendations, not decisions. We think the team wants them, and they're open to challenge.
@@ -247,8 +260,6 @@ These are the spec's recommendations, not decisions. We think the team wants the
 6. **The onion as a single point of failure.** Who keeps the onion key backup, who monitors the mirror, and what happens if the address ever has to change (users would need Obtainium or a manual download).
 7. **Mirror pulls over Tor.** GitHub may block or rate-limit Tor exits for the mirror too. A failed pull is safe but can delay releases. Test it on a throwaway server first.
 8. **Who owns the 150-day heartbeat,** and what reminder is used.
-9. **Tag style.** See mismatch 5. This repository's workflow only runs on lowercase `v*` tags, and the spec uses `V6.1.0`.
-10. **What Start Tor and check leaves behind** (mismatch 1), and **what the updater does while hidden** (mismatch 2).
 
 ## Non-goals
 
@@ -271,12 +282,21 @@ These are the spec's recommendations, not decisions. We think the team wants the
 
 ## Mismatches and risks found in review
 
-1. **"Start Tor for that check only, the same way Community Dojos does" describes two different things.** Community Dojos' **Turn on Tor** calls `TorRouting.enable`, which sets `prefs.enableTor = true`, exactly like the Settings toggle. That makes `SentinelState.isTorRequired()` true, so `ApiService`, the WebSocket and the explorer then require Tor for all of the user's traffic, and the foreground observer keeps Tor alive. It isn't a one-off start. `TorRouting.directoryMayUseTor` also deliberately refuses to wait on a Tor that's starting while routing is off. The options are: (a) copy Community Dojos exactly and say on the screen that this turns Tor Routing on; or (b) a one-shot start that leaves the pref alone and stops Tor afterward only if the updater started it and nothing else began using it. We think the team wants (b), because it matches the spec's wording and doesn't change how the wallet connects, but it's new Tor lifecycle code and needs its own tests. Either way, the wait can reuse `CommunityDojoTorWait`'s 30 s and 120 s limits and the "still starting (n%)" message.
-2. **Hide as Tasks.** While hidden, the updater must not check from a process started by the Tasks icon (it must respect `HiddenStartup.torDeferred`). Android's install confirmation and the "Install unknown apps" page both show the label Sentinel and its icon, so installing an update while hidden reveals the app to anyone watching. The update screen should say so while Hide as Tasks is on. Android keeps each component's enabled state across an update only while the component still exists, so an update must never rename or remove the `.ui.MainActivity` or `.StealthLauncher` aliases. A test should pin both names.
+1. **"Start Tor for that check only, the same way Community Dojos does" describes two different things.** Community Dojos' **Turn on Tor** calls `TorRouting.enable`, which sets `prefs.enableTor = true`, exactly like the Settings toggle. That makes `SentinelState.isTorRequired()` true, so `ApiService`, the WebSocket and the explorer then require Tor for all of the user's traffic, and the foreground observer keeps Tor alive. It isn't a one-off start. `TorRouting.directoryMayUseTor` also deliberately refuses to wait on a Tor that's starting while routing is off. The options are: (a) copy Community Dojos exactly and say on the screen that this turns Tor Routing on; or (b) a one-shot start that leaves the pref alone and stops Tor afterward only if the updater started it and nothing else began using it. **Decided on 13 December 2026: option (b).** **Start Tor and check** starts Tor once for the check and leaves the Tor Routing setting untouched, so `prefs.enableTor` stays as it was. Tor stops afterward only if the updater started it and nothing else is using it. This matches the spec's wording and doesn't change how the wallet connects, but it's new Tor lifecycle code and needs its own tests. Either way, the wait can reuse `CommunityDojoTorWait`'s 30 s and 120 s limits and the "still starting (n%)" message. Planned tests for that lifecycle:
+   - Tor off and Tor Routing off: **Start Tor and check** starts Tor once, the check runs when `isTorReady()` is true, `prefs.enableTor` is still false afterward, and Tor stops when the check ends.
+   - Tor already running with Tor Routing off: the check uses it, and Tor is still running afterward.
+   - The updater started Tor, and something else begins using it before the check ends (for example, the user turns Tor Routing on): Tor keeps running.
+   - Tor Routing on: checks behave as before, the setting is unchanged, and Tor keeps running.
+   - The check fails, times out (the 30 s and 120 s limits), or the user leaves the screen or cancels: the same stop rule applies, and Tor isn't left running when the updater started it and nothing else uses it.
+   - While Hide as Tasks holds Tor back (`HiddenStartup.torDeferred`), **Start Tor and check** doesn't start Tor.
+2. **Hide as Tasks.** While hidden, the updater must not check from a process started by the Tasks icon (it must respect `HiddenStartup.torDeferred`). Android's install confirmation and the "Install unknown apps" page both show the label Sentinel and its icon, so installing an update while hidden reveals the app to anyone watching. The update screen should say so while Hide as Tasks is on. Android keeps each component's enabled state across an update only while the component still exists, so an update must never rename or remove the `.ui.MainActivity` or `.StealthLauncher` aliases. A test should pin both names. **Decided on 13 December 2026: all of this.** No update checks run from a process started by the Tasks icon, the update screen warns while Hide as Tasks is on, and a test pins both launcher alias names. Planned tests:
+   - A process started by the Tasks icon while hidden makes no update check, automatic or manual, and starts no Tor for one, while `HiddenStartup.torDeferred` holds Tor back. Checks resume as normal once the first Sentinel screen opens.
+   - The update screen shows the warning while Hide as Tasks is on, and doesn't show it when Hide as Tasks is off.
+   - A manifest test asserts that the two launcher aliases are still named `.ui.MainActivity` and `.StealthLauncher`, so a rename or removal fails the build.
 3. **There's no Sentinel error-screen component to reuse.** The spec refers to "Sentinel's own error screens" and "the Tor-required and Tor-wait screens". On `master` those are per-feature states (the explorer's "Tor is required", the Community Dojos sheet's Tor-off, waiting and failure views) with their own strings. The updater needs its own screens built in that style, and the size estimate for the UI work should include them.
 4. **`TorIsolatedSocks` lives in `ui.dojo` and is labeled for Community Dojos** (its debug log line says "Community Dojos: Tor stream isolation"). The updater should use it as is or after a small move to a shared package. That's a change for the updater PR, not for this ADR.
-5. **Tag style and versionName.** The workflow only triggers on `v*`, and GitHub's tag filters are case-sensitive, so a `V6.1.0` tag doesn't run it. (The spec says the workflow it checked triggers on both; on `master` it doesn't.) The workflow also passes `${GITHUB_REF_NAME#v}` as the version name, which strips only a lowercase v, and Gradle refuses anything but `MAJOR.MINOR.PATCH` or `-dojobay.N`. Release candidates therefore have to use `-dojobay.N`, or the Gradle rule has to grow. The notice's `Tag` pattern, the app's URL rule and the workflow must all use one style.
-6. **CI signs the production APK today.** On a tag run, the release keystore step writes `CI_RELEASE_KEYSTORE` to the environment before `assembleProductionRelease` runs, and `ciRelease` is attached to every release build type. So CI produces a production APK signed with the CI (Beta) key. It isn't published, but the spec's "CI builds the unsigned production APK" needs the production flavor to stay unsigned in CI, for example by attaching `ciRelease` only to the staging flavor. Today's tag job also publishes the staging APK as the release asset (`SHA256SUMS.txt`, not `SHA256SUMS`), so the release workflow change (spec Prompt 4) is larger than adding an attestation step.
+5. **Tag style and versionName.** The workflow only triggers on `v*`, and GitHub's tag filters are case-sensitive, so a `V6.1.0` tag doesn't run it. (The spec says the workflow it checked triggers on both; on `master` it doesn't.) The workflow also passes `${GITHUB_REF_NAME#v}` as the version name, which strips only a lowercase v, and Gradle refuses anything but `MAJOR.MINOR.PATCH` or `-dojobay.N`. Release candidates therefore have to use `-dojobay.N`, or the Gradle rule has to grow. The notice's `Tag` pattern, the app's URL rule and the workflow must all use one style. **Decided on 13 December 2026: lowercase `v`.** 6.1 ships as `v6.1.0`, and release candidates keep the `-dojobay.N` form (`v6.1.0-dojobay.N`), so the Gradle rule doesn't need to change. The notice's `Tag` must match `v<major>.<minor>.<patch>`, and the app's URL rule checks the same pattern. `V6.0.0` stays as the historical tag it was.
+6. **CI signs the production APK today.** On a tag run, the release keystore step writes `CI_RELEASE_KEYSTORE` to the environment before `assembleProductionRelease` runs, and `ciRelease` is attached to every release build type. So CI produces a production APK signed with the CI (Beta) key. It isn't published, but the spec's "CI builds the unsigned production APK" needs the production flavor to stay unsigned in CI, for example by attaching `ciRelease` only to the staging flavor. Today's tag job also publishes the staging APK as the release asset (`SHA256SUMS.txt`, not `SHA256SUMS`), so the release workflow change (spec Prompt 4) is larger than adding an attestation step. **Decided on 13 December 2026:** `ciRelease` is attached to the staging flavor only, so the production APK stays unsigned in CI, and the release workflow change grows to include that Gradle change.
 7. **build-tools version.** CI installs `build-tools;34.0.0`. The spec reports that apksigner 34.0.0 doesn't reproduce V6.0.0's layout and 35.0.0 does. The pinned release container needs the newer build-tools, and CI should match it if its unsigned APK is the attested reference.
 8. **Docs the spec assumes are missing.** `docs/verifying.md` doesn't exist on `master` (the spec found it on an older branch), and neither do `docs/reproducible-builds.md`, `docs/release-signers.md`, `SECURITY.md`, `verify-release.sh` or `RELEASES.sha256`. The spec's `DojoBayVerifierVectorsTest.kt` is `DojoBayTestVectors.kt` with `DojoBaySignaturesTest.kt` here. The workflow ignores `docs/**` and `**.md`, so docs-only PRs like this one don't run CI.
 9. **The installed app is replaced, and its process killed, on a successful install.** "Delete the downloaded file afterwards, whether the install succeeded or not" can only run in the old process on failure or cancel. On success, the new version has to clean up on its first start, and the session should be abandoned on cancel. Anything the update screen needs after the install (such as "highest seen") must already be in storage before commit.
@@ -291,7 +311,7 @@ These are the spec's recommendations, not decisions. We think the team wants the
 13. **Signing-cert APIs, and a gap in the spec.**
     - API 24 to 27: `GET_SIGNATURES` gives the v1/v2 signer, for the installed app and for the archive.
     - API 28 and up: `GET_SIGNING_CERTIFICATES` gives `SigningInfo`, with `apkContentsSigners` (the current signer), `signingCertificateHistory` (the v3 lineage) and `hasMultipleSigners()`. More than one signer is refused.
-    - `PackageManager.hasSigningCertificate` takes an installed package name or a uid, not an APK file. The spec uses it on the downloaded APK, which the API can't do. The archive's `SigningInfo` has to be read instead. The check is that the archive's current signer equals `Signing cert SHA256`, and that the installed app's cert is that signer or appears in the archive's lineage. `hasSigningCertificate` on Sentinel's own package answers the opposite question, whether the installed app's lineage contains a cert, which isn't what an upgrade across a rotation needs.
+    - `PackageManager.hasSigningCertificate` takes an installed package name or a uid, not an APK file. The spec uses it on the downloaded APK, which the API can't do. The archive's `SigningInfo` has to be read instead. The check is that the archive's current signer equals `Signing cert SHA256`, and that the installed app's cert is that signer or appears in the archive's lineage. `hasSigningCertificate` on Sentinel's own package answers the opposite question, whether the installed app's lineage contains a cert, which isn't what an upgrade across a rotation needs. **Decided on 13 December 2026:** the updater reads `SigningInfo` from the archive instead of calling `hasSigningCertificate`, and confirms the installed cert is the archive's signer or appears in its lineage. Android stays the final gatekeeper, because it still refuses an update signed by a different cert.
     - After a v3 rotation, the same APK reports the old key on API 24 to 27 and the new key on 28 and up. One `Signing cert SHA256` line can't match both. That's fine while there's no rotation, but `MESSAGE.txt` needs a defined rule (for example, the line names the v3 signer, and a second signed line names the v2 signer) before a rotation ever happens. Changing `MESSAGE.txt` later changes the agreed format, so it's better settled now.
     - `androidx.core` is pinned at 1.3.2. The updater should write the two version-gated paths directly rather than bump it, which would be a review of its own.
 14. **v3 rotation details.** See "Key custody": v2 is what API 24 to 27 check, the old key stays in use while minSdk is below 28, and `--rotation-min-sdk-version 28` is needed for a rotation to apply below API 33 with current apksigner.
