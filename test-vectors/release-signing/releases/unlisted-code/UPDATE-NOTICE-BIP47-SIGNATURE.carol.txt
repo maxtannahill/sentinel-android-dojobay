@@ -1,0 +1,26 @@
+-----BEGIN BITCOIN SIGNED MESSAGE-----
+Sentinel update notice
+Repo: github.com/Sentinel-Watch-OSP/sentinel-android
+Channel: stable
+Version: 6.1.0
+Tag: V6.1.0
+Commit: ebf83921b7152303b77ec9e90aa97aa4bdb80cb6
+SHA256(MESSAGE.txt): 3c000eac5a055753826812e1c4f504e0e123e75bd7515f1529ac3bc9711b00fd
+APK file: Sentinel_V6.1.0.apk
+APK bytes: 779
+Issued: 2027-01-15T12:00:00Z
+Expires: 2027-07-14T12:00:00Z
+Security fix: no
+Minimum supported version: 6.0.0
+Signer list: unchanged
+Changelog:
+- In-app updates over Tor, checked against 2 of 3 release signers
+- Test vector release; not a real build
+
+BIP47: PM8TJJqraCyDfgawNcTRMX3JGwnfsH7GFLEVMdvC9nFgxokqHB1XicPzL7DkDf3MbyhCEjnn1bZnNQPoVepAANDp4Z3PcwP9JZym2MYctb1eEDPDBnXa
+-----BEGIN BITCOIN SIGNATURE-----
+Version: Bitcoin-qt (1.0)
+Address: 15tTbkTgb9nJTDUjtZzeV6mu3PVr5tjJfM
+
+H2hmAbP7/nuBkjMTNuMyR5bymdYcNstC1wHkZxbSrte0fIJxJzOEUTvj5gbWKtD8e6YcbOiN7uQKMV9Qfq33CWE=
+-----END BITCOIN SIGNATURE-----

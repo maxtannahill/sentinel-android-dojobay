@@ -1,0 +1,104 @@
+{
+  "format": 1,
+  "signerList": "docs/release-signers.md",
+  "note": "Real signatures from the listed release signers over public texts. They test the format against real wallet output; release tamper and threshold cases use throwaway keys only.",
+  "cases": [
+    {
+      "id": "ashigaru-mobile-max",
+      "signer": "maxtannahill",
+      "layout": "mobile",
+      "expect": "valid",
+      "provenance": {
+        "source": "Signed with Ashigaru Mobile (PayNym, Sign message) by the signer, Dec 2026"
+      },
+      "document": "Sentinel test\nLine two\nLine three",
+      "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\nSentinel test\nLine two\nLine three\n\nBIP47: PM8TJfHaHuh5xgKoEbrkWaBtytb8qrRNYdmHzxiFcvacD6HpyyxvSV3VLKYsr6UvMxB4jvJP4xxNvCp2pRY3cJPNmLB2L8nYEttaFVszXSBjXNMy8cD9\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1HmVAPcz3hyETMnu4UzgJTw1mmrNcJKVB\n\nH+jgCaEq9Z4nJ2nPYwSzXvSdBYzdyhQjw+YnqUC2qVSTDJw7EXT/h5oKMa0BkH2HrP4T1OuxvM0h4q7RZb32hpY=\n-----END BITCOIN SIGNATURE-----\n",
+      "header": 31
+    },
+    {
+      "id": "ashigaru-desktop-max",
+      "signer": "maxtannahill",
+      "layout": "desktop",
+      "expect": "valid",
+      "provenance": {
+        "source": "Signed with Ashigaru Desktop by the signer, Dec 2026. The signature was captured on its own; the armor around it is reconstructed with the signed bytes as its text."
+      },
+      "document": "Sentinel test\nLine two\nLine three",
+      "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\nAshigaru BIP47 signed message:\nSentinel test\nLine two\nLine three\n\nBIP47: PM8TJfHaHuh5xgKoEbrkWaBtytb8qrRNYdmHzxiFcvacD6HpyyxvSV3VLKYsr6UvMxB4jvJP4xxNvCp2pRY3cJPNmLB2L8nYEttaFVszXSBjXNMy8cD9\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1HmVAPcz3hyETMnu4UzgJTw1mmrNcJKVB\n\nICKVLJCf0fuvpIts+dIi7dPr5WyA+drJvIR+5rRyaUwnAFsToY2Y6RaFGnVFqZO+d1GId6pzDIWpTus3B1bthi8=\n-----END BITCOIN SIGNATURE-----\n",
+      "header": 32
+    },
+    {
+      "id": "dojobay-operator-max",
+      "signer": "maxtannahill",
+      "layout": "mobile",
+      "expect": "valid",
+      "provenance": {
+        "repo": "github.com/Dojobay/dojobay",
+        "path": "data/operator.json",
+        "field": "verifySigned",
+        "commit": null
+      },
+      "document": "http://dojobayeryasshgghz537de5ckgd5hhi4z5sdeil3roeh65fwhdnu2yd.onion/",
+      "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\nhttp://dojobayeryasshgghz537de5ckgd5hhi4z5sdeil3roeh65fwhdnu2yd.onion/\n\nBIP47: PM8TJfHaHuh5xgKoEbrkWaBtytb8qrRNYdmHzxiFcvacD6HpyyxvSV3VLKYsr6UvMxB4jvJP4xxNvCp2pRY3cJPNmLB2L8nYEttaFVszXSBjXNMy8cD9\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1HmVAPcz3hyETMnu4UzgJTw1mmrNcJKVB\n\nIDgHOPHUYpefQnkk2AQqN2ANkTBgTK5d14T5Utdlu4VfR08qYjc8UMOyKNU7fktMCFUvC64OTOlHR3LMblR/cBc=\n-----END BITCOIN SIGNATURE-----",
+      "header": 32
+    },
+    {
+      "id": "pasted-tetragrammalol",
+      "signer": "tetragrammalol",
+      "layout": "mobile",
+      "expect": "valid",
+      "provenance": {
+        "source": "Pasted signatures from the signer",
+        "alsoPublishedIn": {
+          "repo": "github.com/outpost-swaps/outpost",
+          "path": "app/src/main/resources/dojo-directory.json",
+          "commit": "118b0c26",
+          "node": "mainnet-otto-no-cry"
+        }
+      },
+      "document": "{\n  \"pairing\": {\n    \"type\": \"dojo.api\",\n    \"version\": \"1.29.1\",\n    \"apikey\": \"6eac97e5aba2ca03bb9b11f77ef8c246\",\n    \"url\": \"http://dojobayfr6h424cerp5alml2jazqr2rjeestajzdvc6r5gbrcv6opmad.onion/v2\"\n  },\n  \"explorer\": {\n    \"type\": \"explorer.btc_rpc_explorer\",\n    \"url\": \"http://wsikuyjkchmaeogax6glad4bjm3oqxaepmdq73d45ozwt2ljecpez3yd.onion\"\n  }\n}",
+      "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\n{\n  \"pairing\": {\n    \"type\": \"dojo.api\",\n    \"version\": \"1.29.1\",\n    \"apikey\": \"6eac97e5aba2ca03bb9b11f77ef8c246\",\n    \"url\": \"http://dojobayfr6h424cerp5alml2jazqr2rjeestajzdvc6r5gbrcv6opmad.onion/v2\"\n  },\n  \"explorer\": {\n    \"type\": \"explorer.btc_rpc_explorer\",\n    \"url\": \"http://wsikuyjkchmaeogax6glad4bjm3oqxaepmdq73d45ozwt2ljecpez3yd.onion\"\n  }\n}\n\nBIP47: PM8TJRpdSJGjTNo3BqjLFk6CtXE2fB2D4YQdM3AokZ6dUgTqBSP8mANHZcb77K4wUwo5EKaEQKye7RT6W4m2FUh1ZUwRPtxkNPjtF27JUotwRnJjCHhm\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1K7pxnHg7VFvzGwSA9phYGYuLVLGB59xty\n\nH18vHR9ccFunfFlmWmgkBos52ZvakVVE1L/E/7gyvl90KIbSJIfhfqlHwhogAjJvq/GtEw/egE7nctPazitwPTA=\n-----END BITCOIN SIGNATURE-----",
+      "header": 31
+    },
+    {
+      "id": "pasted-wanderingking",
+      "signer": "wanderingking",
+      "layout": "mobile",
+      "expect": "valid",
+      "provenance": {
+        "source": "Pasted signatures from the signer",
+        "alsoPublishedIn": {
+          "repo": "github.com/outpost-swaps/outpost",
+          "path": "app/src/main/resources/dojo-directory.json",
+          "commit": "118b0c26",
+          "node": "testnet-wanderinking072"
+        }
+      },
+      "document": "{\n    \"pairing\": {\n        \"type\": \"dojo.api\",\n        \"version\": \"1.29.2\",\n        \"apikey\": \"NZq0iy6o5IxxHce4gNs6ooKszpBlrRvvRUUDIqLMHi1pKwW1HnXvbSm0OYLfj1ek\",\n        \"url\": \"http://b3krcphqdbrzkblvti2eiuogfrx6b5lynenv5dxjwsw7hq47dlrc4pid.onion/test/v2\"\n    },\n    \"explorer\": {\n        \"type\": \"explorer.btc_rpc_explorer\",\n        \"url\": \"http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/testnet4\"\n    }\n}",
+      "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\n{\n    \"pairing\": {\n        \"type\": \"dojo.api\",\n        \"version\": \"1.29.2\",\n        \"apikey\": \"NZq0iy6o5IxxHce4gNs6ooKszpBlrRvvRUUDIqLMHi1pKwW1HnXvbSm0OYLfj1ek\",\n        \"url\": \"http://b3krcphqdbrzkblvti2eiuogfrx6b5lynenv5dxjwsw7hq47dlrc4pid.onion/test/v2\"\n    },\n    \"explorer\": {\n        \"type\": \"explorer.btc_rpc_explorer\",\n        \"url\": \"http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/testnet4\"\n    }\n}\n\nBIP47: PM8TJef8p1cVFT7E7AksqERV4zXTnkZJCbnKjZxP7bgSUrDqNjDGdTvEwRPbibJKha4y8sZ5apm3g6TyFvwMiZMDGWtE9cT1qKeoRcTbouJFa3SGkitd\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1NzvtHvdaTz6ErAuni6EPZeWZ4bRzXUMQm\n\nH/dqOVQEfs5d4nUqO2AbaQq2OOmgJi4xOkgiEtNxP2QIfs2HXOLbBzo+cdaL3NIXxjuVqlwaumfDDeIqeztWZLk=\n-----END BITCOIN SIGNATURE-----",
+      "header": 31
+    },
+    {
+      "id": "dojobay-seed-split-bip47-max",
+      "signer": "maxtannahill",
+      "expect": "layout",
+      "bitcoinMessageValid": true,
+      "description": "A genuine signature from a listed code, but 'BIP47:' and the code are on separate lines. It verifies as a plain Bitcoin signed message; release rules refuse the layout.",
+      "provenance": {
+        "repo": "github.com/Dojobay/dojobay",
+        "path": "data/seed.json",
+        "field": "nodes[0].signed",
+        "commit": null,
+        "alsoPublishedIn": {
+          "repo": "github.com/outpost-swaps/outpost",
+          "path": "app/src/main/resources/dojo-directory.json",
+          "commit": "118b0c26",
+          "node": "mainnet-maxtannahill"
+        }
+      },
+      "document": "{\"pairing\":{\"type\":\"dojo.api\",\"version\":\"1.27.0\",\"apikey\":\"jaf8fQuGD3QBWLjso6BqU4GEFZ8rW77hXGJfpXNq\",\"url\":\"http://rwijn27ypfktrhsyrfnob66sjdgpyw6cvlk3ijzyzpj6w36emyk5x5ad.onion/v2\"},\"explorer\":{\"type\":\"explorer.btc_rpc_explorer\",\"url\":\"http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion\"}}",
+      "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\n{\"pairing\":{\"type\":\"dojo.api\",\"version\":\"1.27.0\",\"apikey\":\"jaf8fQuGD3QBWLjso6BqU4GEFZ8rW77hXGJfpXNq\",\"url\":\"http://rwijn27ypfktrhsyrfnob66sjdgpyw6cvlk3ijzyzpj6w36emyk5x5ad.onion/v2\"},\"explorer\":{\"type\":\"explorer.btc_rpc_explorer\",\"url\":\"http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion\"}}\n\nBIP47:\nPM8TJfHaHuh5xgKoEbrkWaBtytb8qrRNYdmHzxiFcvacD6HpyyxvSV3VLKYsr6UvMxB4jvJP4xxNvCp2pRY3cJPNmLB2L8nYEttaFVszXSBjXNMy8cD9\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1HmVAPcz3hyETMnu4UzgJTw1mmrNcJKVB\n\nH6BZzINZjJQz6LVJIduOpAtXrJUt61dNlnmEf5P6DSmUUOO78YmVOc8bg5biESMFUckk1oAJ/CP9/JLqipPb0fM=\n-----END BITCOIN SIGNATURE-----",
+      "header": 31
+    }
+  ]
+}
