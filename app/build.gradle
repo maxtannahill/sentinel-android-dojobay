@@ -295,6 +295,11 @@ def logcatGates = files(
 )
 tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
     inputs.files(logcatGates)
+    // The updater tests read the shared release-signing vectors and
+    // docs/release-signers.md from the repository root.
+    systemProperty 'sentinel.rootDir', rootDir.absolutePath
+    inputs.dir(new File(rootDir, 'test-vectors/release-signing'))
+    inputs.file(new File(rootDir, 'docs/release-signers.md'))
 }
 
 dependencies {
