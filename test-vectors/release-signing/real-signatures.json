@@ -9,7 +9,7 @@
       "layout": "mobile",
       "expect": "valid",
       "provenance": {
-        "source": "Signed with Ashigaru Mobile (PayNym, Sign message) by the signer, Dec 2026"
+        "source": "Real Ashigaru Mobile signature (PayNym, Sign message) from the signer, Dec 2026."
       },
       "document": "Sentinel test\nLine two\nLine three",
       "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\nSentinel test\nLine two\nLine three\n\nBIP47: PM8TJfHaHuh5xgKoEbrkWaBtytb8qrRNYdmHzxiFcvacD6HpyyxvSV3VLKYsr6UvMxB4jvJP4xxNvCp2pRY3cJPNmLB2L8nYEttaFVszXSBjXNMy8cD9\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1HmVAPcz3hyETMnu4UzgJTw1mmrNcJKVB\n\nH+jgCaEq9Z4nJ2nPYwSzXvSdBYzdyhQjw+YnqUC2qVSTDJw7EXT/h5oKMa0BkH2HrP4T1OuxvM0h4q7RZb32hpY=\n-----END BITCOIN SIGNATURE-----\n",
@@ -21,11 +21,12 @@
       "layout": "desktop",
       "expect": "valid",
       "provenance": {
-        "source": "Signed with Ashigaru Desktop by the signer, Dec 2026. The signature was captured on its own; the armor around it is reconstructed with the signed bytes as its text."
+        "source": "Real Ashigaru Desktop export from the signer, Dec 2026, copied byte for byte (sha256 14fe7656c15e7d726dd1b2426a35c84f9184cd7bd385199cc0c7fa0d1aaa0b48)."
       },
       "document": "Sentinel test\nLine two\nLine three",
       "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\nAshigaru BIP47 signed message:\nSentinel test\nLine two\nLine three\n\nBIP47: PM8TJfHaHuh5xgKoEbrkWaBtytb8qrRNYdmHzxiFcvacD6HpyyxvSV3VLKYsr6UvMxB4jvJP4xxNvCp2pRY3cJPNmLB2L8nYEttaFVszXSBjXNMy8cD9\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1HmVAPcz3hyETMnu4UzgJTw1mmrNcJKVB\n\nICKVLJCf0fuvpIts+dIi7dPr5WyA+drJvIR+5rRyaUwnAFsToY2Y6RaFGnVFqZO+d1GId6pzDIWpTus3B1bthi8=\n-----END BITCOIN SIGNATURE-----\n",
-      "header": 32
+      "header": 32,
+      "sha256": "14fe7656c15e7d726dd1b2426a35c84f9184cd7bd385199cc0c7fa0d1aaa0b48"
     },
     {
       "id": "dojobay-operator-max",
@@ -36,7 +37,7 @@
         "repo": "github.com/Dojobay/dojobay",
         "path": "data/operator.json",
         "field": "verifySigned",
-        "commit": null
+        "commit": "ebadaba18023ee2c466b15bc188c2994478060d8"
       },
       "document": "http://dojobayeryasshgghz537de5ckgd5hhi4z5sdeil3roeh65fwhdnu2yd.onion/",
       "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\nhttp://dojobayeryasshgghz537de5ckgd5hhi4z5sdeil3roeh65fwhdnu2yd.onion/\n\nBIP47: PM8TJfHaHuh5xgKoEbrkWaBtytb8qrRNYdmHzxiFcvacD6HpyyxvSV3VLKYsr6UvMxB4jvJP4xxNvCp2pRY3cJPNmLB2L8nYEttaFVszXSBjXNMy8cD9\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1HmVAPcz3hyETMnu4UzgJTw1mmrNcJKVB\n\nIDgHOPHUYpefQnkk2AQqN2ANkTBgTK5d14T5Utdlu4VfR08qYjc8UMOyKNU7fktMCFUvC64OTOlHR3LMblR/cBc=\n-----END BITCOIN SIGNATURE-----",
@@ -48,8 +49,8 @@
       "layout": "mobile",
       "expect": "valid",
       "provenance": {
-        "source": "Pasted signatures from the signer",
-        "alsoPublishedIn": {
+        "source": "Pasted signatures from the signer, byte-identical to the block published in outpost",
+        "publishedIn": {
           "repo": "github.com/outpost-swaps/outpost",
           "path": "app/src/main/resources/dojo-directory.json",
           "commit": "118b0c26",
@@ -66,8 +67,8 @@
       "layout": "mobile",
       "expect": "valid",
       "provenance": {
-        "source": "Pasted signatures from the signer",
-        "alsoPublishedIn": {
+        "source": "Pasted signatures from the signer, byte-identical to the block published in outpost",
+        "publishedIn": {
           "repo": "github.com/outpost-swaps/outpost",
           "path": "app/src/main/resources/dojo-directory.json",
           "commit": "118b0c26",
@@ -88,7 +89,7 @@
         "repo": "github.com/Dojobay/dojobay",
         "path": "data/seed.json",
         "field": "nodes[0].signed",
-        "commit": null,
+        "commit": "63e9e4292fb88b6179352c75de1ce66441f5c47f",
         "alsoPublishedIn": {
           "repo": "github.com/outpost-swaps/outpost",
           "path": "app/src/main/resources/dojo-directory.json",
