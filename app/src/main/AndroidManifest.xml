@@ -95,6 +95,10 @@
             android:stopWithTask="true" />
 
         <receiver android:name=".service.ActionReceiverImportSegWitService" />
+        <!-- In-app updater: install session status. Explicit, not exported. -->
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false" />
 
         <activity
             android:name=".ui.settings.SettingsActivity"
