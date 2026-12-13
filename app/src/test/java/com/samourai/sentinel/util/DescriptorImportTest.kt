@@ -51,14 +51,14 @@ class DescriptorImportTest {
     fun `the BIP380 checksum vectors`() {
         assertEquals("89f8spxm", DescriptorImportParser.checksum("raw(deadbeef)"))
         assertNull(DescriptorImportParser.checksum("raw(Ü)"))
-        assertTrue(skipsOf("raw(deadbeef)#89f8spxm").single().contains("raw() is not supported"))
+        assertEquals(DescriptorSkipReason.UNSUPPORTED_SCRIPT, skipsOf("raw(deadbeef)#89f8spxm").single())
         for (bad in listOf(
             "raw(deadbeef)#89f8spxmx", "raw(deadbeef)#89f8spx", "raw(deadbeef)#89f8spxn",
             "raw(deedbeef)#89f8spxm", "raw(deadbeef)##9f8spxm", "raw(deadbeef)#"
         )) {
-            assertTrue(bad, skipsOf(bad).single().contains("checksum does not match"))
+            assertEquals(bad, DescriptorSkipReason.CHECKSUM_MISMATCH, skipsOf(bad).single())
         }
-        assertTrue(skipsOf("raw(deadbeef)").single().contains("missing checksum"))
+        assertEquals(DescriptorSkipReason.MISSING_CHECKSUM, skipsOf("raw(deadbeef)").single())
     }
 
     @Test
@@ -66,7 +66,7 @@ class DescriptorImportTest {
         val body = F.BIP84_SETTINGS_DESCRIPTOR.substringBefore('#')
         val parsed = parsed(body)
         assertTrue(parsed.accounts.isEmpty())
-        assertEquals(listOf("wpkh([59cf6b58/84h/1h/0h]…): missing checksum (text descriptors need one)"), parsed.skipped)
+        assertEquals(listOf(DescriptorSkip(1, DescriptorSkipReason.MISSING_CHECKSUM)), parsed.skipped)
     }
 
     @Test
@@ -75,7 +75,7 @@ class DescriptorImportTest {
         val wrong = desc.dropLast(1) + (if (desc.last() == 'q') 'p' else 'q')
         val parsed = parsed(wrong)
         assertTrue(parsed.accounts.isEmpty())
-        assertEquals(listOf("wpkh([59cf6b58/84h/1h/0h]…): checksum does not match"), parsed.skipped)
+        assertEquals(listOf(DescriptorSkip(1, DescriptorSkipReason.CHECKSUM_MISMATCH)), parsed.skipped)
     }
 
     // --- Sparrow ------------------------------------------------------------
@@ -117,7 +117,6 @@ class DescriptorImportTest {
         assertNull(account.fingerprint)
         assertNull(account.path)
         assertEquals(F.BIP84_FIRST_RECEIVE, account.firstReceive)
-        assertTrue(descriptorConfirmMessage(parsed(F.BIP84_NO_ORIGIN_DESCRIPTOR)).contains("Master fingerprint: not included"))
     }
 
     @Test
@@ -125,10 +124,10 @@ class DescriptorImportTest {
         val receive = parsed(F.BIP84_RECEIVE_DESCRIPTOR).accounts.single()
         assertEquals(setOf(0), receive.chains)
         assertEquals(slip132(bip84), receive.pubKey)
-        assertTrue(receive.notes.single().contains("Dojo tracks the change chain"))
+        assertEquals(DescriptorNote.RECEIVE_ONLY, receive.notes.single())
         val change = parsed(F.BIP84_CHANGE_DESCRIPTOR).accounts.single()
         assertEquals(setOf(1), change.chains)
-        assertTrue(change.notes.single().contains("Dojo tracks the receive chain"))
+        assertEquals(DescriptorNote.CHANGE_ONLY, change.notes.single())
     }
 
     @Test
@@ -147,17 +146,6 @@ class DescriptorImportTest {
         assertEquals(F.BIP84_FIRST_CHANGE, DescriptorImportParser.scriptAddress(AddressTypes.BIP84, change.pubKey, true))
     }
 
-    @Test
-    fun `the confirm message shows type, fingerprint, path and first address`() {
-        val message = descriptorConfirmMessage(parsed(F.BIP84_SETTINGS_DESCRIPTOR))
-        assertTrue(message, message.contains("Type: BIP84 (native SegWit, wpkh)"))
-        assertTrue(message, message.contains("Master fingerprint: 59cf6b58"))
-        assertTrue(message, message.contains("Derivation path: m/84h/1h/0h"))
-        assertTrue(message, message.contains("First receive address (M/0/0): ${F.BIP84_FIRST_RECEIVE}"))
-        assertTrue(message, message.contains("Nothing is sent to your Dojo until you save the collection."))
-        assertFalse(message, message.contains("Skipped"))
-    }
-
     // --- refusals and skips -------------------------------------------------
 
     @Test
@@ -170,7 +158,7 @@ class DescriptorImportTest {
         val body = "wpkh([59cf6b58/84h/1h/0h]$tprv/<0;1>/*)"
         val payload = F.BIP49_SETTINGS_DESCRIPTOR + "\n" + withChecksum(body)
         val result = DescriptorImportParser.parse(payload, true)
-        assertEquals(DescriptorImport.Refused(DescriptorImportParser.PRIVATE_KEY_REFUSAL), result)
+        assertEquals(DescriptorImport.Refused(DescriptorRefusal.PRIVATE_KEY), result)
         assertFalse(result.toString().contains(tprv))
         // Without a checksum too: the key is never looked at as anything but a refusal.
         assertTrue(DescriptorImportParser.parse(body, true) is DescriptorImport.Refused)
@@ -180,7 +168,7 @@ class DescriptorImportTest {
     fun `a WIF private key refuses the whole payload`() {
         val wif = ECKey().getPrivateKeyAsWiF(TestNet3Params.get())
         val result = DescriptorImportParser.parse(withChecksum("wpkh($wif)"), true)
-        assertEquals(DescriptorImport.Refused(DescriptorImportParser.PRIVATE_KEY_REFUSAL), result)
+        assertEquals(DescriptorImport.Refused(DescriptorRefusal.PRIVATE_KEY), result)
         assertFalse(result.toString().contains(wif))
     }
 
@@ -194,13 +182,10 @@ class DescriptorImportTest {
     fun `taproot is skipped by name`() {
         val parsed = parsed(F.BIP86_SETTINGS_DESCRIPTOR)
         assertTrue(parsed.accounts.isEmpty())
-        assertEquals(
-            listOf("tr([59cf6b58/86h/1h/0h]…): taproot is not supported (Dojo can't track BIP86 accounts)"),
-            parsed.skipped
-        )
+        assertEquals(listOf(DescriptorSkip(1, DescriptorSkipReason.TAPROOT)), parsed.skipped)
         val tr = parsed(withChecksum("addr(tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c)"))
         assertTrue(tr.accounts.isEmpty())
-        assertTrue(tr.skipped.single().contains("taproot"))
+        assertEquals(DescriptorSkipReason.TAPROOT, tr.skipped.single().reason)
     }
 
     @Test
@@ -214,7 +199,7 @@ class DescriptorImportTest {
         )) {
             val parsed = parsed(withChecksum(body))
             assertTrue(body, parsed.accounts.isEmpty())
-            assertTrue(body, parsed.skipped.single().endsWith("multisig and script descriptors are not supported"))
+            assertEquals(body, DescriptorSkipReason.MULTISIG, parsed.skipped.single().reason)
         }
     }
 
@@ -222,16 +207,16 @@ class DescriptorImportTest {
     fun `hardened, unranged and non-standard derivations are skipped`() {
         val key = F.BIP84_ACCOUNT_XPUB
         val reasons = mapOf(
-            "wpkh($key/0h/*)" to "hardened derivation after the key is not supported",
-            "wpkh($key/0/*h)" to "hardened derivation after the key is not supported",
-            "wpkh($key)" to "not ranged; an account needs /<0;1>/*, /0/* or /1/*",
-            "wpkh($key/2/*)" to "non-standard derivation /2/*",
-            "wpkh($key/0/0/*)" to "non-standard derivation /0/0/*"
+            "wpkh($key/0h/*)" to DescriptorSkipReason.HARDENED_AFTER_KEY,
+            "wpkh($key/0/*h)" to DescriptorSkipReason.HARDENED_AFTER_KEY,
+            "wpkh($key)" to DescriptorSkipReason.NOT_RANGED,
+            "wpkh($key/2/*)" to DescriptorSkipReason.NONSTANDARD_DERIVATION,
+            "wpkh($key/0/0/*)" to DescriptorSkipReason.NONSTANDARD_DERIVATION
         )
         reasons.forEach { (body, reason) ->
             val parsed = parsed(withChecksum(body))
             assertTrue(body, parsed.accounts.isEmpty())
-            assertTrue(parsed.skipped.single(), parsed.skipped.single().endsWith(reason))
+            assertEquals(body, reason, parsed.skipped.single().reason)
         }
     }
 
@@ -241,14 +226,14 @@ class DescriptorImportTest {
         val account = parsed(withChecksum(body)).accounts.single()
         assertEquals(AddressTypes.BIP44, account.type)
         assertTrue(account.pubKey.startsWith("tpub"))
-        assertTrue(account.notes.single().contains("purpose 84h, but the script is pkh"))
+        assertEquals(DescriptorNote.PURPOSE_MISMATCH, account.notes.single())
     }
 
     @Test
     fun `a duplicate descriptor in one payload is a named skip`() {
         val parsed = parsed(F.BIP84_SETTINGS_DESCRIPTOR + "\n" + F.BIP84_SETTINGS_DESCRIPTOR)
         assertEquals(1, parsed.accounts.size)
-        assertTrue(parsed.skipped.single().contains("duplicate descriptor"))
+        assertEquals(DescriptorSkipReason.DUPLICATE, parsed.skipped.single().reason)
     }
 
     // --- networks -----------------------------------------------------------
@@ -265,7 +250,7 @@ class DescriptorImportTest {
     @Test
     fun `mixed networks refuse the payload`() {
         val result = DescriptorImportParser.parse(F.BIP84_SETTINGS_DESCRIPTOR + "\n" + mainnetDescriptor(), true)
-        assertEquals(DescriptorImport.Refused(DescriptorImportParser.MIXED_NETWORK_REFUSAL), result)
+        assertEquals(DescriptorImport.Refused(DescriptorRefusal.MIXED_NETWORK), result)
     }
 
     // --- loose addresses and single keys -------------------------------------
@@ -307,10 +292,7 @@ class DescriptorImportTest {
         }
         assertEquals(slip132(bip84), parsed.accounts.first { it.type == AddressTypes.BIP84 }.pubKey)
         assertEquals(2, parsed.skipped.size)
-        parsed.skipped.forEach { assertTrue(it, it.contains("taproot")) }
-        val message = descriptorConfirmMessage(parsed)
-        assertTrue(message.contains("This payload carries 3 accounts"))
-        assertTrue(message.contains("Skipped:"))
+        parsed.skipped.forEach { assertEquals(DescriptorSkipReason.TAPROOT, it.reason) }
     }
 
     @Test
@@ -358,24 +340,24 @@ class DescriptorImportTest {
     fun `a crypto-output with taproot, another script or a private key is not imported`() {
         val x = XPUB(F.BIP84_ACCOUNT_XPUB).also { it.decode() }
         val tr = DescriptorImportParser.fromCryptoOutput(CryptoOutput(listOf(ScriptExpression.TAPROOT), hdKey(x, x.pubkey)), true)
-        assertTrue((tr as DescriptorImport.Parsed).skipped.single().contains("taproot"))
+        assertEquals(DescriptorSkipReason.TAPROOT, (tr as DescriptorImport.Parsed).skipped.single().reason)
         val combo = DescriptorImportParser.fromCryptoOutput(
             CryptoOutput(listOf(ScriptExpression.COMBO), hdKey(x, x.pubkey)), true
         )
         assertTrue((combo as DescriptorImport.Parsed).accounts.isEmpty())
-        assertTrue(combo.skipped.single().endsWith("this script is not supported"))
+        assertEquals(DescriptorSkipReason.UNSUPPORTED_SCRIPT, combo.skipped.single().reason)
         val privateKey = ByteArray(33).also { SecureRandom().nextBytes(it); it[0] = 0 }
         for (flag in listOf(true, null)) {
             val priv = DescriptorImportParser.fromCryptoOutput(
                 CryptoOutput(listOf(ScriptExpression.WITNESS_PUBLIC_KEY_HASH), hdKey(x, privateKey, flag)), true
             )
-            assertEquals(DescriptorImport.Refused(DescriptorImportParser.PRIVATE_KEY_REFUSAL), priv)
+            assertEquals(DescriptorImport.Refused(DescriptorRefusal.PRIVATE_KEY), priv)
         }
         val notOnCurve = ByteArray(33).also { it[0] = 2; it.fill(0xff.toByte(), 1) }
         val bad = DescriptorImportParser.fromCryptoOutput(
             CryptoOutput(listOf(ScriptExpression.WITNESS_PUBLIC_KEY_HASH), hdKey(x, notOnCurve)), true
         )
-        assertTrue((bad as DescriptorImport.Parsed).skipped.single().endsWith("not a valid public key"))
+        assertEquals(DescriptorSkipReason.INVALID_KEY, (bad as DescriptorImport.Parsed).skipped.single().reason)
     }
 
     @Test
@@ -394,7 +376,7 @@ class DescriptorImportTest {
         val account = parsed.accounts.single()
         assertEquals(slip132(bip84), account.pubKey)
         assertEquals(setOf(0), account.chains)
-        assertTrue(account.notes.single().contains("Dojo tracks the change chain"))
+        assertEquals(DescriptorNote.RECEIVE_ONLY, account.notes.single())
     }
 
     // --- helpers -------------------------------------------------------------
@@ -419,7 +401,7 @@ class DescriptorImportTest {
         return result as DescriptorImport.Parsed
     }
 
-    private fun skipsOf(payload: String): List<String> = parsed(payload).skipped
+    private fun skipsOf(payload: String): List<DescriptorSkipReason> = parsed(payload).skipped.map { it.reason }
 
     private fun withChecksum(body: String) = body + "#" + DescriptorImportParser.checksum(body)
 

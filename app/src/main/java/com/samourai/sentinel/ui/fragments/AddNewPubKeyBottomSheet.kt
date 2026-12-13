@@ -290,7 +290,7 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
             is DescriptorImport.Refused -> {
                 MaterialAlertDialogBuilder(requireContext())
                     .setTitle("Can't import this descriptor")
-                    .setMessage(result.reason)
+                    .setMessage(result.reason.text)
                     .setPositiveButton("Ok") { d, _ -> d.dismiss() }
                     .setOnDismissListener { liveScan().resumeScan() }
                     .show()
@@ -308,7 +308,7 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
                     return
                 }
                 val dialog = MaterialAlertDialogBuilder(requireContext())
-                    .setMessage(descriptorConfirmMessage(result))
+                    .setMessage(descriptorConfirmMessage(requireContext(), result))
                 if (result.accounts.isEmpty()) {
                     dialog.setTitle("Nothing to import")
                         .setPositiveButton("Ok") { d, _ -> d.dismiss() }
@@ -661,9 +661,16 @@ internal fun cryptoAccountKeys(cryptoAccount: CryptoAccount, testnet: Boolean): 
             else ->
                 if (testnet) XPUB.MAGIC_VPUB else XPUB.MAGIC_ZPUB
         }
+        // The CBOR depth is an int; one that doesn't fit a BIP32 depth
+        // byte is skipped instead of being truncated.
+        val depthByte = DescriptorImportParser.depthByte(depth)
+        if (depthByte == null) {
+            skipped.add("key depth out of range")
+            continue
+        }
         val xpub = XPUB.makeXPUB(
             version,
-            depth.toByte(),
+            depthByte,
             parentFingerprintInt,
             lastChild.i,
             cryptoHDKey.chainCode,
