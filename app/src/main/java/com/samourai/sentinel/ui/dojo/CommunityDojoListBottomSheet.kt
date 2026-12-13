@@ -24,6 +24,7 @@ import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.button.MaterialButton
 import com.samourai.sentinel.R
+import com.samourai.sentinel.tor.TorUsers
 import com.samourai.sentinel.tor.EnumTorState
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.tor.TorRouting
@@ -168,14 +169,28 @@ class CommunityDojoListBottomSheet() : GenericBottomSheet() {
         }
     }
 
+    override fun onDestroyView() {
+        TorUsers.release(torUse)
+        torUse = null
+        super.onDestroyView()
+    }
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?
     ): View = inflater.inflate(R.layout.bottomsheet_community_dojo_list, container, false)
 
+    /**
+     * While the list is on screen it may fetch over a Tor that is running
+     * with Tor Routing off, so the updater must not stop that Tor under it.
+     */
+    private var torUse: TorUsers.Hold? = null
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        TorUsers.release(torUse)
+        torUse = TorUsers.acquire("community-dojos")
 
         val toolbar = view.findViewById<MaterialToolbar>(R.id.communityDojoToolbar)
         recyclerView = view.findViewById(R.id.communityDojoRecyclerView)
