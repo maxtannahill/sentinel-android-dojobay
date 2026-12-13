@@ -1,0 +1,279 @@
+"""End to end: build a release with the commands, sign with throwaway keys,
+verify it, then break it in the ways the tool must catch."""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import socket
+import subprocess
+import tempfile
+import threading
+import unittest
+
+import fixtures
+from fixtures import ALICE, BOB, CAROL
+from sentinel_release import cli, remote
+from sentinel_release.errors import ReleaseError
+
+TAG = "V6.1.0"
+APK = "Sentinel_V6.1.0.apk"
+ZIP = "sentinel-android-V6.1.0-source.zip"
+ONION = "http://" + "a" * 56 + ".onion"
+
+
+def git(cwd, *args):
+    env = dict(os.environ, GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.invalid",
+               GIT_AUTHOR_DATE="2027-01-01T00:00:00Z", GIT_COMMITTER_DATE="2027-01-01T00:00:00Z")
+    return subprocess.run(["git", "-C", cwd] + list(args), check=True, capture_output=True, env=env).stdout.decode().strip()
+
+
+def run(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(list(argv))
+    return code, out.getvalue() + err.getvalue()
+
+
+class EndToEndTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.repo = os.path.join(self.tmp, "repo")
+        os.makedirs(os.path.join(self.repo, "scripts"))
+        with open(os.path.join(self.repo, "README.md"), "w") as f:
+            f.write("Sentinel test source\n")
+        with open(os.path.join(self.repo, "scripts", "run.sh"), "w") as f:
+            f.write("#!/bin/sh\necho hi\n")
+        os.chmod(os.path.join(self.repo, "scripts", "run.sh"), 0o755)
+        git(self.tmp, "init", "-q", "repo")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-q", "-m", "release")
+        git(self.repo, "tag", TAG)
+        self.commit = git(self.repo, "rev-parse", "HEAD")
+        self.rel = os.path.join(self.tmp, "release")
+        os.makedirs(self.rel)
+        git(self.repo, "archive", "--format=zip", "--prefix=sentinel-android-%s/" % TAG, "-o", os.path.join(self.rel, ZIP), TAG)
+        with open(os.path.join(self.rel, APK), "wb") as f:
+            f.write(fixtures.build_apk())
+        self.signers_path = os.path.join(self.tmp, "signers.json")
+        with open(self.signers_path, "w") as f:
+            json.dump(fixtures.signer_list_json(), f)
+        changelog = os.path.join(self.tmp, "changelog.txt")
+        with open(changelog, "w") as f:
+            f.write("- In-app updates\n- Fixes\n")
+        p = lambda n: os.path.join(self.rel, n)  # noqa: E731
+        self.assertEqual(run("sums", "--apk", p(APK), "--source-zip", p(ZIP), "-o", p("SHA256SUMS"))[0], 0)
+        self.assertEqual(run("message", "--apk", p(APK), "--sums", p("SHA256SUMS"), "--tag", TAG, "--commit", self.commit, "-o", p("MESSAGE.txt"))[0], 0)
+        code, out = run("notice", "--message", p("MESSAGE.txt"), "--sums", p("SHA256SUMS"), "--changelog", changelog,
+                        "--issued", "2027-01-15T12:00:00Z", "-o", p("UPDATE-NOTICE.txt"))
+        self.assertEqual(code, 0, out)
+
+    def p(self, name):
+        return os.path.join(self.rel, name)
+
+    def read(self, name):
+        with open(self.p(name), "rb") as f:
+            return f.read()
+
+    def put(self, name, data):
+        with open(self.p(name), "wb") as f:
+            f.write(data)
+
+    def sign(self, who=(ALICE, BOB), layout="mobile"):
+        for s in who:
+            for prefix, doc in (("UPDATE-NOTICE-BIP47-SIGNATURE", "UPDATE-NOTICE.txt"), ("RELEASE-BIP47-SIGNATURE", "MESSAGE.txt")):
+                self.put("%s.%s.txt" % (prefix, s.id), fixtures.sign_document(s, self.read(doc).decode(), layout))
+
+    def verify(self, *extra):
+        return run("verify", self.rel, "--signers", self.signers_path, "--cert", fixtures.TEST_CERT_SHA256,
+                   "--now", "2027-02-01T00:00:00Z", "--no-apksigner", *extra)
+
+    def assertFails(self, code_name, *extra):
+        code, out = self.verify(*extra)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAILED " + code_name + ":", out)
+
+    def test_built_files(self):
+        self.assertEqual(self.read("MESSAGE.txt").split(b"\n")[4], b"Commit: " + self.commit.encode())
+        self.assertIn(b"Expires: 2027-07-14T12:00:00Z", self.read("UPDATE-NOTICE.txt"))
+        self.assertIn(b"APK bytes: %d" % len(self.read(APK)), self.read("UPDATE-NOTICE.txt"))
+        self.assertEqual(subprocess.run(["sha256sum", "-c", "SHA256SUMS"], cwd=self.rel, capture_output=True).returncode, 0)
+
+    def test_prepare_before_signing_then_verify(self):
+        code, out = self.verify("--prepare", "--git-dir", self.repo)
+        self.assertEqual(code, 0, out)
+        self.assertIn("source zip == tree at V6.1.0", out)
+        self.assertFails("threshold")
+        self.sign()
+        code, out = self.verify()
+        self.assertEqual(code, 0, out)
+        self.assertIn("layout=mobile", out)
+
+    def test_json_output_records_layouts(self):
+        self.sign((ALICE,), "mobile")
+        self.sign((CAROL,), "desktop")
+        code, out = self.verify("--json")
+        self.assertEqual(code, 0, out)
+        report = json.loads(out)
+        for doc in ("notice", "message"):
+            got = {r["signer"]: r.get("layout") for r in report["signatures"][doc] if r["status"] == "valid"}
+            self.assertEqual(got, {"alice": "mobile", "carol": "desktop"})
+        code, out = run("verify", self.rel, "--signers", self.signers_path, "--json", "--no-apksigner",
+                        "--now", "2027-02-01T00:00:00Z")
+        self.assertEqual(json.loads(out)["error"]["code"], "cert")
+
+    def test_reissue(self):
+        code, out = run("notice", "--reissue", self.p("UPDATE-NOTICE.txt"), "--issued", "2027-06-13T12:00:00Z",
+                        "-o", self.p("UPDATE-NOTICE.txt"), "--force")
+        self.assertEqual(code, 0, out)
+        self.sign()
+        self.assertEqual(self.verify("--now", "2027-12-01T00:00:00Z")[0], 0)
+
+    def test_wrong_source_zip(self):
+        self.sign()
+        with open(os.path.join(self.repo, "README.md"), "w") as f:
+            f.write("changed\n")
+        git(self.repo, "commit", "-qam", "after")
+        git(self.repo, "archive", "--format=zip", "--prefix=sentinel-android-%s/" % TAG, "-o", os.path.join(self.tmp, "other.zip"), "HEAD")
+        shutil.copy(os.path.join(self.tmp, "other.zip"), self.p(ZIP))
+        self.assertFails("source-zip")
+
+    def test_source_zip_content_differs_from_tag(self):
+        # Rebuild the release around a zip of a different tree: hashes chain
+        # correctly, so only --prepare's tree comparison can catch it.
+        import zipfile
+        with zipfile.ZipFile(self.p(ZIP), "a") as z:
+            z.writestr("sentinel-android-%s/extra.txt" % TAG, "not in the tag\n")
+        self._rebuild()
+        self.sign()
+        self.assertEqual(self.verify()[0], 0)
+        code, out = self.verify("--prepare", "--git-dir", self.repo)
+        self.assertIn("FAILED source-zip:", out)
+
+    def _rebuild(self):
+        run("sums", "--apk", self.p(APK), "--source-zip", self.p(ZIP), "-o", self.p("SHA256SUMS"), "--force")
+        run("message", "--apk", self.p(APK), "--sums", self.p("SHA256SUMS"), "--tag", TAG, "--commit", self.commit, "-o", self.p("MESSAGE.txt"), "--force")
+        changelog = os.path.join(self.tmp, "changelog.txt")
+        run("notice", "--message", self.p("MESSAGE.txt"), "--sums", self.p("SHA256SUMS"), "--changelog", changelog,
+            "--issued", "2027-01-15T12:00:00Z", "-o", self.p("UPDATE-NOTICE.txt"), "--force")
+
+    def test_commit_does_not_match_tag(self):
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "later")
+        git(self.repo, "tag", "-f", TAG)
+        self.sign()
+        self.assertFails("tag-commit", "--prepare", "--git-dir", self.repo)
+
+    def test_tampered_apk_bytes(self):
+        self.sign()
+        self.put(APK, fixtures.build_apk(filler=b"x"))
+        code, out = self.verify()
+        self.assertIn("FAILED apk-", out)
+
+    def test_apk_signed_by_other_cert(self):
+        self.put(APK, fixtures.build_apk(cert=fixtures.OTHER_CERT))
+        self._rebuild()
+        self.sign()
+        self.assertFails("cert")
+
+    def test_wrong_package_and_version_code(self):
+        self.put(APK, fixtures.build_apk(package="com.example.other"))
+        code, out = run("message", "--apk", self.p(APK), "--sums", self.p("SHA256SUMS"), "--tag", TAG, "--commit", self.commit, "-o", self.p("M2"))
+        self.assertIn("apk-", out)
+        self.put(APK, fixtures.build_apk(version_code=60200000))
+        run("sums", "--apk", self.p(APK), "--source-zip", self.p(ZIP), "-o", self.p("SHA256SUMS"), "--force")
+        code, out = run("message", "--apk", self.p(APK), "--sums", self.p("SHA256SUMS"), "--tag", TAG, "--commit", self.commit, "-o", self.p("M3"))
+        self.assertIn("apk-version-code", out)
+
+    def test_second_apk_in_release(self):
+        self.sign()
+        self.put("Sentinel_V6.1.0-unsigned.apk", fixtures.build_apk())
+        self.assertFails("extra-apk")
+
+    def test_remote_refuses_clearnet_before_connecting(self):
+        for url in ("http://example.com", "https://" + "a" * 56 + ".onion", "http://" + "a" * 16 + ".onion",
+                    "http://1.2.3.4", ONION + "/?x=1", "http://user@" + "a" * 56 + ".onion"):
+            with self.assertRaises(ReleaseError):
+                remote.parse_onion_url(url)
+        with self.assertRaises(ReleaseError):
+            remote.parse_socks("10.0.0.5:9050")
+        self.sign()
+        code, out = self.verify("--remote", "http://github.com/")
+        self.assertIn("FAILED remote:", out)
+
+    def test_remote_compare_through_socks(self):
+        self.sign()
+        served = {}
+        for name in os.listdir(self.rel):
+            data = self.read(name)
+            served["/releases/%s/%s" % (TAG, name)] = data
+            if name.startswith("UPDATE-NOTICE"):
+                served["/updates/stable/" + name] = data
+        server = FakeTorSocks(served)
+        self.addCleanup(server.close)
+        proxy = "127.0.0.1:%d" % server.port
+        code, out = self.verify("--remote", ONION, "--tor-socks", proxy)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(server.hosts, {"a" * 56 + ".onion"})
+        served["/updates/stable/UPDATE-NOTICE.txt"] = served["/updates/stable/UPDATE-NOTICE.txt"] + b" "
+        code, out = self.verify("--remote", ONION, "--tor-socks", proxy)
+        self.assertIn("FAILED remote-mismatch:", out)
+        served["/updates/stable/UPDATE-NOTICE.txt"] = self.read("UPDATE-NOTICE.txt")
+        served["/releases/%s/RELEASE-BIP47-SIGNATURE.carol.txt" % TAG] = b"extra"
+        code, out = self.verify("--remote", ONION, "--tor-socks", proxy)
+        self.assertIn("FAILED remote-mismatch:", out)
+
+
+class FakeTorSocks:
+    """A SOCKS5 server that answers HTTP GETs from a dict, recording the
+    host names it was asked for (which must never be resolved locally)."""
+
+    def __init__(self, files):
+        self.files = files
+        self.hosts = set()
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(16)
+        self.port = self.sock.getsockname()[1]
+        self.running = True
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def close(self):
+        self.running = False
+        self.sock.close()
+
+    def loop(self):
+        while self.running:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.handle, args=(conn,), daemon=True).start()
+
+    def handle(self, conn):
+        with conn:
+            conn.recv(3)
+            conn.sendall(b"\x05\x00")
+            head = conn.recv(4)
+            if head[3] != 3:
+                conn.sendall(b"\x05\x08\x00\x01" + b"\0" * 6)
+                return
+            n = conn.recv(1)[0]
+            self.hosts.add(conn.recv(n).decode())
+            conn.recv(2)
+            conn.sendall(b"\x05\x00\x00\x01" + b"\0" * 6)
+            req = b""
+            while b"\r\n\r\n" not in req:
+                req += conn.recv(4096)
+            path = req.split(b" ")[1].decode()
+            body = self.files.get(path)
+            if body is None:
+                conn.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            else:
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)
+
+
+if __name__ == "__main__":
+    unittest.main()

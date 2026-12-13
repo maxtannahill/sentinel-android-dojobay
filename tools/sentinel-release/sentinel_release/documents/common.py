@@ -1,0 +1,76 @@
+"""Field parsing shared by the signed documents."""
+
+import re
+
+from .. import errors
+from ..errors import ReleaseError
+from ..signedmsg import ARMOR_LINES, decode_text
+
+HEX64 = re.compile(r"[0-9a-f]{64}")
+COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+VERSION = re.compile(r"(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)")
+TAG_PREFIX = "V"  # Tags are written with a capital V, as V6.0.0 was.
+APK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.apk")
+TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+REPO = "github.com/Sentinel-Watch-OSP/sentinel-android"
+
+
+def parse_version(text):
+    m = VERSION.fullmatch(text)
+    if not m:
+        raise ReleaseError(errors.DOCUMENT_FORMAT, "version %r isn't MAJOR.MINOR.PATCH" % text)
+    major, minor, patch = (int(g) for g in m.groups())
+    if major > 200:
+        raise ReleaseError(errors.DOCUMENT_FORMAT, "major version above 200 doesn't fit a versionCode")
+    return major, minor, patch
+
+
+def version_code(version):
+    """The versionCode app/build.gradle gives a release tag."""
+    major, minor, patch = parse_version(version)
+    return major * 10000000 + minor * 100000 + patch * 1000
+
+
+def tag_for(version):
+    parse_version(version)
+    return TAG_PREFIX + version
+
+
+def check_text(data, what, cap):
+    """Strict checks for a signed document: size cap, UTF-8, LF only,
+    no trailing newline (the signature appends the blank line itself)."""
+    if len(data) > cap:
+        raise ReleaseError(errors.SIZE, "%s is %d bytes, over the %d-byte cap" % (what, len(data), cap))
+    text = decode_text(data, what)
+    if text == "":
+        raise ReleaseError(errors.DOCUMENT_FORMAT, "%s is empty" % what)
+    if text.endswith("\n"):
+        raise ReleaseError(errors.DOCUMENT_FORMAT, "%s must not end with a newline" % what)
+    for line in text.split("\n"):
+        if line in ARMOR_LINES:
+            raise ReleaseError(errors.DOCUMENT_FORMAT, "%s contains a signed-message armor line" % what)
+        if any(ord(c) < 0x20 or ord(c) == 0x7F for c in line):
+            raise ReleaseError(errors.DOCUMENT_FORMAT, "%s contains a control character" % what)
+    return text
+
+
+def parse_fields(lines, keys, what):
+    """Exactly these 'Key: value' lines, in this order, nothing else."""
+    if len(lines) != len(keys):
+        raise ReleaseError(errors.DOCUMENT_FORMAT, "%s must have exactly %d field lines" % (what, len(keys)))
+    values = {}
+    for line, key in zip(lines, keys):
+        prefix = key + ": "
+        if not line.startswith(prefix):
+            raise ReleaseError(errors.DOCUMENT_FORMAT, "%s: expected %r, got %r" % (what, prefix.strip(), line[:40]))
+        value = line[len(prefix):]
+        if value == "" or value != value.strip():
+            raise ReleaseError(errors.DOCUMENT_FORMAT, "%s: %s has an empty value or stray spaces" % (what, key))
+        values[key] = value
+    return values
+
+
+def require(pattern, value, what):
+    if not pattern.fullmatch(value):
+        raise ReleaseError(errors.DOCUMENT_FORMAT, "%s: %r is malformed" % (what, value))
+    return value
