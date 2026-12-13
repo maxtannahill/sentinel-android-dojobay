@@ -3,9 +3,9 @@ Sentinel update notice
 Repo: github.com/Sentinel-Watch-OSP/sentinel-android
 Channel: stable
 Version: 6.1.0
-Tag: V6.1.0
+Tag: v6.1.0
 Commit: ebf83921b7152303b77ec9e90aa97aa4bdb80cb6
-SHA256(MESSAGE.txt): 43979a7516ae01a07613462167016f2efe52e52e879634a65159460b0396acde
+SHA256(MESSAGE.txt): 030e161d8588e4bd43e69c4cd61bfb7bc89c28c41acd0d9d88701680d5d127f6
 APK file: Sentinel_V6.1.0.apk
 APK bytes: 779
 Issued: 2027-01-15T12:00:00Z
@@ -22,5 +22,5 @@ BIP47: PM8TJSefPG6UUssQ7NkVqJtBrp2hgZUHaUXEX9F1kZbmT1N37SjhF9AKnMwh5i6RpcB5yFewq
 Version: Bitcoin-qt (1.0)
 Address: 1DbyRMtbtnjt5WqcMZoGGU725tLKWrpJho
 
-IHr+sPyI/2hCBrPzsugThpyneGK9LHDL1sH8p1mBnzORP7k7MHuuwJQFS1hP+ofPKLBNybDYv40Nyhfbv6IUYVk=
+ICB6Z52BroYYrSg0nYJCk/x2cfFJxbHqWYINKFoHZ158VS9WrcZdyb7zq/Em1XBMokTTac9Z6jxdTqIP1vCc+N8=
 -----END BITCOIN SIGNATURE-----

@@ -23,7 +23,7 @@ from sentinel_release import layouts, sums  # noqa: E402
 from sentinel_release.documents import message, notice  # noqa: E402
 
 VERSION = "6.1.0"
-TAG = "V6.1.0"
+TAG = "v6.1.0"
 COMMIT = hashlib.sha1(b"sentinel-release test commit").hexdigest()
 OTHER_COMMIT = hashlib.sha1(b"sentinel-release other test commit").hexdigest()
 ISSUED = datetime.datetime(2027, 1, 15, 12, 0, 0, tzinfo=datetime.timezone.utc)
@@ -57,7 +57,7 @@ def base_files(**over):
     issued = over.get("issued", ISSUED)
     note = notice.Notice({
         "Repo": message.common.REPO, "Channel": "stable", "Version": over.get("notice_version", VERSION),
-        "Tag": "V" + over.get("notice_version", VERSION), "Commit": COMMIT,
+        "Tag": over.get("tag_prefix", "v") + over.get("notice_version", VERSION), "Commit": COMMIT,
         "SHA256(MESSAGE.txt)": over.get("message_sha", sha(msg_text.encode())),
         "APK file": APK_NAME, "APK bytes": str(len(apk)),
         "Issued": notice.format_time(issued), "Expires": notice.format_time(issued + notice.VALIDITY),
@@ -117,6 +117,17 @@ def release_cases():
     add("wrong-apk-hash", "SHA256SUMS lists a different APK hash from MESSAGE.txt", sign_all(base_files(sums_apk_sha="f" * 64)), "apk-hash")
     add("wrong-cert", "MESSAGE.txt names a certificate other than the pinned one", sign_all(base_files(cert=fixtures.OTHER_CERT_SHA256)), "cert")
     add("commit-mismatch", "The notice and MESSAGE.txt name different commits", sign_all(base_files(msg_commit=OTHER_COMMIT)), "chain-mismatch")
+    hist = base_files(tag_prefix="V")
+    old_zip, new_zip = sums.source_zip_name(TAG).encode(), sums.source_zip_name("V" + VERSION).encode()
+    hist["SHA256SUMS"] = hist["SHA256SUMS"].replace(old_zip, new_zip)
+    m = hist["MESSAGE.txt"]
+    m = m.replace(b"Tag: " + TAG.encode(), b"Tag: V" + VERSION.encode())
+    m = m.replace(b"SHA256(SHA256SUMS): " + sha(base_files()["SHA256SUMS"]).encode(), b"SHA256(SHA256SUMS): " + sha(hist["SHA256SUMS"]).encode())
+    hist["MESSAGE.txt"] = m
+    hist["UPDATE-NOTICE.txt"] = hist["UPDATE-NOTICE.txt"].replace(
+        b"SHA256(MESSAGE.txt): " + sha(base_files()["MESSAGE.txt"]).encode(),
+        b"SHA256(MESSAGE.txt): " + sha(m).encode())
+    add("historical-uppercase-tag", "A release whose Tag uses the historical capital V, as V6.0.0 did; still accepted when verifying", sign_all(hist), "valid")
     add("wrong-repo", "The release names a different repository", sign_all(base_files(repo="github.com/example/sentinel-android")), "chain-mismatch")
     f = sign_all(base)
     f["UPDATE-NOTICE.txt"] = f["UPDATE-NOTICE.txt"].replace(b"\n", b"\r\n")
@@ -160,7 +171,7 @@ def signature_cases():
     pre_crlf = fixtures.sign_text(ALICE, DESKTOP_PREFIX[:-1] + "\r\n" + doc + "\n\nBIP47: " + code_a)
     add("desktop-prefix-crlf", "Desktop prefix ending in CRLF", pre_crlf, "line-endings")
     add("desktop-trailing-newline", "Desktop layout with a newline after the BIP47 line", fixtures.sign_text(ALICE, DESKTOP_PREFIX + doc + "\n\nBIP47: " + code_a + "\n"), "layout")
-    add("document-mismatch", "Valid signature over a different text", fixtures.sign_document(ALICE, doc.replace("Version: 6.1.0", "Version: 6.1.1").replace("Tag: V6.1.0", "Tag: V6.1.1")), "document-mismatch")
+    add("document-mismatch", "Valid signature over a different text", fixtures.sign_document(ALICE, doc.replace("Version: 6.1.0", "Version: 6.1.1").replace("Tag: v6.1.0", "Tag: v6.1.1")), "document-mismatch")
     sig = fixtures.sign_document(ALICE, doc).decode()
     tampered = sig.replace("Version: 6.1.0", "Version: 6.1.1")
     add("tampered-signed-text", "Signed text changed after signing, document changed to match", tampered.encode(), "bad-signature", document=doc.replace("Version: 6.1.0", "Version: 6.1.1"))

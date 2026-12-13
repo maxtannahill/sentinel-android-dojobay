@@ -51,7 +51,7 @@ def parse(data):
         raise ReleaseError(errors.DOCUMENT_FORMAT, "%s must start with %r" % (FILE_NAME, TITLE))
     v = common.parse_fields(lines[1:], KEYS, FILE_NAME)
     common.parse_version(v["Version"])
-    if v["Tag"] != common.tag_for(v["Version"]):
+    if not common.tag_matches_version(v["Tag"], v["Version"]):
         raise ReleaseError(errors.DOCUMENT_FORMAT, "%s: Tag %s doesn't match Version %s" % (FILE_NAME, v["Tag"], v["Version"]))
     common.require(common.COMMIT, v["Commit"], FILE_NAME + " Commit")
     for key in ("SHA256(SHA256SUMS)", "APK SHA256", "Signing cert SHA256"):

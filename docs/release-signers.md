@@ -21,6 +21,12 @@ Each signer signs two texts per release, byte for byte as published:
 
 Sign each file's exact contents in Ashigaru (PayNym → Sign message) and save the whole signed-message block as the signature file. Ashigaru Mobile and Ashigaru Desktop both append a blank line and `BIP47: <payment code>`; Ashigaru Desktop also adds a first line, `Ashigaru BIP47 signed message:`. Both layouts are accepted.
 
+## Release tags
+
+Release tags use a lowercase `v`: `v<major>.<minor>.<patch>`, so 6.1.0 is tagged `v6.1.0` (settled in #823). The `Tag` line in `MESSAGE.txt` and `UPDATE-NOTICE.txt` is the tag exactly as created, for example `Tag: v6.1.0`. Release candidates keep the `-dojobay.N` suffix, for example `v6.1.0-dojobay.1`; they're published as pre-releases and never appear in the stable notice.
+
+The in-app updater builds each download URL from the onion address compiled into the app plus the notice's tag, under `/releases/<tag>/`. It checks that the tag matches `v<major>.<minor>.<patch>` and that the file name matches a fixed pattern, so a mirror can't point the app at another host or path. `V6.0.0` keeps its capital `V` as published; a `Tag` with a capital `V` is only accepted when verifying older files, never written for a new release.
+
 ## How to verify
 
 - Ashigaru Desktop (Tools → Verifier) or Ashigaru Mobile (the PayNym message verifier), checking that the address is the one listed above.

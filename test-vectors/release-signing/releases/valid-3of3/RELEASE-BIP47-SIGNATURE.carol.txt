@@ -2,9 +2,9 @@
 Sentinel release attestation
 Repo: github.com/Sentinel-Watch-OSP/sentinel-android
 Version: 6.1.0
-Tag: V6.1.0
+Tag: v6.1.0
 Commit: ebf83921b7152303b77ec9e90aa97aa4bdb80cb6
-SHA256(SHA256SUMS): fcdad62c741e0195d6f767fdbb1650aa5bba6d570c0f41cf05842ab592d101d4
+SHA256(SHA256SUMS): 6d4a47de4551a93d7110a2ca2219bf60e3e5fb1fff857c6f562e5b1bf256ce9b
 APK SHA256: c87790d1d8a5542ef63dc40df482bbc19d796438fefe79077816e09555858b0e
 Signing cert SHA256: 13c1193afeecc49d3cd146865fc015bae73008013b6b04429528993c59d4bac2
 
@@ -13,5 +13,5 @@ BIP47: PM8TJd9UpDx88KN15LvhsN8jE4yyq19sTN1u1ZCA7wNYw3N4DQheEpkQDiFWxrhr4xUmepdFc
 Version: Bitcoin-qt (1.0)
 Address: 1BNBMvDGSZPuqbxrS4We6SENESBLQSsgCc
 
-IA5T9wp/iFM9zzrqeIFHtKDhejJYzzN3VVem/X6yljqCPepTreTPlCgEFVXgSo2khDgTQlbkcJvl82bjZtyGqGU=
+Hy4Yrpt5cx9nMeMjtDehlk1/dO5rNE236r8WPU2UJdm8IX5FiF7DGhV0o4vSRXtq/G5mvTVHzhelPTzNQOfXncI=
 -----END BITCOIN SIGNATURE-----

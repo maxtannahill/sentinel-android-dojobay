@@ -95,12 +95,12 @@ class Notice:
 
 
 def build(repo, channel, version, commit, message_sha256, apk_file, apk_bytes, issued,
-          security_fix, min_supported, signer_list, changelog):
+          security_fix, min_supported, signer_list, changelog, tag=None):
     fields = {
         "Repo": repo,
         "Channel": channel,
         "Version": version,
-        "Tag": common.tag_for(version),
+        "Tag": common.tag_for(version) if tag is None else tag,
         "Commit": commit,
         "SHA256(MESSAGE.txt)": message_sha256,
         "APK file": apk_file,
@@ -161,7 +161,7 @@ def parse(data):
     if v["Channel"] not in CHANNELS:
         raise ReleaseError(errors.DOCUMENT_FORMAT, "unknown channel %r" % v["Channel"])
     common.parse_version(v["Version"])
-    if v["Tag"] != common.tag_for(v["Version"]):
+    if not common.tag_matches_version(v["Tag"], v["Version"]):
         raise ReleaseError(errors.DOCUMENT_FORMAT, "%s: Tag doesn't match Version" % FILE_NAME)
     common.require(common.COMMIT, v["Commit"], "Commit")
     common.require(common.HEX64, v["SHA256(MESSAGE.txt)"], "SHA256(MESSAGE.txt)")

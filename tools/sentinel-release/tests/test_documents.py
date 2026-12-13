@@ -27,7 +27,7 @@ class MessageTest(unittest.TestCase):
             "Sentinel release attestation",
             "Repo: github.com/Sentinel-Watch-OSP/sentinel-android",
             "Version: 6.1.0",
-            "Tag: V6.1.0",
+            "Tag: v6.1.0",
             "Commit: " + COMMIT,
             "SHA256(SHA256SUMS): " + H,
             "APK SHA256: " + H,
@@ -40,7 +40,8 @@ class MessageTest(unittest.TestCase):
         bad_inputs = [
             good + "\n",
             good.replace("\n", "\r\n"),
-            good.replace("Tag: V6.1.0", "Tag: v6.1.0"),
+            good.replace("Tag: v6.1.0", "Tag: V6.1.1"),
+            good.replace("Tag: v6.1.0", "Tag: v6.1.0-dojobay.1"),
             good.replace("Version: 6.1.0", "Version: 6.01.0"),
             good + "\nExtra: field",
             good.replace("APK SHA256: ", "APK SHA256:  "),
@@ -118,12 +119,12 @@ class NoticeTest(unittest.TestCase):
 
 class SumsTest(unittest.TestCase):
     def test_render_and_parse(self):
-        text = sums.render({"Sentinel_V6.1.0.apk": H, "sentinel-android-V6.1.0-source.zip": "ef" * 32})
-        self.assertEqual(text, "%s  Sentinel_V6.1.0.apk\n%s  sentinel-android-V6.1.0-source.zip\n" % (H, "ef" * 32))
+        text = sums.render({"Sentinel_V6.1.0.apk": H, "sentinel-android-v6.1.0-source.zip": "ef" * 32})
+        self.assertEqual(text, "%s  Sentinel_V6.1.0.apk\n%s  sentinel-android-v6.1.0-source.zip\n" % (H, "ef" * 32))
         self.assertEqual(len(sums.parse(text.encode())), 2)
 
     def test_rejects(self):
-        z = "ef" * 32 + "  sentinel-android-V6.1.0-source.zip\n"
+        z = "ef" * 32 + "  sentinel-android-v6.1.0-source.zip\n"
         a = H + "  Sentinel_V6.1.0.apk\n"
         for bad, code in (
             (a, "sums-format"),
@@ -141,6 +142,49 @@ class SumsTest(unittest.TestCase):
         with self.assertRaises(ReleaseError) as cm:
             sums.parse(two_apks.encode())
         self.assertEqual(cm.exception.code, "extra-apk")
+
+
+class TagStyleTest(unittest.TestCase):
+    def test_lowercase_default(self):
+        self.assertEqual(common.TAG_PREFIX, "v")
+        self.assertEqual(common.tag_for("6.1.0"), "v6.1.0")
+        self.assertEqual(message.build(common.REPO, "6.1.0", COMMIT, H, H, H).tag, "v6.1.0")
+        self.assertEqual(make_notice().fields["Tag"], "v6.1.0")
+        self.assertEqual(common.parse_tag("v6.1.0"), ("6.1.0", False))
+
+    def test_historical_uppercase_accepted_when_verifying(self):
+        self.assertTrue(common.tag_matches_version("V6.1.0", "6.1.0"))
+        self.assertEqual(common.parse_tag("V6.0.0"), ("6.0.0", True))
+        good = message.build(common.REPO, "6.1.0", COMMIT, H, H, H).render()
+        self.assertEqual(message.parse(good.replace("Tag: v6.1.0", "Tag: V6.1.0").encode()).tag, "V6.1.0")
+        n = make_notice().render()
+        self.assertEqual(notice.parse(n.replace("Tag: v6.1.0", "Tag: V6.1.0").encode()).tag, "V6.1.0")
+        # A re-issued historical notice keeps its tag.
+        old = notice.parse(n.replace("Tag: v6.1.0", "Tag: V6.1.0").encode())
+        self.assertEqual(notice.reissue(old, datetime.datetime(2027, 6, 13, tzinfo=UTC)).tag, "V6.1.0")
+        self.assertEqual(len(sums.parse(sums.render({"Sentinel_V6.1.0.apk": H, "sentinel-android-V6.1.0-source.zip": H}).encode())), 2)
+
+    def test_notice_copies_the_message_tag(self):
+        n = make_notice(tag="V6.1.0")
+        self.assertEqual(n.fields["Tag"], "V6.1.0")
+        notice.parse(n.render().encode())
+        with self.assertRaises(ReleaseError):
+            make_notice(tag="v6.1.0-dojobay.1")
+
+    def test_tag_must_match_version(self):
+        for tag in ("V6.1.1", "v6.1.1", "6.1.0", "vv6.1.0", "V6.1.0 ", "v６.1.0"):
+            self.assertFalse(common.tag_matches_version(tag, "6.1.0"), tag)
+
+    def test_release_candidate_tags_rejected(self):
+        # Release candidates keep the -dojobay.N suffix with a lowercase v
+        # (v6.1.0-dojobay.1) but are pre-releases, never in a stable notice.
+        for tag in ("v6.1.0-dojobay.1", "V6.1.0-dojobay.1", "v6.1.0-dojobay.0"):
+            with self.assertRaises(ReleaseError):
+                common.parse_tag(tag)
+            self.assertFalse(common.tag_matches_version(tag, "6.1.0"))
+        n = make_notice().render()
+        with self.assertRaises(ReleaseError):
+            notice.parse(n.replace("Tag: v6.1.0", "Tag: v6.1.0-dojobay.1").encode())
 
 
 if __name__ == "__main__":

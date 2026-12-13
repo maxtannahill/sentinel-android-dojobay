@@ -131,7 +131,7 @@ def build_apk(package="com.samourai.sentinel", version_code=60100000, cert=TEST_
     return data[:cd_offset] + block + data[cd_offset:eocd] + new_eocd
 
 
-def build_source_zip(tag="V6.1.0", files=None):
+def build_source_zip(tag="v6.1.0", files=None):
     files = files or {"README.md": b"Sentinel (test source)\n"}
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:

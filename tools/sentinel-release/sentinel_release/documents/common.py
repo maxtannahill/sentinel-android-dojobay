@@ -9,7 +9,9 @@ from ..signedmsg import ARMOR_LINES, decode_text
 HEX64 = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 VERSION = re.compile(r"(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)")
-TAG_PREFIX = "V"  # Tags are written with a capital V, as V6.0.0 was.
+TAG_PREFIX = "v"  # Release tags use a lowercase v (settled in #823), for example v6.1.0.
+HISTORICAL_TAG_PREFIX = "V"  # Accepted when verifying, for tags written with a capital V, as V6.0.0 was.
+RC_SUFFIX = "-dojobay."  # Release candidates: v<major>.<minor>.<patch>-dojobay.N
 APK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.apk")
 TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 REPO = "github.com/Sentinel-Watch-OSP/sentinel-android"
@@ -34,6 +36,32 @@ def version_code(version):
 def tag_for(version):
     parse_version(version)
     return TAG_PREFIX + version
+
+
+def parse_tag(tag):
+    """Check a release tag: v<major>.<minor>.<patch>, or the same with the
+    historical capital V. Returns (version, historical).
+
+    Release candidates (v<major>.<minor>.<patch>-dojobay.N) are published as
+    pre-releases and never appear in a stable notice, so they're rejected.
+    """
+    for prefix, historical in ((TAG_PREFIX, False), (HISTORICAL_TAG_PREFIX, True)):
+        if tag.startswith(prefix):
+            version = tag[len(prefix):]
+            try:
+                parse_version(version)
+            except ReleaseError:
+                break
+            return version, historical
+    raise ReleaseError(errors.DOCUMENT_FORMAT, "tag %r must be v<major>.<minor>.<patch>" % tag)
+
+
+def tag_matches_version(tag, version):
+    """True if tag is the version with a lowercase v, or the historical capital V."""
+    try:
+        return parse_tag(tag)[0] == version
+    except ReleaseError:
+        return False
 
 
 def check_text(data, what, cap):

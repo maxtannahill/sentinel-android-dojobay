@@ -17,9 +17,9 @@ from fixtures import ALICE, BOB, CAROL
 from sentinel_release import cli, remote
 from sentinel_release.errors import ReleaseError
 
-TAG = "V6.1.0"
+TAG = "v6.1.0"
 APK = "Sentinel_V6.1.0.apk"
-ZIP = "sentinel-android-V6.1.0-source.zip"
+ZIP = "sentinel-android-v6.1.0-source.zip"
 ONION = "http://" + "a" * 56 + ".onion"
 
 
@@ -105,7 +105,7 @@ class EndToEndTest(unittest.TestCase):
     def test_prepare_before_signing_then_verify(self):
         code, out = self.verify("--prepare", "--git-dir", self.repo)
         self.assertEqual(code, 0, out)
-        self.assertIn("source zip == tree at V6.1.0", out)
+        self.assertIn("source zip == tree at v6.1.0", out)
         self.assertFails("threshold")
         self.sign()
         code, out = self.verify()
@@ -124,6 +124,16 @@ class EndToEndTest(unittest.TestCase):
         code, out = run("verify", self.rel, "--signers", self.signers_path, "--json", "--no-apksigner",
                         "--now", "2027-02-01T00:00:00Z")
         self.assertEqual(json.loads(out)["error"]["code"], "cert")
+
+    def test_lowercase_tag_written_and_uppercase_or_rc_refused(self):
+        self.assertIn(b"\nTag: v6.1.0\n", self.read("MESSAGE.txt"))
+        self.assertIn(b"\nTag: v6.1.0\n", self.read("UPDATE-NOTICE.txt"))
+        for tag in ("V6.1.0", "v6.1.0-dojobay.1", "V6.1.0-dojobay.1", "6.1.0"):
+            code, out = run("message", "--apk", self.p(APK), "--sums", self.p("SHA256SUMS"), "--tag", tag,
+                            "--commit", self.commit, "-o", self.p("M-bad"), "--force")
+            self.assertEqual(code, 1, (tag, out))
+            self.assertIn("document-format", out, tag)
+        self.assertFalse(os.path.exists(self.p("M-bad")))
 
     def test_reissue(self):
         code, out = run("notice", "--reissue", self.p("UPDATE-NOTICE.txt"), "--issued", "2027-06-13T12:00:00Z",

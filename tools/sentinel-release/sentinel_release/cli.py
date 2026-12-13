@@ -39,9 +39,11 @@ def cmd_message(args):
     apk_name = os.path.basename(args.apk)
     if entries.get(apk_name) != sums.sha256_file(args.apk):
         raise ReleaseError(errors.APK_HASH, "%s doesn't match its SHA256SUMS entry" % apk_name)
-    version = args.tag[1:] if args.tag.startswith(common.TAG_PREFIX) else None
-    if version is None or common.tag_for(version) != args.tag:
-        raise ReleaseError(errors.DOCUMENT_FORMAT, "tag must be V<major>.<minor>.<patch>")
+    if common.RC_SUFFIX in args.tag:
+        raise ReleaseError(errors.DOCUMENT_FORMAT, "release candidates (%sN) are pre-releases and aren't signed for the stable channel" % common.RC_SUFFIX)
+    if args.tag.startswith(common.HISTORICAL_TAG_PREFIX):
+        raise ReleaseError(errors.DOCUMENT_FORMAT, "new releases use a lowercase v; tag must be v<major>.<minor>.<patch>")
+    version, _ = common.parse_tag(args.tag)
     if sums.zip_entry(entries) != sums.source_zip_name(args.tag):
         raise ReleaseError(errors.CHAIN_MISMATCH, "SHA256SUMS source zip doesn't match the tag")
     info = apk.read_apk(args.apk)
@@ -72,6 +74,7 @@ def cmd_notice(args):
         new = notice.build(
             msg.repo, args.channel, msg.version, msg.commit, verify.sha256(msg_data), apk_name,
             os.path.getsize(apk_path), issued, args.security_fix, args.min_supported, args.signer_list, changelog,
+            tag=msg.tag,
         )
     _write(args.output, new.render(), args.force)
     print("Issued %s, Expires %s" % (new.fields["Issued"], new.fields["Expires"]))
@@ -156,7 +159,7 @@ def build_parser():
     m = sub.add_parser("message", help="write MESSAGE.txt (spec 7.1)")
     m.add_argument("--apk", required=True)
     m.add_argument("--sums", default="SHA256SUMS")
-    m.add_argument("--tag", required=True, help="for example V6.1.0")
+    m.add_argument("--tag", required=True, help="for example v6.1.0")
     m.add_argument("--commit", required=True, help="full commit hash the tag points at")
     m.add_argument("--repo", default=pins.REPO)
     m.add_argument("--package", default=pins.PACKAGE)
