@@ -176,6 +176,8 @@ stays as it is.
   isn't part of this check.
 - **The release notes say which checks were done.** The update notice has no
   `reproduced` field.
-- **CI attestation isn't wired up yet.** The release workflow change is a
-  separate PR. Until it lands, there's no attested artifact to compare with,
-  and the rebuild is the only check.
+- **The CI attestation needs GitHub.** The tag workflow attests the unsigned
+  APK and the source zip it builds in this container (see
+  [releasing.md](releasing.md)). Checking that attestation needs a GitHub
+  account and contacts GitHub and Sigstore, and it trusts GitHub's runners.
+  The rebuild stays the stronger check.

@@ -174,15 +174,22 @@ Encode the keystore with `base64 < release.keystore | tr -d '\n'`. The workflow
 decodes it to a temp file and points Gradle at it with `CI_RELEASE_KEYSTORE`.
 Debug artifacts still use `ANDROID_DEBUG_KEYSTORE_BASE64`.
 
+This key signs the staging (Sentinel Beta) build only. It must never be the
+production key: Gradle attaches it to the staging flavor alone, and CI checks
+that the production release APK it builds stays unsigned. The production APK is
+signed offline; see [docs/releasing.md](docs/releasing.md).
+
 A local release build does not need those secrets. With `CI_RELEASE_KEYSTORE`,
 `ANDROID_RELEASE_STORE_PASSWORD`, `ANDROID_RELEASE_KEY_ALIAS`, and
 `ANDROID_RELEASE_KEY_PASSWORD` unset, Gradle writes an unsigned APK.
 
 ## For testers
 
-Install the APK from the
+Install the APK from a pre-release on the
 [Releases](https://github.com/tetragrammalol/sentinel-android-dojobay/releases)
-page. That file is the signed staging release build.
+page. Release candidate tags (`v<major>.<minor>.<patch>-dojobay.N`) publish the
+signed staging release build there. Stable tags don't: their release holds only
+the offline-signed production APK.
 
 Build the same variant locally:
 
