@@ -1,5 +1,6 @@
 package com.samourai.sentinel
 
+import com.samourai.sentinel.update.UpdaterWiring
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -67,6 +68,8 @@ class SentinelApplication : Application() {
         repairLauncherEntries()
         setUpTor()
         registerTorForegroundObserver()
+        // In-app updater: production installs with the production cert only.
+        UpdaterWiring.install(this, prefsUtil) { hiddenStartup.torDeferred }
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
 
 
