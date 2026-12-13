@@ -166,9 +166,11 @@ android {
         multiDexEnabled = true
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
-    // Release signing. Absent locally: assemble*Release stays unsigned.
-    // CI tag builds set these after decoding ANDROID_RELEASE_KEYSTORE_BASE64
-    // (see build-staging-apk.yml and the README). No keystore is committed.
+    // Release signing for the staging (Beta) flavor only. Absent locally:
+    // assemble*Release stays unsigned. CI tag builds set these after decoding
+    // ANDROID_RELEASE_KEYSTORE_BASE64 (see build-staging-apk.yml and the
+    // README). No keystore is committed, and the production flavor never
+    // uses this key.
     def releaseStore = providers.environmentVariable("CI_RELEASE_KEYSTORE").getOrNull()
     def releaseStorePass = providers.environmentVariable("ANDROID_RELEASE_STORE_PASSWORD").getOrNull()
     def releaseAlias = providers.environmentVariable("ANDROID_RELEASE_KEY_ALIAS").getOrNull()
@@ -214,9 +216,9 @@ android {
             debuggable false
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
-            if (hasReleaseKey) {
-                signingConfig signingConfigs.ciRelease
-            }
+            // No signingConfig here: ciRelease is attached to the staging
+            // flavor only, so a production release build is always unsigned
+            // (see the staging flavor below and docs/releasing.md).
         }
     }
     packagingOptions {
@@ -242,6 +244,14 @@ android {
             // install on the same device (separate applicationId above).
             resValue "string", "app_name", "Sentinel Beta"
             resValue "string", "version_name", stagingVersionName
+            // The CI release key signs Sentinel Beta only. A build type's
+            // signingConfig wins over a flavor's, so debug builds keep the
+            // debug key, and stagingRelease is the one variant this reaches.
+            // The production APK is never signed in CI: it's signed offline
+            // with the production key (docs/releasing.md).
+            if (hasReleaseKey) {
+                signingConfig signingConfigs.ciRelease
+            }
         }
     }
     compileOptions {
