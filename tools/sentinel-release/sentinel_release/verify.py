@@ -175,14 +175,21 @@ def verify_assets(release_dir, note, msg, entries, package=pins.PACKAGE, report=
     if info.cert_sha256 != msg.cert_sha256:
         raise ReleaseError(errors.CERT, "APK is signed by %s, MESSAGE.txt names %s" % (info.cert_sha256, msg.cert_sha256))
     if info.v2_cert_sha256 and info.v2_cert_sha256 != info.cert_sha256:
-        report.warnings.append("APK v2 and v3 signers differ (key rotation); MESSAGE.txt names the v3 signer")
+        raise ReleaseError(errors.ROTATION_UNSUPPORTED,
+                           "rotation unsupported: the APK's v2 signer %s differs from its v3 signer %s"
+                           % (info.v2_cert_sha256, info.cert_sha256))
     if use_apksigner:
         cert = _apksigner_cert(apk_path)
         if cert is None:
-            report.warnings.append("apksigner not on PATH: the APK's signatures weren't checked cryptographically")
-        elif cert != info.cert_sha256:
+            raise ReleaseError(errors.APKSIGNER_MISSING,
+                               "apksigner isn't on PATH, so the APK's signatures can't be checked; "
+                               "install Android build-tools, or use --metadata-only for a check that doesn't verify them")
+        if cert != info.cert_sha256:
             raise ReleaseError(errors.CERT, "apksigner reports a different signer certificate")
-    report.checks.append("APK bytes, package, versionCode, cert")
+        report.checks.append("APK bytes, package, versionCode, cert, apksigner verify")
+    else:
+        report.checks.append("APK bytes, package, versionCode, cert (metadata only)")
+        report.warnings.append("metadata only: the APK's signatures were not checked with apksigner")
     zip_name = sums.zip_entry(entries)
     zip_path = os.path.join(release_dir, zip_name)
     if not os.path.exists(zip_path):

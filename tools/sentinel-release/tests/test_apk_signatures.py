@@ -1,0 +1,212 @@
+"""APK signature checks: apksigner is required for full verification,
+rotation (v2 and v3 signers differ) is refused, and a bad APK signature fails.
+
+The signed APKs are built at test time with throwaway keys made by keytool,
+and signed with apksigner. The tests are skipped when keytool or apksigner
+isn't available; CI installs both and fails if any test is skipped."""
+
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+import zipfile
+
+import fixtures
+from fixtures import ALICE, BOB
+from sentinel_release import apk
+from test_cli import APK, TAG, ZIP, git, run
+
+APKSIGNER = shutil.which("apksigner") or next(
+    (p for p in (os.path.join(os.environ.get("ANDROID_HOME", "/nonexistent"), "build-tools", v, "apksigner")
+                 for v in ("35.0.0", "34.0.0")) if os.path.exists(p)), None)
+KEYTOOL = shutil.which("keytool")
+HAVE_TOOLS = bool(APKSIGNER and KEYTOOL)
+PASSWORD = "throwaway"
+
+
+def keystore(directory, name):
+    path = os.path.join(directory, name + ".p12")
+    subprocess.run([KEYTOOL, "-genkeypair", "-keystore", path, "-storetype", "PKCS12", "-storepass", PASSWORD,
+                    "-alias", "t", "-keyalg", "RSA", "-keysize", "2048", "-validity", "3650",
+                    "-dname", "CN=Throwaway " + name], check=True, capture_output=True)
+    return path
+
+
+def unsigned_apk():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
+        z.writestr("AndroidManifest.xml", fixtures.build_manifest("com.samourai.sentinel", 60100000))
+        z.writestr("classes.dex", b"dex\n035\0")
+    return buf.getvalue()
+
+
+def sign(src, dst, ks, *extra):
+    subprocess.run([APKSIGNER, "sign", "--ks", ks, "--ks-pass", "pass:" + PASSWORD, *extra, "--out", dst, src],
+                   check=True, capture_output=True)
+    if os.path.exists(dst + ".idsig"):
+        os.remove(dst + ".idsig")
+
+
+def path_without_apksigner():
+    keep = []
+    for d in os.environ.get("PATH", "").split(os.pathsep):
+        if d and not os.path.exists(os.path.join(d, "apksigner")):
+            keep.append(d)
+    return os.pathsep.join(keep)
+
+
+@unittest.skipUnless(HAVE_TOOLS, "needs keytool and apksigner to build signed test APKs")
+class ApkSignatureTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.keys = tempfile.mkdtemp()
+        cls.ks1 = keystore(cls.keys, "one")
+        cls.ks2 = keystore(cls.keys, "two")
+        raw = os.path.join(cls.keys, "unsigned.apk")
+        with open(raw, "wb") as f:
+            f.write(unsigned_apk())
+        cls.signed = os.path.join(cls.keys, "signed.apk")
+        # v1 too, so apksigner verify passes whatever minSdk the manifest implies.
+        sign(raw, cls.signed, cls.ks1, "--v1-signing-enabled", "true")
+        lineage = os.path.join(cls.keys, "lineage.bin")
+        subprocess.run([APKSIGNER, "rotate", "--out", lineage,
+                        "--old-signer", "--ks", cls.ks1, "--ks-pass", "pass:" + PASSWORD,
+                        "--new-signer", "--ks", cls.ks2, "--ks-pass", "pass:" + PASSWORD],
+                       check=True, capture_output=True)
+        cls.rotated = os.path.join(cls.keys, "rotated.apk")
+        sign(raw, cls.rotated, cls.ks1, "--next-signer", "--ks", cls.ks2, "--ks-pass", "pass:" + PASSWORD,
+             "--lineage", lineage, "--rotation-min-sdk-version", "28", "--v1-signing-enabled", "false")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.keys)
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.repo = os.path.join(self.tmp, "repo")
+        os.makedirs(self.repo)
+        with open(os.path.join(self.repo, "README.md"), "w") as f:
+            f.write("Sentinel test source\n")
+        git(self.tmp, "init", "-q", "repo")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-q", "-m", "release")
+        git(self.repo, "tag", TAG)
+        self.commit = git(self.repo, "rev-parse", "HEAD")
+        self.rel = os.path.join(self.tmp, "release")
+        os.makedirs(self.rel)
+        git(self.repo, "archive", "--format=zip", "--prefix=sentinel-android-%s/" % TAG, "-o", self.p(ZIP), TAG)
+        self.signers_path = os.path.join(self.tmp, "signers.json")
+        with open(self.signers_path, "w") as f:
+            json.dump(fixtures.signer_list_json(), f)
+        self.changelog = os.path.join(self.tmp, "changelog.txt")
+        with open(self.changelog, "w") as f:
+            f.write("- In-app updates\n")
+
+    def p(self, name):
+        return os.path.join(self.rel, name)
+
+    def build_release(self, apk_path):
+        shutil.copy(apk_path, self.p(APK))
+        cert = apk.read_apk(self.p(APK)).cert_sha256
+        self.assertEqual(run("sums", "--apk", self.p(APK), "--source-zip", self.p(ZIP), "-o", self.p("SHA256SUMS"))[0], 0)
+        code, out = run("message", "--apk", self.p(APK), "--sums", self.p("SHA256SUMS"), "--tag", TAG,
+                        "--commit", self.commit, "-o", self.p("MESSAGE.txt"))
+        self.assertEqual(code, 0, out)
+        code, out = run("notice", "--message", self.p("MESSAGE.txt"), "--sums", self.p("SHA256SUMS"),
+                        "--changelog", self.changelog, "--issued", "2027-01-15T12:00:00Z", "-o", self.p("UPDATE-NOTICE.txt"))
+        self.assertEqual(code, 0, out)
+        for s in (ALICE, BOB):
+            for prefix, doc in (("UPDATE-NOTICE-BIP47-SIGNATURE", "UPDATE-NOTICE.txt"), ("RELEASE-BIP47-SIGNATURE", "MESSAGE.txt")):
+                with open(self.p(doc), "rb") as f:
+                    text = f.read().decode()
+                with open(self.p("%s.%s.txt" % (prefix, s.id)), "wb") as f:
+                    f.write(fixtures.sign_document(s, text))
+        return cert
+
+    def verify(self, *extra):
+        with open(self.p(APK), "rb") as f:
+            pass
+        cert = apk.read_apk(self.p(APK)).cert_sha256
+        return run("verify", self.rel, "--signers", self.signers_path, "--cert", cert,
+                   "--now", "2027-02-01T00:00:00Z", *extra)
+
+    def with_path(self, value):
+        old = os.environ.get("PATH", "")
+        os.environ["PATH"] = value
+        self.addCleanup(os.environ.__setitem__, "PATH", old)
+
+    def assertNotSuccess(self, code, out):
+        self.assertNotEqual(code, 0, out)
+        lines = [l.strip() for l in out.splitlines()]
+        self.assertNotIn("OK", lines, out)
+        self.assertFalse(any(l.startswith("METADATA ONLY") for l in lines), out)
+
+    def test_full_verification_passes_with_apksigner(self):
+        self.build_release(self.signed)
+        code, out = self.verify()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out.splitlines()[-1], "OK")
+        self.assertIn("apksigner verify", out)
+
+    def test_missing_apksigner_fails_closed(self):
+        self.build_release(self.signed)
+        self.with_path(path_without_apksigner())
+        self.assertIsNone(shutil.which("apksigner"))
+        for extra in ((), ("--json",), ("--prepare", "--git-dir", self.repo)):
+            code, out = self.verify(*extra)
+            self.assertNotSuccess(code, out)
+            self.assertIn("apksigner-missing", out)
+            if "--json" in extra:
+                data = json.loads(out)
+                self.assertFalse(data["ok"])
+                self.assertFalse(data["fullVerification"])
+
+    def test_missing_apksigner_metadata_only_is_not_reported_as_ok(self):
+        self.build_release(self.signed)
+        self.with_path(path_without_apksigner())
+        code, out = self.verify("--metadata-only")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("OK", [l.strip() for l in out.splitlines()])
+        self.assertIn("METADATA ONLY", out)
+        code, out = self.verify("--metadata-only", "--json")
+        data = json.loads(out)
+        self.assertTrue(data["metadataOnly"])
+        self.assertFalse(data["fullVerification"])
+
+    def test_invalid_apk_signature_fails(self):
+        bad = os.path.join(self.tmp, "tampered.apk")
+        with open(self.signed, "rb") as f:
+            data = bytearray(f.read())
+        i = data.find(b"dex\n035\0")
+        self.assertGreater(i, 0)
+        data[i + 8] ^= 0x01
+        with open(bad, "wb") as f:
+            f.write(bytes(data))
+        # The signed files, SHA256SUMS and the hashes all match the tampered
+        # APK, so only the cryptographic signature check can catch it.
+        self.build_release(bad)
+        code, out = self.verify("--metadata-only")
+        self.assertEqual(code, 0, out)
+        code, out = self.verify()
+        self.assertNotSuccess(code, out)
+        self.assertIn("FAILED apk-format: apksigner verify failed", out)
+
+    def test_v2_v3_signer_difference_is_rotation_unsupported(self):
+        info = apk.read_apk(self.rotated)
+        self.assertNotEqual(info.v2_cert_sha256, info.cert_sha256)
+        self.build_release(self.rotated)
+        for extra in ((), ("--json",), ("--metadata-only",)):
+            code, out = self.verify(*extra)
+            self.assertNotSuccess(code, out)
+            self.assertIn("rotation-unsupported", out)
+            self.assertIn("rotation unsupported", out)
+            self.assertNotIn("warning:", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

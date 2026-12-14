@@ -80,9 +80,15 @@ def cmd_notice(args):
     print("Issued %s, Expires %s" % (new.fields["Issued"], new.fields["Expires"]))
 
 
-def _print_report(report, as_json, ok, error=None):
+METADATA_ONLY_OK = "METADATA ONLY: not full verification (the APK's signatures were not checked with apksigner)"
+
+
+def _print_report(report, as_json, ok, error=None, metadata_only=False):
     if as_json:
-        print(json.dumps(report.as_dict(ok, error), indent=2, sort_keys=True))
+        data = report.as_dict(ok, error)
+        data["metadataOnly"] = bool(metadata_only)
+        data["fullVerification"] = bool(ok and not metadata_only)
+        print(json.dumps(data, indent=2, sort_keys=True))
         return
     for doc, results in report.signatures.items():
         print("%s signatures:" % doc)
@@ -97,7 +103,10 @@ def _print_report(report, as_json, ok, error=None):
         print("check: %s" % c)
     for w in report.warnings:
         print("warning: %s" % w)
-    print("OK" if ok else "FAILED %s" % error)
+    if ok and metadata_only:
+        print(METADATA_ONLY_OK)
+    else:
+        print("OK" if ok else "FAILED %s" % error)
 
 
 def cmd_verify(args):
@@ -114,7 +123,7 @@ def cmd_verify(args):
         )
         if not args.signed_only:
             verify.verify_assets(args.release_dir, note, msg, entries, package=args.package, report=report,
-                                 use_apksigner=not args.no_apksigner)
+                                 use_apksigner=not args.metadata_only)
         if args.prepare:
             if not args.git_dir:
                 raise ReleaseError(errors.TAG_COMMIT, "--prepare needs --git-dir")
@@ -132,9 +141,9 @@ def cmd_verify(args):
             for path, status in remote.compare(args.remote, remote.parse_socks(args.tor_socks), local, msg.tag, notice_files, caps):
                 report.checks.append("remote %s: %s" % (path, status))
     except ReleaseError as exc:
-        _print_report(report, args.json, False, exc)
+        _print_report(report, args.json, False, exc, args.metadata_only)
         return 1
-    _print_report(report, args.json, True)
+    _print_report(report, args.json, True, metadata_only=args.metadata_only and not args.signed_only)
     return 0
 
 
@@ -198,7 +207,8 @@ def build_parser():
     v.add_argument("--channel", default=pins.CHANNEL)
     v.add_argument("--package", default=pins.PACKAGE)
     v.add_argument("--cert", default=pins.APK_CERT_SHA256, help="expected APK signing cert SHA-256")
-    v.add_argument("--no-apksigner", action="store_true")
+    v.add_argument("--metadata-only", action="store_true",
+                   help="skip apksigner: check the APK's metadata only. Never reported as OK; not full verification")
     v.add_argument("--json", action="store_true")
     v.set_defaults(func=cmd_verify)
 

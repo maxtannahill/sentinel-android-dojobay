@@ -22,8 +22,11 @@ tools/sentinel-release/sentinel-release notice --reissue UPDATE-NOTICE.txt -o UP
 # 4. Before signing: everything except the signature threshold, plus the source zip against the tag
 tools/sentinel-release/sentinel-release verify <release dir> --prepare --git-dir .
 
-# After signing: the app's rules, in the app's order
+# After signing: the app's rules, in the app's order. Needs apksigner on PATH
 tools/sentinel-release/sentinel-release verify <release dir> [--json]
+
+# Metadata only: skips apksigner, and never prints OK
+tools/sentinel-release/sentinel-release verify <release dir> --metadata-only
 
 # After the mirror picks it up: compare the onion's bytes with the local signed files, over Tor
 tools/sentinel-release/sentinel-release verify <release dir> --remote http://<v3 onion>.onion [--tor-socks 127.0.0.1:9050]
@@ -57,7 +60,7 @@ In this order, stopping at the first failure:
 5. The notice and `MESSAGE.txt` agree on repo, version, tag and commit.
 6. `SHA256SUMS` matches `SHA256(SHA256SUMS)`, lists exactly one APK (the one the notice names) and the source zip, and the APK hash equals `APK SHA256`.
 7. `Signing cert SHA256` is the pinned production certificate (`--cert` to override).
-8. Unless `--signed-only`: exactly one APK in the directory, its size and hash, package, versionCode (`major × 10000000 + minor × 100000 + patch × 1000`) and signing certificate, and the source zip hash. If `apksigner` is on `PATH`, it also checks the APK's signatures; otherwise it warns.
+8. Unless `--signed-only`: exactly one APK in the directory, its size and hash, package, versionCode (`major × 10000000 + minor × 100000 + patch × 1000`) and signing certificate, and the source zip hash. If `apksigner` is on `PATH`, it also checks the APK's signatures; otherwise it fails with `apksigner-missing`. `--metadata-only` skips this check; its success line is `METADATA ONLY: not full verification ...`, never `OK`, and `--json` reports `metadataOnly: true` and `fullVerification: false`.
 9. With `--prepare`: the signature threshold is skipped, the tag resolves to `Commit`, and the source zip holds exactly the tree at that commit (paths, contents, executable bits).
 
 The output lists each signature file with its signer, the layout it used (`mobile` or `desktop`), the header byte and the address, or why it was rejected. `--json` gives the same as JSON.
@@ -84,7 +87,7 @@ The signed text must be one of exactly two layouts, with the released file byte 
 | `mobile` | `<text>`, a blank line, `BIP47: <code>` | Ashigaru Mobile |
 | `desktop` | `Ashigaru BIP47 signed message:`, `<text>`, a blank line, `BIP47: <code>` | Ashigaru Desktop |
 
-The list is deliberately kept in one place, `sentinel_release/layouts.py`, together with the shared vectors, so it's easy to change while the format is still being confirmed. Anything else is rejected with a distinct reason: another or altered first line, the code on its own line after `BIP47:`, a missing or extra blank line, or a trailing newline (`layout`); a carriage return anywhere (`line-endings`); a valid layout around a different text (`document-mismatch`); and a signature that doesn't recover to the address (`bad-signature`).
+The list is deliberately kept in one place, `sentinel_release/layouts.py`, together with the shared vectors, and the two layouts are frozen per ADR 0002 (#823). Anything else is rejected with a distinct reason: another or altered first line, the code on its own line after `BIP47:`, a missing or extra blank line, or a trailing newline (`layout`); a carriage return anywhere (`line-endings`); a valid layout around a different text (`document-mismatch`); and a signature that doesn't recover to the address (`bad-signature`).
 
 The code on the `BIP47:` line must be on the pinned list, the `Address` line must be that code's pinned **mainnet** notification address, the signature must be exactly 65 bytes with a compressed-key header (31 to 34), and the recovered key's address must equal the pinned address. Each code counts once, and a file named for one signer that carries another signer's code is rejected.
 
@@ -104,4 +107,4 @@ The tests run every shared vector in `test-vectors/release-signing/` (see its RE
 
 - `signedmsg.py` is the signing and verification core and knows nothing about which documents are signed. `documents/message.py` and `documents/notice.py` only define fields, and `verify.SIGNED_DOCUMENTS` is the one place that says which texts need the threshold. Moving the notice's fields into `MESSAGE.txt`, or dropping the notice, stays a local change.
 - secp256k1, Base58 and BIP32/BIP47 derivation are small pure-Python implementations in this directory. They only handle public data during verification. The signing function exists to make throwaway test vectors and isn't exposed on the command line.
-- The tool reads the APK's signing certificate from its v3 (or v2) signing block. If v2 and v3 name different signers (a key rotation), it warns; `MESSAGE.txt` names the v3 signer.
+- The tool reads the APK's signing certificate from its v3 (or v2) signing block. If v2 and v3 name different signers (a key rotation), verification fails with `rotation-unsupported`, in full and metadata-only mode alike; `MESSAGE.txt` names the v3 signer.

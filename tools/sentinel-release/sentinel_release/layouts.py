@@ -9,8 +9,9 @@ line, then one "BIP47: <payment code>" line. LF only, and no trailing newline.
     desktop: Ashigaru BIP47 signed message:\n<text>\n\nBIP47: <code>
 
 The list reflects what Ashigaru Mobile and Ashigaru Desktop produce today.
-It is still the working design, so any change (adding, removing or renaming
-a layout) belongs here and in the shared test vectors, and nowhere else.
+The two layouts are frozen per ADR 0002 (#823). Any change (adding, removing
+or renaming a layout) belongs here and in the shared test vectors, and
+nowhere else.
 """
 
 # (name, prefix) pairs. The order matters only for matching: the empty

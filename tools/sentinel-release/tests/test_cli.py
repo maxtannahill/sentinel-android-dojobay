@@ -89,7 +89,7 @@ class EndToEndTest(unittest.TestCase):
 
     def verify(self, *extra):
         return run("verify", self.rel, "--signers", self.signers_path, "--cert", fixtures.TEST_CERT_SHA256,
-                   "--now", "2027-02-01T00:00:00Z", "--no-apksigner", *extra)
+                   "--now", "2027-02-01T00:00:00Z", "--metadata-only", *extra)
 
     def assertFails(self, code_name, *extra):
         code, out = self.verify(*extra)
@@ -121,7 +121,7 @@ class EndToEndTest(unittest.TestCase):
         for doc in ("notice", "message"):
             got = {r["signer"]: r.get("layout") for r in report["signatures"][doc] if r["status"] == "valid"}
             self.assertEqual(got, {"alice": "mobile", "carol": "desktop"})
-        code, out = run("verify", self.rel, "--signers", self.signers_path, "--json", "--no-apksigner",
+        code, out = run("verify", self.rel, "--signers", self.signers_path, "--json", "--metadata-only",
                         "--now", "2027-02-01T00:00:00Z")
         self.assertEqual(json.loads(out)["error"]["code"], "cert")
 
