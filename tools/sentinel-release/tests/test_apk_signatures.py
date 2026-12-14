@@ -20,9 +20,8 @@ from fixtures import ALICE, BOB
 from sentinel_release import apk
 from test_cli import APK, TAG, ZIP, git, run
 
-APKSIGNER = shutil.which("apksigner") or next(
-    (p for p in (os.path.join(os.environ.get("ANDROID_HOME", "/nonexistent"), "build-tools", v, "apksigner")
-                 for v in ("35.0.0", "34.0.0")) if os.path.exists(p)), None)
+# The tool looks for apksigner on PATH only, so these tests need it there too.
+APKSIGNER = shutil.which("apksigner")
 KEYTOOL = shutil.which("keytool")
 HAVE_TOOLS = bool(APKSIGNER and KEYTOOL)
 PASSWORD = "throwaway"
