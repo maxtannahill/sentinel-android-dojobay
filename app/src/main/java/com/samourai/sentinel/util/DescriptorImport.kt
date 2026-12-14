@@ -838,6 +838,8 @@ internal object DescriptorImportParser {
         else -> 44
     }
 
+    internal fun isPublicKeyPoint(bytes: ByteArray): Boolean = isPublicKey(bytes)
+
     private fun isPublicKey(bytes: ByteArray): Boolean = try {
         ECKey.fromPublicOnly(bytes)
         true

@@ -50,4 +50,5 @@
     <string name="descriptor_confirm_footer_many">Check the address against your wallet. Nothing is sent to your Dojo until you tap Import.</string>
     <string name="descriptor_import_failed">Import failed</string>
     <string name="descriptor_imported_keys">Imported %1$d keys</string>
+    <string name="ur_account_unsupported_network">This account is not on Bitcoin mainnet or testnet, so nothing in it was imported.</string>
 </resources>

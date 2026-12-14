@@ -52,8 +52,10 @@ import com.samourai.wallet.util.PrivKeyReader
 import com.samourai.wallet.util.XPUB
 import com.sparrowwallet.hummingbird.URDecoder
 import com.sparrowwallet.hummingbird.registry.CryptoAccount
+import com.sparrowwallet.hummingbird.registry.CryptoCoinInfo
 import com.sparrowwallet.hummingbird.registry.CryptoKeypath
 import com.sparrowwallet.hummingbird.registry.CryptoOutput
+import com.sparrowwallet.hummingbird.registry.ScriptExpression
 import com.sparrowwallet.hummingbird.registry.pathcomponent.IndexPathComponent
 import com.sparrowwallet.hummingbird.registry.RegistryType
 import android.os.SystemClock
@@ -192,6 +194,33 @@ class AddNewPubKeyBottomSheet : GenericBottomSheet {
      * WalletPairingFragment, ImportBackUpActivity).
      */
     private fun importURAccount(account: URAccountDecode) {
+        account.refusal?.let { refusal ->
+            when (refusal) {
+                URAccountRefusal.WRONG_NETWORK -> {
+                    val message = if (SentinelState.isTestNet())
+                        "Can't track Mainnet public keys in Testnet"
+                    else
+                        "Can't track Testnet public keys in Mainnet"
+                    Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                }
+                URAccountRefusal.UNSUPPORTED_NETWORK, URAccountRefusal.PRIVATE_KEY -> {
+                    if (isAdded && context != null) {
+                        MaterialAlertDialogBuilder(requireContext())
+                            .setTitle("Can't import this account")
+                            .setMessage(
+                                if (refusal == URAccountRefusal.PRIVATE_KEY) R.string.descriptor_refused_private_key
+                                else R.string.ur_account_unsupported_network
+                            )
+                            .setPositiveButton("Ok") { d, _ -> d.dismiss() }
+                            .setOnDismissListener { liveScan().resumeScan() }
+                            .show()
+                        return
+                    }
+                }
+            }
+            this.dismiss()
+            return
+        }
         if (SentinelState.isNetworkEstablished()) {
             val offending = account.keys.firstOrNull {
                 (SentinelState.isTestNet() && !isPublicKeyTesnet(it.xpub)) ||
@@ -580,7 +609,9 @@ internal data class URAccountDecode(
     val keys: List<URAccountKey>,
     val skipped: List<String>,
     /** #617: a ur:crypto-output, which goes to the descriptor confirm screen instead. */
-    val descriptor: DescriptorImport? = null
+    val descriptor: DescriptorImport? = null,
+    /** A UR crypto-account refused as a whole, importing nothing. */
+    val refusal: URAccountRefusal? = null
 )
 
 /**
@@ -617,6 +648,33 @@ internal fun cryptoAccountKeys(cryptoAccount: CryptoAccount, testnet: Boolean): 
     val skipped = ArrayList<String>()
     for (outputDescriptor in cryptoAccount.outputDescriptors) {
         val cryptoHDKey = outputDescriptor.hdKey
+        // A private key is flagged, and its key data starts with a zero
+        // byte (BCR-2020-007). Either one refuses the whole account.
+        if (cryptoHDKey == null) {
+            skipped.add(UR_SKIP_MALFORMED_KEY)
+            continue
+        }
+        if (cryptoHDKey.isPrivateKey || cryptoHDKey.key?.firstOrNull() == 0.toByte()) {
+            return URAccountDecode(emptyList(), emptyList(), refusal = URAccountRefusal.PRIVATE_KEY)
+        }
+        // The key's declared network, before it is rebuilt with this
+        // app's version bytes. A missing use info means mainnet
+        // (BCR-2020-007). One key for the other network refuses the account.
+        val declared = cryptoHDKey.useInfo?.network ?: CryptoCoinInfo.Network.MAINNET
+        val declaredTestnet = when (declared) {
+            CryptoCoinInfo.Network.TESTNET -> true
+            CryptoCoinInfo.Network.MAINNET -> false
+            else -> return URAccountDecode(emptyList(), emptyList(), refusal = URAccountRefusal.UNSUPPORTED_NETWORK)
+        }
+        if (declaredTestnet != testnet) {
+            return URAccountDecode(emptyList(), emptyList(), refusal = URAccountRefusal.WRONG_NETWORK)
+        }
+        if (cryptoHDKey.key?.size != 33 || cryptoHDKey.chainCode?.size != 32 ||
+            !DescriptorImportParser.isPublicKeyPoint(cryptoHDKey.key)
+        ) {
+            skipped.add(UR_SKIP_MALFORMED_KEY)
+            continue
+        }
         var lastChild = ChildNumber.ZERO
         var depth = 1
         val origin: CryptoKeypath? = cryptoHDKey.origin
@@ -646,13 +704,21 @@ internal fun cryptoAccountKeys(cryptoAccount: CryptoAccount, testnet: Boolean): 
             skipped.add("purpose ${purpose ?: "unparsed"} (unsupported)")
             continue
         }
+        // The script expression has to name the same account type as the
+        // origin purpose. An output with no script expression is judged by
+        // its purpose alone.
+        val exprs = outputDescriptor.scriptExpressions
+        if (!exprs.isNullOrEmpty() && urScriptType(exprs) != type) {
+            skipped.add(UR_SKIP_SCRIPT_PURPOSE)
+            continue
+        }
         val version = when (type) {
             AddressTypes.BIP44 ->
-                if (testnet) XPUB.MAGIC_TPUB else XPUB.MAGIC_XPUB
+                if (declaredTestnet) XPUB.MAGIC_TPUB else XPUB.MAGIC_XPUB
             AddressTypes.BIP49 ->
-                if (testnet) XPUB.MAGIC_UPUB else XPUB.MAGIC_YPUB
+                if (declaredTestnet) XPUB.MAGIC_UPUB else XPUB.MAGIC_YPUB
             else ->
-                if (testnet) XPUB.MAGIC_VPUB else XPUB.MAGIC_ZPUB
+                if (declaredTestnet) XPUB.MAGIC_VPUB else XPUB.MAGIC_ZPUB
         }
         // The CBOR depth is an int; one that doesn't fit a BIP32 depth
         // byte is skipped instead of being truncated.
@@ -669,10 +735,14 @@ internal fun cryptoAccountKeys(cryptoAccount: CryptoAccount, testnet: Boolean): 
             cryptoHDKey.chainCode,
             cryptoHDKey.key
         )
+        if (xpub == null) {
+            skipped.add(UR_SKIP_MALFORMED_KEY)
+            continue
+        }
         keys.add(
             URAccountKey(
                 xpub = xpub,
-                label = "Deposit BIP${purpose}",
+                label = "Deposit BIP" + purpose,
                 type = type
             )
         )
@@ -681,6 +751,24 @@ internal fun cryptoAccountKeys(cryptoAccount: CryptoAccount, testnet: Boolean): 
     // the first one; duplicates collapse loudly, never silently.
     val deduped = dedupeAccountKeys(keys)
     return URAccountDecode(deduped.keys, skipped + deduped.skipped)
+}
+
+internal const val UR_SKIP_MALFORMED_KEY = "malformed key material"
+internal const val UR_SKIP_SCRIPT_PURPOSE = "script expression and origin purpose disagree"
+
+/** Why a whole UR crypto-account is refused, importing nothing. */
+internal enum class URAccountRefusal {
+    WRONG_NETWORK,
+    UNSUPPORTED_NETWORK,
+    PRIVATE_KEY
+}
+
+/** The account type a crypto-account output's script expressions name, or null. */
+internal fun urScriptType(exprs: List<ScriptExpression>): AddressTypes? = when (exprs) {
+    listOf(ScriptExpression.WITNESS_PUBLIC_KEY_HASH) -> AddressTypes.BIP84
+    listOf(ScriptExpression.SCRIPT_HASH, ScriptExpression.WITNESS_PUBLIC_KEY_HASH) -> AddressTypes.BIP49
+    listOf(ScriptExpression.PUBLIC_KEY_HASH) -> AddressTypes.BIP44
+    else -> null
 }
 
 /**
@@ -930,6 +1018,11 @@ class ScanPubKeyFragment : Fragment() {
                                         .setPositiveButton("Ok") { dialog, which ->
                                             dialog.dismiss()
                                         }.show()
+                                }
+                            }
+                            account.refusal != null && onMultiKeyScan != null -> {
+                                if (admitThroughGate("ur-account-refused-" + account.refusal.hashCode())) {
+                                    onMultiKeyScan?.invoke(account)
                                 }
                             }
                             account.keys.size == 1 && account.skipped.isEmpty() ->
