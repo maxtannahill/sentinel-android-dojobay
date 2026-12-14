@@ -32,7 +32,7 @@ class VectorsTest(unittest.TestCase):
     def test_committed_vectors_match_generator(self):
         with tempfile.TemporaryDirectory() as d:
             gen_vectors.write(d)
-            cmp = filecmp.dircmp(d, V, ignore=["README.md", "real-signatures.json"])
+            cmp = filecmp.dircmp(d, V, ignore=["README.md", "real-signatures.json", "public-material-allowlist.json"])
             problems = []
 
             def walk(c, prefix=""):

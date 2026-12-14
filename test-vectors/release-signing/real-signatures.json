@@ -49,13 +49,7 @@
       "layout": "mobile",
       "expect": "valid",
       "provenance": {
-        "source": "Pasted signatures from the signer, byte-identical to the block published in outpost",
-        "publishedIn": {
-          "repo": "github.com/outpost-swaps/outpost",
-          "path": "app/src/main/resources/dojo-directory.json",
-          "commit": "118b0c26",
-          "node": "mainnet-otto-no-cry"
-        }
+        "source": "A signature pasted by the signer, Dec 2026."
       },
       "document": "{\n  \"pairing\": {\n    \"type\": \"dojo.api\",\n    \"version\": \"1.29.1\",\n    \"apikey\": \"6eac97e5aba2ca03bb9b11f77ef8c246\",\n    \"url\": \"http://dojobayfr6h424cerp5alml2jazqr2rjeestajzdvc6r5gbrcv6opmad.onion/v2\"\n  },\n  \"explorer\": {\n    \"type\": \"explorer.btc_rpc_explorer\",\n    \"url\": \"http://wsikuyjkchmaeogax6glad4bjm3oqxaepmdq73d45ozwt2ljecpez3yd.onion\"\n  }\n}",
       "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\n{\n  \"pairing\": {\n    \"type\": \"dojo.api\",\n    \"version\": \"1.29.1\",\n    \"apikey\": \"6eac97e5aba2ca03bb9b11f77ef8c246\",\n    \"url\": \"http://dojobayfr6h424cerp5alml2jazqr2rjeestajzdvc6r5gbrcv6opmad.onion/v2\"\n  },\n  \"explorer\": {\n    \"type\": \"explorer.btc_rpc_explorer\",\n    \"url\": \"http://wsikuyjkchmaeogax6glad4bjm3oqxaepmdq73d45ozwt2ljecpez3yd.onion\"\n  }\n}\n\nBIP47: PM8TJRpdSJGjTNo3BqjLFk6CtXE2fB2D4YQdM3AokZ6dUgTqBSP8mANHZcb77K4wUwo5EKaEQKye7RT6W4m2FUh1ZUwRPtxkNPjtF27JUotwRnJjCHhm\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1K7pxnHg7VFvzGwSA9phYGYuLVLGB59xty\n\nH18vHR9ccFunfFlmWmgkBos52ZvakVVE1L/E/7gyvl90KIbSJIfhfqlHwhogAjJvq/GtEw/egE7nctPazitwPTA=\n-----END BITCOIN SIGNATURE-----",
@@ -67,13 +61,7 @@
       "layout": "mobile",
       "expect": "valid",
       "provenance": {
-        "source": "Pasted signatures from the signer, byte-identical to the block published in outpost",
-        "publishedIn": {
-          "repo": "github.com/outpost-swaps/outpost",
-          "path": "app/src/main/resources/dojo-directory.json",
-          "commit": "118b0c26",
-          "node": "testnet-wanderinking072"
-        }
+        "source": "A signature pasted by the signer, Dec 2026."
       },
       "document": "{\n    \"pairing\": {\n        \"type\": \"dojo.api\",\n        \"version\": \"1.29.2\",\n        \"apikey\": \"NZq0iy6o5IxxHce4gNs6ooKszpBlrRvvRUUDIqLMHi1pKwW1HnXvbSm0OYLfj1ek\",\n        \"url\": \"http://b3krcphqdbrzkblvti2eiuogfrx6b5lynenv5dxjwsw7hq47dlrc4pid.onion/test/v2\"\n    },\n    \"explorer\": {\n        \"type\": \"explorer.btc_rpc_explorer\",\n        \"url\": \"http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/testnet4\"\n    }\n}",
       "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\n{\n    \"pairing\": {\n        \"type\": \"dojo.api\",\n        \"version\": \"1.29.2\",\n        \"apikey\": \"NZq0iy6o5IxxHce4gNs6ooKszpBlrRvvRUUDIqLMHi1pKwW1HnXvbSm0OYLfj1ek\",\n        \"url\": \"http://b3krcphqdbrzkblvti2eiuogfrx6b5lynenv5dxjwsw7hq47dlrc4pid.onion/test/v2\"\n    },\n    \"explorer\": {\n        \"type\": \"explorer.btc_rpc_explorer\",\n        \"url\": \"http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion/testnet4\"\n    }\n}\n\nBIP47: PM8TJef8p1cVFT7E7AksqERV4zXTnkZJCbnKjZxP7bgSUrDqNjDGdTvEwRPbibJKha4y8sZ5apm3g6TyFvwMiZMDGWtE9cT1qKeoRcTbouJFa3SGkitd\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1NzvtHvdaTz6ErAuni6EPZeWZ4bRzXUMQm\n\nH/dqOVQEfs5d4nUqO2AbaQq2OOmgJi4xOkgiEtNxP2QIfs2HXOLbBzo+cdaL3NIXxjuVqlwaumfDDeIqeztWZLk=\n-----END BITCOIN SIGNATURE-----",
@@ -89,13 +77,7 @@
         "repo": "github.com/Dojobay/dojobay",
         "path": "data/seed.json",
         "field": "nodes[0].signed",
-        "commit": "63e9e4292fb88b6179352c75de1ce66441f5c47f",
-        "alsoPublishedIn": {
-          "repo": "github.com/outpost-swaps/outpost",
-          "path": "app/src/main/resources/dojo-directory.json",
-          "commit": "118b0c26",
-          "node": "mainnet-maxtannahill"
-        }
+        "commit": "63e9e4292fb88b6179352c75de1ce66441f5c47f"
       },
       "document": "{\"pairing\":{\"type\":\"dojo.api\",\"version\":\"1.27.0\",\"apikey\":\"jaf8fQuGD3QBWLjso6BqU4GEFZ8rW77hXGJfpXNq\",\"url\":\"http://rwijn27ypfktrhsyrfnob66sjdgpyw6cvlk3ijzyzpj6w36emyk5x5ad.onion/v2\"},\"explorer\":{\"type\":\"explorer.btc_rpc_explorer\",\"url\":\"http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion\"}}",
       "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\n{\"pairing\":{\"type\":\"dojo.api\",\"version\":\"1.27.0\",\"apikey\":\"jaf8fQuGD3QBWLjso6BqU4GEFZ8rW77hXGJfpXNq\",\"url\":\"http://rwijn27ypfktrhsyrfnob66sjdgpyw6cvlk3ijzyzpj6w36emyk5x5ad.onion/v2\"},\"explorer\":{\"type\":\"explorer.btc_rpc_explorer\",\"url\":\"http://mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion\"}}\n\nBIP47:\nPM8TJfHaHuh5xgKoEbrkWaBtytb8qrRNYdmHzxiFcvacD6HpyyxvSV3VLKYsr6UvMxB4jvJP4xxNvCp2pRY3cJPNmLB2L8nYEttaFVszXSBjXNMy8cD9\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1HmVAPcz3hyETMnu4UzgJTw1mmrNcJKVB\n\nH6BZzINZjJQz6LVJIduOpAtXrJUt61dNlnmEf5P6DSmUUOO78YmVOc8bg5biESMFUckk1oAJ/CP9/JLqipPb0fM=\n-----END BITCOIN SIGNATURE-----",
