@@ -224,6 +224,57 @@ class DescriptorImportReviewTest {
         assertFalse(DescriptorImportParser.wrongNetwork(parsed(F.BIP84_SETTINGS_DESCRIPTOR), true))
     }
 
+    // --- review round 2, item 2: networks of skipped descriptors ---------------
+
+    @Test
+    fun `a valid account plus a skipped descriptor on the other network is mixed`() {
+        val main = mainnetKey(F.BIP84_ACCOUNT_XPUB)
+        val mainAccount = withChecksum("wpkh([59cf6b58/84h/0h/0h]$main/<0;1>/*)")
+        // Mainnet app: a mainnet account and a checksummed testnet taproot descriptor.
+        val mixed = DescriptorImportParser.parse(mainAccount + "\n" + F.BIP86_SETTINGS_DESCRIPTOR, false)
+        assertEquals(DescriptorImport.Refused(DescriptorRefusal.MIXED_NETWORK), mixed)
+        // Testnet app, the other way round.
+        val mainTaproot = withChecksum("tr([59cf6b58/86h/0h/0h]" + mainnetKey(F.BIP86_ACCOUNT_XPUB) + "/<0;1>/*)")
+        val mixed2 = DescriptorImportParser.parse(F.BIP84_SETTINGS_DESCRIPTOR + "\n" + mainTaproot, true)
+        assertEquals(DescriptorImport.Refused(DescriptorRefusal.MIXED_NETWORK), mixed2)
+        // The same network throughout still imports, with the taproot skipped.
+        val same = parsed(F.BIP84_SETTINGS_DESCRIPTOR + "\n" + F.BIP86_SETTINGS_DESCRIPTOR)
+        assertEquals(1, same.accounts.size)
+        assertEquals(setOf(true), same.networks)
+    }
+
+    @Test
+    fun `a payload of only skipped descriptors keeps their network`() {
+        val testTaproot = parsed(F.BIP86_SETTINGS_DESCRIPTOR)
+        assertTrue(testTaproot.accounts.isEmpty())
+        assertEquals(setOf(true), testTaproot.networks)
+        assertTrue(DescriptorImportParser.wrongNetwork(testTaproot, false))
+        assertFalse(DescriptorImportParser.wrongNetwork(testTaproot, true))
+
+        val mainTaproot = withChecksum("tr([59cf6b58/86h/0h/0h]" + mainnetKey(F.BIP86_ACCOUNT_XPUB) + "/<0;1>/*)")
+        val skippedMain = DescriptorImportParser.parse(mainTaproot, true) as DescriptorImport.Parsed
+        assertTrue(skippedMain.accounts.isEmpty())
+        assertTrue(DescriptorImportParser.wrongNetwork(skippedMain, true))
+    }
+
+    @Test
+    fun `a skipped crypto-output keeps its declared network`() {
+        val x = XPUB(F.BIP86_ACCOUNT_XPUB).also { it.decode() }
+        val key = CryptoHDKey(
+            false, x.pubkey, x.chain,
+            CryptoCoinInfo(CryptoCoinInfo.Type.BITCOIN, CryptoCoinInfo.Network.TESTNET),
+            CryptoKeypath(listOf(IndexPathComponent(86, true), IndexPathComponent(1, true), IndexPathComponent(0, true)), Hex.decode(F.MASTER_FINGERPRINT), 3),
+            null,
+            ByteBuffer.allocate(4).putInt(x.fingerprint).array()
+        )
+        val tr = DescriptorImportParser.fromCryptoOutput(
+            CryptoOutput(listOf(ScriptExpression.TAPROOT), key), true
+        ) as DescriptorImport.Parsed
+        assertTrue(tr.accounts.isEmpty())
+        assertEquals(setOf(true), tr.networks)
+        assertTrue(DescriptorImportParser.wrongNetwork(tr, false))
+    }
+
     // --- helpers ---------------------------------------------------------------
 
     private fun parsed(payload: String): DescriptorImport.Parsed {
@@ -233,6 +284,11 @@ class DescriptorImportReviewTest {
     }
 
     private fun withChecksum(body: String) = body + "#" + DescriptorImportParser.checksum(body)
+
+    private fun mainnetKey(tpub: String): String {
+        val x = XPUB(tpub).also { it.decode() }
+        return XPUB.makeXPUB(XPUB.MAGIC_XPUB, x.depth, x.fingerprint, x.child, x.chain, x.pubkey)
+    }
 
     private fun accountTprv(): String {
         val seed = ByteArray(32).also { SecureRandom().nextBytes(it) }

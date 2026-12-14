@@ -118,7 +118,13 @@ internal sealed class DescriptorImport {
     /** What can be imported, and every descriptor that can't, with its reason. */
     data class Parsed(
         val accounts: List<DescriptorAccount>,
-        val skipped: List<DescriptorSkip>
+        val skipped: List<DescriptorSkip>,
+        /**
+         * Every network the payload names, true for testnet, whether or not
+         * the descriptor naming it could be imported. A skipped taproot
+         * descriptor still says which network its key is for.
+         */
+        val networks: Set<Boolean> = accounts.mapNotNull { it.testnet }.toSet()
     ) : DescriptorImport()
 
     /** Nothing in the payload is imported, for [reason]. */
@@ -162,6 +168,7 @@ internal object DescriptorImportParser {
     private val EXTENDED_PRIVATE = Regex("[xtyzuvXTYZUV]prv[$B58]{20,}")
     private val B58_RUN = Regex("[$B58]+")
     private val HEX_RUN = Regex("[0-9a-fA-F]+")
+    private val BECH32_RUN = Regex("[0-9A-Za-z]+")
     private val COMPRESSED_HEX = Regex("^0[23][0-9a-fA-F]{64}$")
     private val UNCOMPRESSED_HEX = Regex("^04[0-9a-fA-F]{128}$")
 
@@ -195,19 +202,26 @@ internal object DescriptorImportParser {
         val items = ArrayList<Pair<Int, Partial>>()
         val seenBodies = HashSet<String>()
         val skipped = ArrayList<DescriptorSkip>()
+        val networks = HashSet<Boolean>()
         candidates.forEachIndexed { index, candidate ->
             val position = index + 1
             when (val one = parseOne(candidate, appTestnet)) {
-                is One.Skip -> skipped.add(DescriptorSkip(position, one.reason))
+                is One.Skip -> {
+                    skipped.add(DescriptorSkip(position, one.reason))
+                    networks.addAll(one.networks)
+                }
                 is One.Item -> {
                     if (!seenBodies.add(one.body)) skipped.add(DescriptorSkip(position, DescriptorSkipReason.DUPLICATE))
-                    else items.add(position to one.partial)
+                    else {
+                        items.add(position to one.partial)
+                        one.partial.testnet?.let { networks.add(it) }
+                    }
                 }
             }
         }
 
-        // One network per payload, whatever is skipped below.
-        if (items.mapNotNull { it.second.testnet }.toSet().size > 1) {
+        // One network per payload, skipped descriptors included.
+        if (networks.size > 1) {
             return DescriptorImport.Refused(DescriptorRefusal.MIXED_NETWORK)
         }
         val conflicted = conflictingKeys(items.map { it.second })
@@ -226,7 +240,53 @@ internal object DescriptorImportParser {
         }
         skipped.sortBy { it.position }
         val accounts = merged.values.map { it.toAccount() }
-        return DescriptorImport.Parsed(accounts, skipped)
+        return DescriptorImport.Parsed(accounts, skipped, networks)
+    }
+
+    /**
+     * The networks a checksummed descriptor names, read from its extended
+     * keys and addresses whether or not its script can be imported. Only a
+     * descriptor whose checksum matches is read, so damaged text can't
+     * claim a network. Raw public keys carry no network.
+     */
+    private fun networksOf(candidate: String): Set<Boolean> {
+        if (candidate.length > MAX_PAYLOAD_LENGTH) return emptySet()
+        val hash = candidate.lastIndexOf('#')
+        if (hash < 0) return emptySet()
+        val body = candidate.substring(0, hash)
+        val expected = checksum(body) ?: return emptySet()
+        if (candidate.length - hash - 1 != expected.length ||
+            !candidate.regionMatches(hash + 1, expected, 0, expected.length)
+        ) {
+            return emptySet()
+        }
+        val found = HashSet<Boolean>()
+        for (run in B58_RUN.findAll(body)) {
+            val raw = try {
+                Base58.decodeChecked(run.value)
+            } catch (_: Exception) {
+                continue
+            }
+            when (raw.size) {
+                78 -> when (ByteBuffer.wrap(raw).int) {
+                    XPUB.MAGIC_XPUB, XPUB.MAGIC_YPUB, XPUB.MAGIC_ZPUB -> found.add(false)
+                    XPUB.MAGIC_TPUB, XPUB.MAGIC_UPUB, XPUB.MAGIC_VPUB -> found.add(true)
+                }
+                21 -> when (raw[0].toInt() and 0xff) {
+                    0x00, 0x05 -> found.add(false)
+                    0x6f, 0xc4 -> found.add(true)
+                }
+            }
+        }
+        for (run in BECH32_RUN.findAll(body)) {
+            val lower = run.value.lowercase()
+            when {
+                lower.startsWith("bcrt1") -> {}
+                lower.startsWith("tb1") -> found.add(true)
+                lower.startsWith("bc1") -> found.add(false)
+            }
+        }
+        return found
     }
 
     /**
@@ -249,7 +309,8 @@ internal object DescriptorImportParser {
      * whether or not the wallet's network has been established yet.
      */
     fun wrongNetwork(parsed: DescriptorImport.Parsed, appTestnet: Boolean): Boolean =
-        parsed.accounts.any { it.testnet != null && it.testnet != appTestnet }
+        parsed.networks.any { it != appTestnet } ||
+            parsed.accounts.any { it.testnet != null && it.testnet != appTestnet }
 
     /** The BIP380 checksum of [body], or null if [body] has a character outside the input charset. */
     fun checksum(body: String): String? {
@@ -396,7 +457,7 @@ internal object DescriptorImportParser {
     }
 
     private sealed class One {
-        class Skip(val reason: DescriptorSkipReason) : One()
+        class Skip(val reason: DescriptorSkipReason, val networks: Set<Boolean> = emptySet()) : One()
         class Item(val body: String, val partial: Partial) : One()
     }
 
@@ -405,7 +466,9 @@ internal object DescriptorImportParser {
      * in linear time, before anything reads the script.
      */
     private fun parseOne(candidate: String, appTestnet: Boolean): One {
-        if (candidate.length > MAX_DESCRIPTOR_LENGTH) return One.Skip(DescriptorSkipReason.TOO_LONG)
+        if (candidate.length > MAX_DESCRIPTOR_LENGTH) {
+            return One.Skip(DescriptorSkipReason.TOO_LONG, networksOf(candidate))
+        }
         val hash = candidate.lastIndexOf('#')
         if (hash < 0) return One.Skip(DescriptorSkipReason.MISSING_CHECKSUM)
         val body = candidate.substring(0, hash)
@@ -415,10 +478,10 @@ internal object DescriptorImportParser {
         ) {
             return One.Skip(DescriptorSkipReason.CHECKSUM_MISMATCH)
         }
-        if (nestingDepth(body) > MAX_NESTING) return One.Skip(DescriptorSkipReason.TOO_DEEP)
+        if (nestingDepth(body) > MAX_NESTING) return One.Skip(DescriptorSkipReason.TOO_DEEP, networksOf(candidate))
         return when (val r = parseScript(body, appTestnet)) {
             is ScriptResult.Ok -> One.Item(body, r.partial)
-            is ScriptResult.No -> One.Skip(r.reason)
+            is ScriptResult.No -> One.Skip(r.reason, networksOf(candidate))
         }
     }
 
@@ -632,7 +695,14 @@ internal object DescriptorImportParser {
             return DescriptorImport.Refused(DescriptorRefusal.PRIVATE_KEY)
         }
         val exprs = output.scriptExpressions
-        fun skip(reason: DescriptorSkipReason) = DescriptorImport.Parsed(emptyList(), listOf(DescriptorSkip(1, reason)))
+        // The key's declared network counts even when the script is skipped.
+        val declared: Set<Boolean> = when (hd?.useInfo?.network) {
+            CryptoCoinInfo.Network.TESTNET -> setOf(true)
+            CryptoCoinInfo.Network.MAINNET -> setOf(false)
+            else -> emptySet()
+        }
+        fun skip(reason: DescriptorSkipReason) =
+            DescriptorImport.Parsed(emptyList(), listOf(DescriptorSkip(1, reason)), declared)
         if (ScriptExpression.TAPROOT in exprs) return skip(DescriptorSkipReason.TAPROOT)
         if (output.multiKey != null || ScriptExpression.MULTISIG in exprs ||
             ScriptExpression.SORTED_MULTISIG in exprs || ScriptExpression.WITNESS_SCRIPT_HASH in exprs
@@ -699,7 +769,7 @@ internal object DescriptorImportParser {
         } catch (_: IllegalArgumentException) {
             return skip(DescriptorSkipReason.INVALID_KEY)
         }
-        return DescriptorImport.Parsed(listOf(partial.toAccount()), emptyList())
+        return DescriptorImport.Parsed(listOf(partial.toAccount()), emptyList(), declared + setOf(testnet))
     }
 
     /** [depth] as a BIP32 depth byte, or null outside 0..255. */
