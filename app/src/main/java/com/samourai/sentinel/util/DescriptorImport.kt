@@ -286,7 +286,7 @@ internal object DescriptorImportParser {
         val c0 = c ushr 35
         var r = ((c and 0x7ffffffffL) shl 5) xor value.toLong()
         for (i in 0 until 5) {
-            if ((c0 ushr i) and 1L != 0L) r = r xor GENERATOR[i]
+            if (((c0 ushr i) and 1L) != 0L) r = r xor GENERATOR[i]
         }
         return r
     }
@@ -481,7 +481,7 @@ internal object DescriptorImportParser {
     private class Origin(val fingerprint: String, val steps: List<Int>) {
         val path: String?
             get() = steps.takeIf { it.isNotEmpty() }?.joinToString("/") { step ->
-                if (step and ChildNumber.HARDENED_BIT != 0) "${step and ChildNumber.HARDENED_BIT.inv()}h" else "$step"
+                if ((step and ChildNumber.HARDENED_BIT) != 0) "${step and ChildNumber.HARDENED_BIT.inv()}h" else "$step"
             }
     }
 
