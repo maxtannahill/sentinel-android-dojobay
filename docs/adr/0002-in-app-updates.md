@@ -3,6 +3,7 @@
 - Status: Proposed. It becomes Accepted when this ADR merges.
 - Date: 2026-12-12
 - Updated: 2026-12-13, after maintainer review: recorded the decisions on Tor for the update check, the signature check on the downloaded APK, tag style, CI signing and Hide as Tasks
+- Updated: 2026-12-15, after the second review round: froze the accepted signature layouts, froze the signed `Repo` value, made rotated APKs unsupported, and added the checklist of items that block the first in-app release
 - Target release: 6.1 or later. This isn't part of 6.0.0, and there is no 6.0.1.
 - Code reviewed: `master` at `353262b62e07c03db47aef6f517334dac535988d` (#799, committed 2026-12-11), which includes #795, #796, #799, #806 and #816
 - Source: the Sentinel in-app updates design spec, version 4 of 3 December 2026 (referred to below as "the spec")
@@ -59,7 +60,7 @@ CI never holds the production APK key or any release-signer key. CI builds the u
 
 ### What is signed, and the hash chain
 
-Each signer signs two short texts as Bitcoin signed messages, from the mainnet notification address of their payment code (Ashigaru: PayNym → Sign message). Each signed text is the file, then a blank line, then one `BIP47: <PM8T code>` line.
+Each signer signs two short texts as Bitcoin signed messages, from the mainnet notification address of their payment code (Ashigaru: PayNym → Sign message). The signed text follows one of the two layouts in "Signature format" below.
 
 `MESSAGE.txt` is the release attestation from the release signing plan, unchanged. It has no date, and its signatures never expire:
 
@@ -100,6 +101,23 @@ Parsing is strict: UTF-8 only, LF only, exactly these keys in this order, no dup
 - `PaymentCode.notificationAddress(params)` (extlibj) is `addressAt(0, params)`, and `isValid()` checks the Base58Check payload and version byte 0x47.
 - BouncyCastle is `bcprov-jdk18on:1.86` (`bitcoinj/build.gradle`). `DojoBayConstants` and `DojoBaySignerPin` are the precedent for pinning a full PM8T code, and `DojoBaySignaturesTest` with `DojoBayTestVectors` is the pattern for vector tests.
 
+#### Signature format
+
+The signed layouts are frozen as follows. They match what Ashigaru Mobile and Ashigaru Desktop produce, as recorded by the real examples and the shared vectors in #824 (`test-vectors/release-signing/real-signatures.json` and `signatures.throwaway.json`).
+
+| Layout | Signed text | Made by |
+|---|---|---|
+| Mobile | `<text>` + `"\n\nBIP47: <code>"` | Ashigaru Mobile |
+| Desktop | `"Ashigaru BIP47 signed message:\n"` + `<text>` + `"\n\nBIP47: <code>"` | Ashigaru Desktop |
+
+- `<text>` is the released file, `MESSAGE.txt` or `UPDATE-NOTICE.txt`, byte for byte.
+- Both layouts use LF line endings only and have no trailing newline after the `BIP47: <code>` line. `MESSAGE.txt` and `UPDATE-NOTICE.txt` are themselves written without a trailing newline.
+- The split-line form, where `BIP47:` and the code are on separate lines, is rejected as a layout error, even when the signature itself is a genuine one from a listed code. #824 includes such a real signature as a negative vector.
+- Anything else is rejected: a missing or extra blank line, a trailing newline, a changed or extra first line, CRLF, a byte order mark or invalid UTF-8.
+- Only signature header bytes 31 to 34 are accepted. They are the compressed-key headers, and the notification key is compressed. Headers 27 to 30 (uncompressed keys) and 35 and up (BIP137 SegWit) are rejected.
+- Newer Ashigaru Desktop (commit `66c09eb4`) signs multi-word text in the Mobile layout. That layout is already accepted, so signatures from either Desktop version verify.
+- The signature file is the standard armored block: `-----BEGIN BITCOIN SIGNED MESSAGE-----`, the signed text, `-----BEGIN BITCOIN SIGNATURE-----`, `Version: Bitcoin-qt (1.0)`, `Address: <mainnet notification address>`, a blank line, the base64 signature and `-----END BITCOIN SIGNATURE-----`.
+
 **Why a new verifier.** The updater gets its own `ReleaseSignatures` object, separate from `DojoBaySignatures`. It reuses only `ECKey.signedMessageToKey`, `PaymentCode` and `MainNetParams`. Calling the Community Dojos code as it is would be wrong for releases:
 
 1. **It accepts testnet.** A signature from the testnet derivation of a listed code would pass. Only the pinned mainnet notification address may count.
@@ -109,13 +127,13 @@ Parsing is strict: UTF-8 only, LF only, exactly these keys in this order, no dup
 **How it verifies, in order.** Any failure shows the signature-failure screen and offers no install:
 
 1. **Pinned data.** A compiled-in list of 3 entries (display name, full PM8T code, mainnet notification address) and the threshold, 2. At runtime the app derives each address with `PaymentCode(code).notificationAddress(MainNetParams.get())` and refuses to check anything if one differs from its pin. A unit test compares the list with `docs/release-signers.md`.
-2. **Each signature file.** Within the cap, strict UTF-8, LF only. The signed text is exactly the target file, a blank line, then one `BIP47:` line naming a pinned code. The `Address:` line is that code's pinned mainnet address. The base64 signature decodes to exactly 65 bytes, and `ECKey.signedMessageToKey(text, sig).toAddress(MainNetParams.get())` equals the pinned address.
+2. **Each signature file.** Within the cap, strict UTF-8, LF only. The signed text is the target file in one of the two accepted layouts (see "Signature format"), with the `BIP47:` line naming a pinned code. The `Address:` line is that code's pinned mainnet address. The base64 signature decodes to exactly 65 bytes, its header byte is 31 to 34, and `ECKey.signedMessageToKey(text, sig).toAddress(MainNetParams.get())` equals the pinned address.
 3. **Threshold.** Signers are counted by pinned code, never by signature bytes. Without a low-S rule a signature has a second valid encoding, so counting distinct signatures would let one signer count twice.
 4. **Hash chain and APK checks,** as listed above.
 
-The verifier decodes bytes with a strict decoder (malformed input is an error, not a replacement character) and hands `signedMessageToKey` exactly the text that was checked. The notification key is compressed, so a signature with an uncompressed header (27 to 30) recovers a different address and fails. BIP137 SegWit headers (35 and up) are refused by `signedMessageToKey`.
+The verifier decodes bytes with a strict decoder (malformed input is an error, not a replacement character) and hands `signedMessageToKey` exactly the text that was checked. The verifier also refuses any header byte outside 31 to 34 itself. The notification key is compressed, so a signature with an uncompressed header (27 to 30) would recover a different address anyway. BIP137 SegWit headers (35 and up) are refused by `signedMessageToKey` as well.
 
-**Limits.** `ReleaseSignatures` is new security-critical code and the biggest single risk, so it needs shared test vectors (app, `sentinel-release`, `verify-release.sh` and the mirror) and a red-team pass. Ashigaru's exact output for a multi-line message hasn't been confirmed, so the format can't be frozen until real signatures from each signer's wallet are tested. A signer's key is a wallet key, which is online more than a dedicated signing key would be. The app can't verify GitHub attestations, because it never contacts GitHub or Sigstore.
+**Limits.** `ReleaseSignatures` is new security-critical code and the biggest single risk, so it needs shared test vectors (app, `sentinel-release`, `verify-release.sh` and the mirror) and a red-team pass. The layouts are frozen from the real Ashigaru Mobile and Desktop examples and the shared vectors in #824 (see "Signature format"). A signer's key is a wallet key, which is online more than a dedicated signing key would be. The app can't verify GitHub attestations, because it never contacts GitHub or Sigstore.
 
 The alternatives were a separate Ed25519 (minisign) key per signer, as in v3 of the spec, and no in-app signature check. Ed25519 means simpler app code but a second key set to generate, back up and publish, and two lists that can drift. No check loses the 2-of-3 protection, so a compromised mirror plus a stolen APK key would install. Neither is proposed.
 
@@ -218,7 +236,7 @@ No telemetry, no IDs, no "install succeeded" ping. Release builds log nothing ab
 | 1 | How releases are signed | BIP47 payment-code signatures, 2 of 3, over `MESSAGE.txt`. Tetragrammalol agreed to 2 of 3 on 2 December 2026 | One identity set for people, the mirror and the app. The signing key is a wallet key, and the signature has no timestamp |
 | 2 | V6.0.0 | Stays as published, no retroactive BIP47 signatures | People verifying V6.0.0 keep using PGP |
 | 3 | Changeover from PGP | A changeover message signed with Wandering King's PGP key, plus each signer's payment-code signature. The app never checks PGP | No OpenPGP parser in the app. People need one transition step |
-| 4 | How people verify | Ashigaru Mobile and Ashigaru Desktop. `verify-release.sh` is optional | Tools users already have. Ashigaru's exact output still has to be confirmed (open question 5) |
+| 4 | How people verify | Ashigaru Mobile and Ashigaru Desktop. `verify-release.sh` is optional | Tools users already have. The signed layouts are frozen from real Ashigaru Mobile and Desktop examples (see "Signature format") |
 | 5 | Release identities in the app | The same signer list and threshold, replacing v3's minisign keys | One list to keep in sync. The app needs a new BIP47 verifier |
 | 6 | APK signing | The existing key, offline, with `--alignment-preserved` from the next release | No reinstall for anyone. Signing stays a manual step for one person |
 | 7 | CI | Builds the unsigned production APK and attests it as a workflow artifact only. Never holds signing keys | A compromised workflow can't produce a signed APK. The signed APK itself can't be attested |
@@ -256,7 +274,7 @@ These are the spec's recommendations, not decisions. We think the team wants the
 2. **Who holds the backup passphrase.** It must be someone other than the backup holder (Tetragrammalol).
 3. **Wandering King's agreement** to sign with a payment code, asked together with the changeover message and the `--alignment-preserved` request.
 4. **Signer data.** The three PM8T codes and mainnet notification addresses have to be collected into `docs/release-signers.md`, which doesn't exist yet. The app can't pin them until then.
-5. **Ashigaru's actual output.** Confirm, with a real signature from each signer's wallet, the exact block Ashigaru makes for a multi-line text and the exact bytes signed (line endings, trailing newline). Freeze the format only after that.
+5. ~~**Ashigaru's actual output.**~~ Resolved. The accepted layouts are frozen from the real Ashigaru Mobile and Desktop examples and the shared vectors in #824. See "Signature format".
 6. **The onion as a single point of failure.** Who keeps the onion key backup, who monitors the mirror, and what happens if the address ever has to change (users would need Obtainium or a manual download).
 7. **Mirror pulls over Tor.** GitHub may block or rate-limit Tor exits for the mirror too. A failed pull is safe but can delay releases. Test it on a throwaway server first.
 8. **Who owns the 150-day heartbeat,** and what reminder is used.
