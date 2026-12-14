@@ -7,7 +7,8 @@ release is published (docs/releasing.md):
   <tag> <commit> apk=<sha256> unsigned-apk=<sha256> source-zip=<sha256> SHA256SUMS=<sha256> MESSAGE.txt=<sha256>
 
 apk is the signed APK as published, unsigned-apk the attested unsigned APK
-from CI. Lines starting with # are comments.
+from CI. For a release from before these files existed, a field may be
+the marker none instead of a sha256. Lines starting with # are comments.
 
   release_hash_log.py check [RELEASES.sha256]
   release_hash_log.py line --tag TAG --commit SHA --apk FILE --unsigned-sha256 HEX
@@ -23,6 +24,10 @@ TAG = re.compile(r"^[vV](0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z")
 COMMIT = re.compile(r"^[0-9a-f]{40}\Z")
 SHA256 = re.compile(r"^[0-9a-f]{64}\Z")
 KEYS = ("apk", "unsigned-apk", "source-zip", "SHA256SUMS", "MESSAGE.txt")
+# A historical release may lack a file, for example V6.0.0 has no MESSAGE.txt.
+# none records that honestly. The published APK always has a hash.
+NONE = "none"
+NONE_ALLOWED = ("unsigned-apk", "source-zip", "SHA256SUMS", "MESSAGE.txt")
 
 
 def parse_line(line):
@@ -39,8 +44,11 @@ def parse_line(line):
         k, sep, v = field.partition("=")
         if not sep or k != key:
             raise ValueError("expected %s=<sha256>, got %r" % (key, field))
+        if v == NONE and key in NONE_ALLOWED:
+            values[key] = v
+            continue
         if not SHA256.match(v):
-            raise ValueError("%s isn't a lowercase sha256" % key)
+            raise ValueError("%s isn't a lowercase sha256 or none" % key)
         values[key] = v
     return tag, commit, values
 

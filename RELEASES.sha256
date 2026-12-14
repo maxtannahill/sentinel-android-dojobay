@@ -5,3 +5,11 @@
 #
 # apk is the signed APK as published, unsigned-apk the attested unsigned APK
 # from the tag's CI run. scripts/release_hash_log.py check validates this file.
+#
+# A field that didn't exist for a release is recorded as none rather than a
+# made-up hash. V6.0.0 predates the source zip release asset, the CI
+# attestation and MESSAGE.txt. Its unsigned-apk is the unsigned APK rebuilt
+# from de04d1d5 in the pinned container, and its source-zip is the zip made
+# from V6.0.0 by git archive in the same rebuild. Neither was published or
+# attested by CI. Its MESSAGE.txt is none, because there was none.
+V6.0.0 de04d1d51d242e41610fb67e68b657fc6416ab2a apk=535ecc6ad1a425fa8d077b33c87ecaa48a20b75d359ab0d1ee18328af6f77401 unsigned-apk=5e4080d2bba193b612b5145d9e0c12dad2391355c9b9c3efc213275b3ff977dc source-zip=8cfe22e1b80f8bf38c670da1709cd6b9e569bb944734e2bf56b9aeaf196751ca SHA256SUMS=cbd94a3ed0e0e45945e56b86e706958fea9c38bab035419788237caabc88cfda MESSAGE.txt=none

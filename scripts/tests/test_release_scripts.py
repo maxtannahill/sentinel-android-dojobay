@@ -341,5 +341,32 @@ class HashLogTest(unittest.TestCase):
                 hashlog.make_line(TAG, C, paths["apk"], "nothex", paths["zip"], paths["sums"], paths["msg"])
 
 
+    def test_none_marker_for_historical_fields(self):
+        for field in ["unsigned-apk=" + H, "source-zip=" + H, "SHA256SUMS=" + H, "MESSAGE.txt=" + H]:
+            key = field.split("=")[0]
+            line = LINE.replace("v6.1.0", "V6.0.0").replace(field, key + "=none", 1)
+            self.assertEqual(hashlog.check_text((line + "\n").encode()), [], field)
+
+    def test_none_marker_refused_for_apk(self):
+        self.bad(LINE.replace("apk=" + H, "apk=none", 1) + "\n", "apk isn't")
+
+    def test_other_markers_refused(self):
+        for marker in ["None", "NONE", "-", "n/a", "missing", ""]:
+            self.bad(LINE.replace("MESSAGE.txt=" + H, "MESSAGE.txt=" + marker) + "\n", "MESSAGE.txt isn't")
+
+    def test_committed_log_has_v600(self):
+        path = os.path.join(HERE, "..", "..", "RELEASES.sha256")
+        with open(path, encoding="utf-8") as f:
+            entries = [l for l in f.read().split("\n") if l and not l.startswith("#")]
+        v600 = [l for l in entries if l.startswith("V6.0.0 ")]
+        self.assertEqual(len(v600), 1)
+        tag, commit, values = hashlog.parse_line(v600[0])
+        self.assertEqual(commit, "de04d1d51d242e41610fb67e68b657fc6416ab2a")
+        self.assertEqual(values["apk"], "535ecc6ad1a425fa8d077b33c87ecaa48a20b75d359ab0d1ee18328af6f77401")
+        self.assertEqual(values["unsigned-apk"], "5e4080d2bba193b612b5145d9e0c12dad2391355c9b9c3efc213275b3ff977dc")
+        self.assertEqual(values["source-zip"], "8cfe22e1b80f8bf38c670da1709cd6b9e569bb944734e2bf56b9aeaf196751ca")
+        self.assertEqual(values["MESSAGE.txt"], "none")
+
+
 if __name__ == "__main__":
     unittest.main()

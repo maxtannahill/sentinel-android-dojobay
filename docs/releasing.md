@@ -158,6 +158,20 @@ production key or a signer's key.
     ```
 
     Lines are only ever appended. CI checks the file's format.
+
+    If a file didn't exist for a release, its field is `none` instead of a
+    hash. Only `unsigned-apk`, `source-zip`, `SHA256SUMS` and
+    `MESSAGE.txt` may be `none`; `apk` always has a hash.
+
+    The first entry is `V6.0.0`, which predates this process:
+
+    - `apk` and `SHA256SUMS` are the published release assets.
+    - `unsigned-apk` is the unsigned APK rebuilt from `de04d1d5` in the
+      pinned container, and `source-zip` is the zip made from `V6.0.0` by
+      `git archive` in the same rebuild. Neither was published or attested by
+      CI, because neither existed as a release step yet.
+    - `MESSAGE.txt` is `none`: V6.0.0 was signed with PGP, and there was no
+      `MESSAGE.txt`.
 13. **Release notes.** Name the signers, say how to verify with Ashigaru, and
     mention the optional `gh attestation verify` and `apksigcopier compare`
     steps.
