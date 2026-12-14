@@ -77,3 +77,19 @@ class SignerListTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_verify_fails_on_signer_list_mismatch(self):
+        # A signer list whose table and JSON block disagree is refused by verify.
+        from test_cli import run
+        with open(signers.DEFAULT_SIGNERS_MD, encoding="utf-8") as f:
+            text = f.read()
+        bad = text.replace("Threshold: **2 of 3**", "Threshold: **1 of 3**")
+        self.assertNotEqual(bad, text)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "release-signers.md")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(bad)
+            code, out = run("verify", d, "--signers", path, "--signed-only")
+            self.assertEqual(code, 1, out)
+            self.assertIn("FAILED signer-list:", out)
+            self.assertNotIn("OK", [l.strip() for l in out.splitlines()])
