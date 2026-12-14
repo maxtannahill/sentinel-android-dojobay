@@ -47,7 +47,7 @@
     <string name="descriptor_confirm_skipped">Skipped:</string>
     <string name="descriptor_confirm_skip_line">- Descriptor %1$d: %2$s</string>
     <string name="descriptor_confirm_footer_one">Check the address against your wallet. Nothing is sent to your Dojo until you save the collection.</string>
-    <string name="descriptor_confirm_footer_many">Check the address against your wallet. Nothing is sent to your Dojo until you tap Import.</string>
+    <string name="descriptor_confirm_footer_many">Check the addresses against your wallet. Import saves them on this device and sends nothing to your Dojo. Your Dojo first sees these keys on the next sync.</string>
     <string name="descriptor_import_failed">Import failed</string>
     <string name="descriptor_imported_keys">Imported %1$d keys</string>
     <string name="ur_account_unsupported_network">This account is not on Bitcoin mainnet or testnet, so nothing in it was imported.</string>

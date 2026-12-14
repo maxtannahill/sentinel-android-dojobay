@@ -63,6 +63,16 @@ class DescriptorConfirmMessageTest {
     }
 
     @Test
+    fun `the multi-account footer says when the Dojo sees the keys`() {
+        val core = descriptorConfirmMessage(context, parsed(F.CORE_LISTDESCRIPTORS_JSON))
+        assertTrue(core, core.contains("Import saves them on this device and sends nothing to your Dojo."))
+        assertTrue(core, core.contains("Your Dojo first sees these keys on the next sync."))
+        assertFalse(core, core.contains("until you tap Import"))
+        val one = descriptorConfirmMessage(context, parsed(F.BIP84_SETTINGS_DESCRIPTOR))
+        assertTrue(one, one.contains("Nothing is sent to your Dojo until you save the collection."))
+    }
+
+    @Test
     fun `refusals and notes are fixed strings`() {
         DescriptorRefusal.values().forEach { assertTrue(context.getString(it.text).isNotBlank()) }
         DescriptorNote.values().forEach { assertTrue(context.getString(it.text).isNotBlank()) }
