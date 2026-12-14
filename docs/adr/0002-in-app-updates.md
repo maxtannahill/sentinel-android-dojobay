@@ -40,7 +40,7 @@ This review is against this repository's `master`. The org repository's workflow
 
 ## Decision
 
-The following is the proposed design. Decisions already taken are listed under "Decisions of 26 November 2026", "Decisions of 3 December 2026" and "Decisions of 13 December 2026". Points still to be confirmed are under "Proposed, for the team to confirm" and "Still open".
+The following is the proposed design. Decisions already taken are listed under "Decisions of 26 November 2026", "Decisions of 3 December 2026" and "Decisions of 13 December 2026". Points still to be confirmed are under "Proposed, for the team to confirm" and "Still open". The operational items that must be settled before the first in-app release, even once this ADR is Accepted, are listed under "Before the first in-app release".
 
 ### Two layers of trust
 
@@ -279,6 +279,17 @@ These are the spec's recommendations, not decisions. We think the team wants the
 6. **The onion as a single point of failure.** Who keeps the onion key backup, who monitors the mirror, and what happens if the address ever has to change (users would need Obtainium or a manual download).
 7. **Mirror pulls over Tor.** GitHub may block or rate-limit Tor exits for the mirror too. A failed pull is safe but can delay releases. Test it on a throwaway server first.
 8. **Who owns the 150-day heartbeat,** and what reminder is used.
+
+### Before the first in-app release
+
+Accepting this ADR records the design. It doesn't settle the operational items below. Each one blocks the first release that ships the updater and stays open until it's settled and recorded.
+
+| # | Item | Current state | Related open item |
+|---|---|---|---|
+| 1 | Production signing ownership | Current proposal: offline APK signing by Tetragrammalol or Wandering King, who both hold the same production key. Still to be confirmed | Still open 1 |
+| 2 | Backup-passphrase custody | Open. The passphrase must be held by someone other than the backup holder | Still open 2 |
+| 3 | Heartbeat ownership | Current proposal: Tetragrammalol owns the heartbeat, with Wandering King as backup at about day 160. Still to be confirmed | Still open 8 |
+| 4 | Onion-key backup and recovery | Open. Includes who keeps the onion key backup and what happens if the onion address ever has to change | Still open 6 |
 
 ## Non-goals
 
