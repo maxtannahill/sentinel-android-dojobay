@@ -271,7 +271,7 @@ These are the spec's recommendations, not decisions. We think the team wants the
 
 ### Still open
 
-1. **Production signing owner.** Who signs the APK offline is still to be decided. It's Wandering King's area, and the recommendation is that Wandering King signs. The `--alignment-preserved` request goes with it.
+1. **Production signing owner.** Who signs the APK offline is still to be decided. The current proposal is offline APK signing by Tetragrammalol or Wandering King, who both hold the same production key (see "Before the first in-app release"). The `--alignment-preserved` request goes with it.
 2. **Who holds the backup passphrase.** It must be someone other than the backup holder (Tetragrammalol).
 3. **Wandering King's agreement** to sign with a payment code, asked together with the changeover message and the `--alignment-preserved` request.
 4. **Signer data.** The three PM8T codes and mainnet notification addresses have to be collected into `docs/release-signers.md`, which doesn't exist yet. The app can't pin them until then.
