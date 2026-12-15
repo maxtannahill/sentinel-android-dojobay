@@ -74,10 +74,6 @@ class SignerListTest(unittest.TestCase):
         with open(signers.SCHEMA_PATH, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["properties"]["network"]["const"], "mainnet")
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_verify_fails_on_signer_list_mismatch(self):
         # A signer list whose table and JSON block disagree is refused by verify.
         from test_cli import run
@@ -91,5 +87,9 @@ if __name__ == "__main__":
                 f.write(bad)
             code, out = run("verify", d, "--signers", path, "--signed-only")
             self.assertEqual(code, 1, out)
-            self.assertIn("FAILED signer-list:", out)
+            self.assertIn("error: signer-list:", out)
             self.assertNotIn("OK", [l.strip() for l in out.splitlines()])
+
+
+if __name__ == "__main__":
+    unittest.main()
