@@ -154,6 +154,19 @@ def signature_cases():
     add("desktop-layout", "Ashigaru Desktop layout: prefix line, text, blank line, BIP47 line", fixtures.sign_document(BOB, doc, "desktop"), "valid", layout="desktop", signer="bob")
     add("mobile-layout-carol", "Mobile layout from Carol", fixtures.sign_document(CAROL, doc, "mobile"), "valid", layout="mobile", signer="carol")
     add("desktop-layout-alice", "Desktop layout from Alice", fixtures.sign_document(ALICE, doc, "desktop"), "valid", layout="desktop", signer="alice")
+    # Whitespace and indentation: synthetic JSON payloads, signed with throwaway keys.
+    for case_id, signer, layout, indent, desc in (
+        ("indented-json-2-spaces", ALICE, "mobile", 2, "Synthetic JSON payload indented with 2 spaces, mobile layout"),
+        ("indented-json-4-spaces", BOB, "mobile", 4, "Synthetic JSON payload indented with 4 spaces, mobile layout"),
+        ("indented-json-desktop", CAROL, "desktop", 4, "Synthetic JSON payload indented with 4 spaces, desktop layout"),
+    ):
+        payload = json.dumps({"release": {"name": "Sentinel", "channel": "stable"},
+                              "notes": ["line one", "line two"], "blank": ""}, indent=indent)
+        add(case_id, desc, fixtures.sign_document(signer, payload, layout), "valid", document=payload,
+            layout=layout, signer=signer.id)
+    split = json.dumps({"release": {"name": "Sentinel"}, "notes": ["line one"]}, indent=4)
+    add("indented-json-split-bip47-line", "Synthetic indented JSON payload whose 'BIP47:' and code are on separate lines",
+        fixtures.sign_text(ALICE, split + "\n\nBIP47:\n" + code_a), "layout", document=split, bitcoinMessageValid=True)
     add("body-only", "Signed text is the document alone, no BIP47 line", fixtures.sign_text(ALICE, doc), "layout")
     add("trailing-newline", "Newline after the BIP47 line", fixtures.sign_text(ALICE, doc + "\n\nBIP47: " + code_a + "\n"), "layout")
     add("single-newline", "One newline instead of a blank line before BIP47", fixtures.sign_text(ALICE, doc + "\nBIP47: " + code_a), "layout")

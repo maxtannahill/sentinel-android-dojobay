@@ -5,7 +5,8 @@ test-vectors/release-signing/public-material-allowlist.json.
 Detected: base58check strings (addresses, WIF keys, extended keys such as
 xpub/ypub/zpub/tpub, BIP47 payment codes), bech32/bech32m addresses,
 64-hex values that aren't the SHA-256 of a committed file (possible txids or
-keys), and .onion hosts. Extended-key prefixes are also matched without a
+keys), .onion hosts, and apikey fields (a JSON
+"apikey" key, or an apikey/api_key/api-key assignment, with its value). Extended-key prefixes are also matched without a
 checksum, so a truncated or edited key is still caught."""
 
 import hashlib
@@ -26,6 +27,10 @@ B58 = re.compile(r"(?<![A-Za-z0-9])[123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijk
 XKEY = re.compile(r"(?<![A-Za-z0-9])(?:xpub|ypub|zpub|Ypub|Zpub|tpub|upub|vpub|Upub|Vpub|xprv|yprv|zprv|tprv|uprv|vprv)[1-9A-HJ-NP-Za-km-z]{10,}")
 BECH32 = re.compile(r"(?<![A-Za-z0-9])(?:bc|tb|bcrt)1[02-9ac-hj-np-z]{8,87}(?![A-Za-z0-9])", re.IGNORECASE)
 ONION = re.compile(r"(?<![a-z0-9])(?:[a-z2-7]{16}|[a-z2-7]{56})\.onion(?![a-z0-9])", re.IGNORECASE)
+# An apikey field: a quoted apikey key, followed by : or = and a quoted value. The value is
+# recorded; an empty value is ignored.
+APIKEY = re.compile(r"""(?:(?<![A-Za-z0-9_])["']api[_-]?key["']|(?<![A-Za-z0-9_"'])api[_-]?key)\s*[:=]\s*(?:"([^"]*)"|'([^']*)')""",
+                    re.IGNORECASE)
 HEX64 = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
 
 
@@ -64,6 +69,10 @@ def findings(files):
         for m in HEX64.finditer(text):
             if m.group(0).lower() not in hashes:
                 add("hex64", m.group(0).lower(), f)
+        for m in APIKEY.finditer(text):
+            value = next((g for g in m.groups() if g is not None), "")
+            if value:
+                add("apikey", value, f)
     return found
 
 
@@ -87,7 +96,7 @@ class PublicMaterialTest(unittest.TestCase):
 
     def test_allowlist_entries_have_reasons_and_are_used(self):
         present = {(kind, value) for kind, value in findings(self.files)}
-        for kind in ("base58", "hex64", "onion", "bech32"):
+        for kind in ("base58", "hex64", "onion", "bech32", "apikey"):
             for value, reason in self.allow[kind].items():
                 self.assertTrue(isinstance(reason, str) and len(reason) > 10, value)
                 self.assertIn((kind, value), present, "allowlist entry %s is no longer present; remove it" % value)
@@ -99,6 +108,7 @@ class PublicMaterialTest(unittest.TestCase):
             "onion": "http://" + "b" * 56 + ".on" + "ion/",
             "hex64": "txid " + "12" * 32,
             "bech32": "b" + "c1q" + "q" * 38,
+            "apikey-field": '{"pairing": {"api' + 'key": "' + "Z" * 24 + '"}}',
         }
         with tempfile.TemporaryDirectory(dir=ROOT) as d:
             rel = os.path.relpath(d, ROOT)
@@ -107,7 +117,7 @@ class PublicMaterialTest(unittest.TestCase):
                 with open(p, "w") as f:
                     f.write(text + "\n")
             got = findings([os.path.relpath(os.path.join(d, k + ".txt"), ROOT) for k in samples])
-            self.assertEqual({k for k, _ in got}, set(samples))
+            self.assertEqual({k for k, _ in got}, {k.split("-")[0] for k in samples})
             self.assertTrue(rel)
 
 

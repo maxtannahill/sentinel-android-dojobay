@@ -43,6 +43,41 @@
       "signer": "alice"
     },
     {
+      "id": "indented-json-2-spaces",
+      "description": "Synthetic JSON payload indented with 2 spaces, mobile layout",
+      "document": "{\n  \"release\": {\n    \"name\": \"Sentinel\",\n    \"channel\": \"stable\"\n  },\n  \"notes\": [\n    \"line one\",\n    \"line two\"\n  ],\n  \"blank\": \"\"\n}",
+      "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\n{\n  \"release\": {\n    \"name\": \"Sentinel\",\n    \"channel\": \"stable\"\n  },\n  \"notes\": [\n    \"line one\",\n    \"line two\"\n  ],\n  \"blank\": \"\"\n}\n\nBIP47: PM8TJSefPG6UUssQ7NkVqJtBrp2hgZUHaUXEX9F1kZbmT1N37SjhF9AKnMwh5i6RpcB5yFewqE5pvpHJc5HbFn3CNLPyTUWpkLVSXtA5gVWvPFPtngMt\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1DbyRMtbtnjt5WqcMZoGGU725tLKWrpJho\n\nIFEREoPyjugv/Lmp6H4qTXau49oECAWeFC3FPPeKnT2HOgk3yxfZAJFhMdtlUmqsJatQ6+yv752Ci37KJtgbkEk=\n-----END BITCOIN SIGNATURE-----\n",
+      "expect": "valid",
+      "layout": "mobile",
+      "signer": "alice"
+    },
+    {
+      "id": "indented-json-4-spaces",
+      "description": "Synthetic JSON payload indented with 4 spaces, mobile layout",
+      "document": "{\n    \"release\": {\n        \"name\": \"Sentinel\",\n        \"channel\": \"stable\"\n    },\n    \"notes\": [\n        \"line one\",\n        \"line two\"\n    ],\n    \"blank\": \"\"\n}",
+      "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\n{\n    \"release\": {\n        \"name\": \"Sentinel\",\n        \"channel\": \"stable\"\n    },\n    \"notes\": [\n        \"line one\",\n        \"line two\"\n    ],\n    \"blank\": \"\"\n}\n\nBIP47: PM8TJhsVbBaa22nzgXEZPxQtmqyHRowjMNB4uKmpQpd8MXg44oDdqyYun2by77Gr9btZ9BkUQxEfE1f5HdPvmiWSddiDYVDTf8EmbLBhoVoHW16AXG5X\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 114ud4V7BJ2h1rDk7yFxwcTD4SeraUTgFD\n\nHwMU46CyaAjIzjQHOLyzPiQaMXmRoKfMEdfkURb+u5vLZVkawkW48uEr5cAoTfd/TuIIVAXDG17euqU1k+BUvUk=\n-----END BITCOIN SIGNATURE-----\n",
+      "expect": "valid",
+      "layout": "mobile",
+      "signer": "bob"
+    },
+    {
+      "id": "indented-json-desktop",
+      "description": "Synthetic JSON payload indented with 4 spaces, desktop layout",
+      "document": "{\n    \"release\": {\n        \"name\": \"Sentinel\",\n        \"channel\": \"stable\"\n    },\n    \"notes\": [\n        \"line one\",\n        \"line two\"\n    ],\n    \"blank\": \"\"\n}",
+      "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\nAshigaru BIP47 signed message:\n{\n    \"release\": {\n        \"name\": \"Sentinel\",\n        \"channel\": \"stable\"\n    },\n    \"notes\": [\n        \"line one\",\n        \"line two\"\n    ],\n    \"blank\": \"\"\n}\n\nBIP47: PM8TJd9UpDx88KN15LvhsN8jE4yyq19sTN1u1ZCA7wNYw3N4DQheEpkQDiFWxrhr4xUmepdFcTbYg8F3Cz3FUhkQ4BWcEUa3fddYMP7myKtSx863FNaW\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1BNBMvDGSZPuqbxrS4We6SENESBLQSsgCc\n\nH641STncN5j8au0ijYZgEI0yNq3XOWycTXd1JoeQuRn1GiFlQdDftyzKG1wL5+3x8aWCRpzkXzhb+MO0ydyoQio=\n-----END BITCOIN SIGNATURE-----\n",
+      "expect": "valid",
+      "layout": "desktop",
+      "signer": "carol"
+    },
+    {
+      "id": "indented-json-split-bip47-line",
+      "description": "Synthetic indented JSON payload whose 'BIP47:' and code are on separate lines",
+      "document": "{\n    \"release\": {\n        \"name\": \"Sentinel\"\n    },\n    \"notes\": [\n        \"line one\"\n    ]\n}",
+      "signatureFile": "-----BEGIN BITCOIN SIGNED MESSAGE-----\n{\n    \"release\": {\n        \"name\": \"Sentinel\"\n    },\n    \"notes\": [\n        \"line one\"\n    ]\n}\n\nBIP47:\nPM8TJSefPG6UUssQ7NkVqJtBrp2hgZUHaUXEX9F1kZbmT1N37SjhF9AKnMwh5i6RpcB5yFewqE5pvpHJc5HbFn3CNLPyTUWpkLVSXtA5gVWvPFPtngMt\n-----BEGIN BITCOIN SIGNATURE-----\nVersion: Bitcoin-qt (1.0)\nAddress: 1DbyRMtbtnjt5WqcMZoGGU725tLKWrpJho\n\nHwNwIihmV2tqptdU8L5aZKHUYsGk713zdB42Y/gYRrJPS/fuTLBPV0qJ4KMNraqgM6EubpdzwBoyCd9i38Phaaw=\n-----END BITCOIN SIGNATURE-----\n",
+      "expect": "layout",
+      "bitcoinMessageValid": true
+    },
+    {
       "id": "body-only",
       "description": "Signed text is the document alone, no BIP47 line",
       "document": "Sentinel release attestation\nRepo: github.com/Sentinel-Watch-OSP/sentinel-android\nVersion: 6.1.0\nTag: v6.1.0\nCommit: ebf83921b7152303b77ec9e90aa97aa4bdb80cb6\nSHA256(SHA256SUMS): e53ca895a08f51fa6169b1151bf98d30f2b7649a3032aa7a5da7ce142d318100\nAPK SHA256: c87790d1d8a5542ef63dc40df482bbc19d796438fefe79077816e09555858b0e\nSigning cert SHA256: 13c1193afeecc49d3cd146865fc015bae73008013b6b04429528993c59d4bac2",

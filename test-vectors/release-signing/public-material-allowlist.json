@@ -1,5 +1,5 @@
 {
-  "about": "Allowlist for tools/sentinel-release/tests/test_public_material.py. Every bitcoin address, extended key, payment code, 64-hex value that isn't the SHA-256 of a committed file, and .onion host in test-vectors/release-signing/, tools/sentinel-release/tests/ and docs/release-signers.md must be listed here with the reason it stays. Don't add real wallet or locator material; use throwaway or synthetic values.",
+  "about": "Allowlist for tools/sentinel-release/tests/test_public_material.py. Every bitcoin address, extended key, payment code, 64-hex value that isn't the SHA-256 of a committed file, .onion host, and apikey field in test-vectors/release-signing/, tools/sentinel-release/tests/ and docs/release-signers.md must be listed here with the reason it stays. Don't add real wallet or locator material; use throwaway or synthetic values.",
   "base58": {
     "114ud4V7BJ2h1rDk7yFxwcTD4SeraUTgFD": "throwaway test signer bob, derived from the public label in throwaway-signers.json (seed = sha256 of the label); test only, mainnet notification address",
     "15tTbkTgb9nJTDUjtZzeV6mu3PVr5tjJfM": "throwaway test signer dave (unlisted), derived from the public label in throwaway-signers.json (seed = sha256 of the label); test only, mainnet notification address",
@@ -41,13 +41,7 @@
     "d3e6f94a2f6af4ac2edb8998072aad92098db73558c323777abf5bd1082d970a": "second half of the seed in the published BIP47 specification test vector",
     "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff": "placeholder hash in the wrong-apk-hash vector"
   },
-  "onion": {
-    "b3krcphqdbrzkblvti2eiuogfrx6b5lynenv5dxjwsw7hq47dlrc4pid.onion": "inside the signed bytes of a real signature (pasted-wanderingking: pairing url); changing it would break the signature",
-    "dojobayeryasshgghz537de5ckgd5hhi4z5sdeil3roeh65fwhdnu2yd.onion": "inside the signed bytes of a real signature (dojobay-operator-max: the whole signed text); changing it would break the signature",
-    "dojobayfr6h424cerp5alml2jazqr2rjeestajzdvc6r5gbrcv6opmad.onion": "inside the signed bytes of a real signature (pasted-tetragrammalol: pairing url); changing it would break the signature",
-    "mempoolhqx4isw62xs7abwphsq7ldayuidyx2v2oethdhhj6mlo2r6ad.onion": "inside the signed bytes of a real signature (pasted-wanderingking and dojobay-seed-split-bip47-max: explorer url); changing it would break the signature",
-    "rwijn27ypfktrhsyrfnob66sjdgpyw6cvlk3ijzyzpj6w36emyk5x5ad.onion": "inside the signed bytes of a real signature (dojobay-seed-split-bip47-max: pairing url); changing it would break the signature",
-    "wsikuyjkchmaeogax6glad4bjm3oqxaepmdq73d45ozwt2ljecpez3yd.onion": "inside the signed bytes of a real signature (pasted-tetragrammalol: explorer url); changing it would break the signature"
-  },
-  "bech32": {}
+  "onion": {},
+  "bech32": {},
+  "apikey": {}
 }

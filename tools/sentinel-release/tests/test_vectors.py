@@ -84,17 +84,35 @@ class VectorsTest(unittest.TestCase):
                                      sl.by_id(case["signer"]).notification_address)
         self.assertTrue({31, 32} <= headers)
         signed_by = {c["signer"] for c in data["cases"] if c["expect"] == "valid"}
-        self.assertEqual(signed_by, {"maxtannahill", "tetragrammalol", "wanderingking"})
+        self.assertEqual(signed_by, {"maxtannahill"})
+        # Real vectors are kept only where the signed payload has no operational material.
+        for case in data["cases"]:
+            self.assertNotIn("apikey", case["document"].lower(), case["id"])
+            self.assertNotIn(".onion", case["document"].lower(), case["id"])
 
     def test_indented_multiline_bodies_survive_parsing(self):
-        data = load("real-signatures.json")
-        for case in data["cases"]:
-            if case["id"].startswith("pasted-"):
+        # Whitespace and indentation coverage: synthetic JSON payloads signed with throwaway keys.
+        data = load("signatures.throwaway.json")
+        sl = signers.load(os.path.join(V, data["signerList"]))
+        cases = [c for c in data["cases"] if c["id"].startswith("indented-json-")]
+        self.assertGreaterEqual(len(cases), 4)
+        indents = set()
+        for case in cases:
+            with self.subTest(case["id"]):
                 armor = signedmsg.parse_armor(case["signatureFile"].encode())
-                self.assertIn("\n    ", case["document"])
-                self.assertTrue(armor.signed_text.startswith(case["document"]))
+                unit = 2 if "2-spaces" in case["id"] else 4
+                self.assertIn("\n" + " " * unit + '"', case["document"])
                 spaces = [len(line) - len(line.lstrip(" ")) for line in armor.signed_text.split("\n")]
-                self.assertGreaterEqual(max(spaces), 4)
+                indents.add(max(spaces))
+                code, res = outcome(lambda: signedmsg.verify_signature_file(case["signatureFile"].encode(), case["document"], sl))
+                self.assertEqual(code, case["expect"])
+                if res:
+                    from sentinel_release import layouts
+                    self.assertEqual(armor.signed_text, layouts.wrap(res.layout, case["document"], res.signer.payment_code))
+                if case.get("bitcoinMessageValid"):
+                    self.assertEqual(signedmsg.recover_address(armor.signed_text, armor.signature),
+                                     sl.by_id("alice").notification_address)
+        self.assertTrue({4, 8} <= indents)
 
     def test_release_vectors(self):
         rel = os.path.join(V, "releases")
