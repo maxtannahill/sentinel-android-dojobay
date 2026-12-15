@@ -83,11 +83,13 @@ def cmd_notice(args):
 METADATA_ONLY_OK = "METADATA ONLY: not full verification (the APK's signatures were not checked with apksigner)"
 
 
-def _print_report(report, as_json, ok, error=None, metadata_only=False):
+def _print_report(report, as_json, ok, error=None, metadata_only=False, signed_only=False):
     if as_json:
         data = report.as_dict(ok, error)
         data["metadataOnly"] = bool(metadata_only)
-        data["fullVerification"] = bool(ok and not metadata_only)
+        data["signedOnly"] = bool(signed_only)
+        # Full verification means the signed files and the APK, including apksigner.
+        data["fullVerification"] = bool(ok and not metadata_only and not signed_only)
         print(json.dumps(data, indent=2, sort_keys=True))
         return
     for doc, results in report.signatures.items():
@@ -141,9 +143,10 @@ def cmd_verify(args):
             for path, status in remote.compare(args.remote, remote.parse_socks(args.tor_socks), local, msg.tag, notice_files, caps):
                 report.checks.append("remote %s: %s" % (path, status))
     except ReleaseError as exc:
-        _print_report(report, args.json, False, exc, args.metadata_only)
+        _print_report(report, args.json, False, exc, args.metadata_only, args.signed_only)
         return 1
-    _print_report(report, args.json, True, metadata_only=args.metadata_only and not args.signed_only)
+    _print_report(report, args.json, True, metadata_only=args.metadata_only and not args.signed_only,
+                  signed_only=args.signed_only)
     return 0
 
 

@@ -125,6 +125,30 @@ class EndToEndTest(unittest.TestCase):
                         "--now", "2027-02-01T00:00:00Z")
         self.assertEqual(json.loads(out)["error"]["code"], "cert")
 
+    def test_json_signed_only_is_not_full_verification(self):
+        self.sign()
+        base = ("verify", self.rel, "--signers", self.signers_path, "--cert", fixtures.TEST_CERT_SHA256,
+                "--now", "2027-02-01T00:00:00Z", "--json")
+        code, out = run(*base, "--signed-only")
+        self.assertEqual(code, 0, out)
+        report = json.loads(out)
+        self.assertTrue(report["ok"])
+        self.assertTrue(report["signedOnly"])
+        self.assertFalse(report["metadataOnly"])
+        self.assertFalse(report["fullVerification"])
+        # --signed-only skips the APK, so it isn't metadata-only even when combined.
+        code, out = run(*base, "--signed-only", "--metadata-only")
+        report = json.loads(out)
+        self.assertTrue(report["signedOnly"])
+        self.assertFalse(report["fullVerification"])
+        # Without --signed-only, the metadata-only path reports itself as before.
+        code, out = run(*base, "--metadata-only")
+        self.assertEqual(code, 0, out)
+        report = json.loads(out)
+        self.assertFalse(report["signedOnly"])
+        self.assertTrue(report["metadataOnly"])
+        self.assertFalse(report["fullVerification"])
+
     def test_lowercase_tag_written_and_uppercase_or_rc_refused(self):
         self.assertIn(b"\nTag: v6.1.0\n", self.read("MESSAGE.txt"))
         self.assertIn(b"\nTag: v6.1.0\n", self.read("UPDATE-NOTICE.txt"))

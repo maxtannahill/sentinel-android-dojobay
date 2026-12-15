@@ -152,6 +152,21 @@ class ApkSignatureTest(unittest.TestCase):
         self.assertEqual(out.splitlines()[-1], "OK")
         self.assertIn("apksigner verify", out)
 
+    def test_json_full_verification_and_signed_only(self):
+        self.build_release(self.signed)
+        code, out = self.verify("--json")
+        self.assertEqual(code, 0, out)
+        report = json.loads(out)
+        self.assertTrue(report["fullVerification"])
+        self.assertFalse(report["signedOnly"])
+        self.assertFalse(report["metadataOnly"])
+        code, out = self.verify("--json", "--signed-only")
+        self.assertEqual(code, 0, out)
+        report = json.loads(out)
+        self.assertTrue(report["ok"])
+        self.assertTrue(report["signedOnly"])
+        self.assertFalse(report["fullVerification"])
+
     def test_missing_apksigner_fails_closed(self):
         self.build_release(self.signed)
         self.with_path(path_without_apksigner())
