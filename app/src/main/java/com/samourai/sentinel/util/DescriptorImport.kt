@@ -169,6 +169,10 @@ internal object DescriptorImportParser {
     private val B58_RUN = Regex("[$B58]+")
     private val HEX_RUN = Regex("[0-9a-fA-F]+")
     private val BECH32_RUN = Regex("[0-9A-Za-z]+")
+
+    /** Lengths, in characters, of a Base58 extended public key and of a Base58 address. */
+    private val EXTENDED_KEY_LENGTH = 111..112
+    private val ADDRESS_LENGTH = 26..35
     private val COMPRESSED_HEX = Regex("^0[23][0-9a-fA-F]{64}$")
     private val UNCOMPRESSED_HEX = Regex("^04[0-9a-fA-F]{128}$")
 
@@ -262,6 +266,10 @@ internal object DescriptorImportParser {
         }
         val found = HashSet<Boolean>()
         for (run in B58_RUN.findAll(body)) {
+            // Only runs that could be an extended key or a Base58 address
+            // are decoded: Base58 decoding is quadratic in the run's length.
+            val length = run.value.length
+            if (length !in EXTENDED_KEY_LENGTH && length !in ADDRESS_LENGTH) continue
             val raw = try {
                 Base58.decodeChecked(run.value)
             } catch (_: Exception) {
