@@ -1,5 +1,6 @@
 """APK signature checks: apksigner is required for full verification,
-rotation (v2 and v3 signers differ) is refused, and a bad APK signature fails.
+rotation (any signer difference across v2, v3 and v3.1, including
+apksigner's default v3.1 rotation) is refused, and a bad APK signature fails.
 
 The signed APKs are built at test time with throwaway keys made by keytool,
 and signed with apksigner. The tests are skipped when keytool or apksigner
@@ -17,7 +18,8 @@ import zipfile
 
 import fixtures
 from fixtures import ALICE, BOB
-from sentinel_release import apk
+from sentinel_release import apk, pins, sums, verify
+from sentinel_release.documents import message
 from test_cli import APK, TAG, ZIP, git, run
 
 # The tool looks for apksigner on PATH only, so these tests need it there too.
@@ -79,6 +81,12 @@ class ApkSignatureTest(unittest.TestCase):
         cls.rotated = os.path.join(cls.keys, "rotated.apk")
         sign(raw, cls.rotated, cls.ks1, "--next-signer", "--ks", cls.ks2, "--ks-pass", "pass:" + PASSWORD,
              "--lineage", lineage, "--rotation-min-sdk-version", "28", "--v1-signing-enabled", "false")
+        # apksigner's default rotation: no --rotation-min-sdk-version, so the old
+        # signer stays in v2 and v3 and the new one goes in the v3.1 block (SDK 33+).
+        # v1 too, so apksigner verify passes and only the rotation rules refuse it.
+        cls.default_rotated = os.path.join(cls.keys, "default-rotated.apk")
+        sign(raw, cls.default_rotated, cls.ks1, "--next-signer", "--ks", cls.ks2, "--ks-pass", "pass:" + PASSWORD,
+             "--lineage", lineage, "--v1-signing-enabled", "true")
 
     @classmethod
     def tearDownClass(cls):
@@ -111,11 +119,20 @@ class ApkSignatureTest(unittest.TestCase):
 
     def build_release(self, apk_path):
         shutil.copy(apk_path, self.p(APK))
-        cert = apk.read_apk(self.p(APK)).cert_sha256
+        info = apk.read_apk(self.p(APK))
+        cert = info.cert_sha256
         self.assertEqual(run("sums", "--apk", self.p(APK), "--source-zip", self.p(ZIP), "-o", self.p("SHA256SUMS"))[0], 0)
-        code, out = run("message", "--apk", self.p(APK), "--sums", self.p("SHA256SUMS"), "--tag", TAG,
-                        "--commit", self.commit, "-o", self.p("MESSAGE.txt"))
-        self.assertEqual(code, 0, out)
+        if info.rotation:
+            # The message command refuses a rotated APK, so write MESSAGE.txt
+            # directly, naming the certificate the old v2/v3 signer uses.
+            msg = message.build(pins.REPO, TAG[1:], self.commit, sums.sha256_file(self.p("SHA256SUMS")),
+                                sums.sha256_file(self.p(APK)), cert)
+            with open(self.p("MESSAGE.txt"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(msg.render())
+        else:
+            code, out = run("message", "--apk", self.p(APK), "--sums", self.p("SHA256SUMS"), "--tag", TAG,
+                            "--commit", self.commit, "-o", self.p("MESSAGE.txt"))
+            self.assertEqual(code, 0, out)
         code, out = run("notice", "--message", self.p("MESSAGE.txt"), "--sums", self.p("SHA256SUMS"),
                         "--changelog", self.changelog, "--issued", "2027-01-15T12:00:00Z", "-o", self.p("UPDATE-NOTICE.txt"))
         self.assertEqual(code, 0, out)
@@ -220,6 +237,39 @@ class ApkSignatureTest(unittest.TestCase):
             self.assertIn("rotation-unsupported", out)
             self.assertIn("rotation unsupported", out)
             self.assertNotIn("warning:", out)
+
+    def test_default_v31_rotation_is_rotation_unsupported(self):
+        info = apk.read_apk(self.default_rotated)
+        # v2 and v3 agree on the old signer; only the v3.1 block names the new one.
+        self.assertEqual(info.v2_cert_sha256, info.cert_sha256)
+        self.assertEqual(info.signers["v2"], info.signers["v3"])
+        self.assertIn("v3.1", info.signers)
+        self.assertNotEqual(info.signers["v3.1"], info.signers["v3"])
+        self.build_release(self.default_rotated)
+        for extra in ((), ("--json",), ("--metadata-only",), ("--metadata-only", "--json")):
+            code, out = self.verify(*extra)
+            self.assertNotSuccess(code, out)
+            self.assertIn("rotation-unsupported", out)
+            self.assertIn("rotation unsupported", out)
+            self.assertNotIn("METADATA ONLY", out)
+            if "--json" in extra:
+                data = json.loads(out)
+                self.assertEqual(data["error"]["code"], "rotation-unsupported")
+                self.assertFalse(data["ok"])
+                self.assertFalse(data["fullVerification"])
+
+    def test_message_refuses_rotated_apks(self):
+        shutil.copy(self.signed, self.p(APK))
+        self.assertEqual(run("sums", "--apk", self.p(APK), "--source-zip", self.p(ZIP), "-o", self.p("SHA256SUMS"))[0], 0)
+        for rotated in (self.rotated, self.default_rotated):
+            with self.subTest(os.path.basename(rotated)):
+                shutil.copy(rotated, self.p(APK))
+                run("sums", "--apk", self.p(APK), "--source-zip", self.p(ZIP), "-o", self.p("SHA256SUMS"), "--force")
+                code, out = run("message", "--apk", self.p(APK), "--sums", self.p("SHA256SUMS"), "--tag", TAG,
+                                "--commit", self.commit, "-o", self.p("MESSAGE.txt"), "--force")
+                self.assertEqual(code, 1, out)
+                self.assertIn("rotation unsupported", out)
+                self.assertFalse(os.path.exists(self.p("MESSAGE.txt")))
 
 
 if __name__ == "__main__":

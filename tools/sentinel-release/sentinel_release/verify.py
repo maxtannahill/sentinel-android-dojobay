@@ -172,12 +172,11 @@ def verify_assets(release_dir, note, msg, entries, package=pins.PACKAGE, report=
         raise ReleaseError(errors.APK_PACKAGE, "APK package is %s, expected %s" % (info.package, package))
     if info.version_code != common.version_code(msg.version):
         raise ReleaseError(errors.APK_VERSION_CODE, "APK versionCode %d doesn't match %s" % (info.version_code, msg.version))
+    # Rotation first, so a rotated APK is always refused as rotation-unsupported,
+    # with or without --metadata-only, whichever certificate MESSAGE.txt names.
+    apk.check_no_rotation(info)
     if info.cert_sha256 != msg.cert_sha256:
         raise ReleaseError(errors.CERT, "APK is signed by %s, MESSAGE.txt names %s" % (info.cert_sha256, msg.cert_sha256))
-    if info.v2_cert_sha256 and info.v2_cert_sha256 != info.cert_sha256:
-        raise ReleaseError(errors.ROTATION_UNSUPPORTED,
-                           "rotation unsupported: the APK's v2 signer %s differs from its v3 signer %s"
-                           % (info.v2_cert_sha256, info.cert_sha256))
     if use_apksigner:
         cert = _apksigner_cert(apk_path)
         if cert is None:

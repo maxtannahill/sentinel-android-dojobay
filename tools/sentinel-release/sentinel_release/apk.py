@@ -1,9 +1,16 @@
 """Read the package name, versionCode and signing certificate from an APK.
 
-This reads the binary AndroidManifest.xml and the APK Signing Block (v3,
-falling back to v2). It does not check the APK's signatures
+This reads the binary AndroidManifest.xml and the APK Signing Block: the
+v2, v3 and v3.1 blocks. It does not check the APK's signatures
 cryptographically; apksigner does that, and verify runs it when it's on
 PATH.
+
+Key rotation is unsupported. An APK counts as rotated when its v2, v3 and
+v3.1 blocks don't all name one and the same signer certificate (every
+signer in every block is compared), or when a v3 or v3.1 signer carries a
+proof-of-rotation lineage or a rotation minimum SDK attribute. apksigner
+puts a rotated signer in v3.1 by default and keeps the old one in v2 and
+v3, so reading v2 and v3 alone misses the default layout.
 """
 
 import hashlib
@@ -16,6 +23,16 @@ from .errors import ReleaseError
 APK_SIG_BLOCK_MAGIC = b"APK Sig Block 42"
 V2_BLOCK_ID = 0x7109871A
 V3_BLOCK_ID = 0xF05368C0
+V31_BLOCK_ID = 0x1B93AD61
+# Additional attributes in v3 and v3.1 signed data that only a rotated
+# signing setup writes.
+PROOF_OF_ROTATION_ATTR_ID = 0x3BA06F8C
+ROTATION_MIN_SDK_VERSION_ATTR_ID = 0x559F8B02
+ROTATION_ATTRS = {
+    PROOF_OF_ROTATION_ATTR_ID: "a proof-of-rotation lineage",
+    ROTATION_MIN_SDK_VERSION_ATTR_ID: "a rotation minimum SDK version",
+}
+SCHEMES = (("v2", V2_BLOCK_ID), ("v3", V3_BLOCK_ID), ("v3.1", V31_BLOCK_ID))
 
 RES_STRING_POOL = 0x0001
 RES_XML = 0x0003
@@ -29,12 +46,27 @@ UTF8_FLAG = 0x100
 
 
 class ApkInfo:
-    def __init__(self, package, version_code, cert_sha256, scheme, v2_cert_sha256=None):
+    def __init__(self, package, version_code, cert_sha256, scheme, v2_cert_sha256=None, signers=None, rotation=None):
         self.package = package
         self.version_code = version_code
         self.cert_sha256 = cert_sha256
         self.scheme = scheme
         self.v2_cert_sha256 = v2_cert_sha256
+        # scheme -> list of signer certificate SHA-256 digests, one per signer.
+        self.signers = signers or {}
+        # None, or why the APK counts as rotated.
+        self.rotation = rotation
+
+    @property
+    def cert_digests(self):
+        """Every signer certificate digest in every block, distinct, sorted."""
+        return sorted({d for digests in self.signers.values() for d in digests})
+
+
+def check_no_rotation(info):
+    """Refuse a rotated APK, whatever else matches."""
+    if info.rotation:
+        raise ReleaseError(errors.ROTATION_UNSUPPORTED, "rotation unsupported: %s" % info.rotation)
 
 
 def _fail(msg):
@@ -150,16 +182,51 @@ def signing_block(data):
     return pairs
 
 
-def _first_cert(block):
+class _Signer:
+    def __init__(self, cert_sha256, rotation_attrs):
+        self.cert_sha256 = cert_sha256
+        self.rotation_attrs = rotation_attrs
+
+
+def _signers(block, scheme):
+    """Each signer's certificate digest (the first certificate, which is the
+    signer's own) and any rotation attributes in its signed data."""
     signers = _seq(_lp(block, 0)[0])
-    if len(signers) != 1:
+    if not signers:
+        _fail("APK %s block has no signer" % scheme)
+    if scheme == "v2" and len(signers) != 1:
         _fail("APK must have exactly one signer, has %d" % len(signers))
-    signed_data, _ = _lp(signers[0], 0)
-    _digests, off = _lp(signed_data, 0)
-    certs = _seq(_lp(signed_data, off)[0])
-    if not certs:
-        _fail("APK signer has no certificate")
-    return hashlib.sha256(certs[0]).hexdigest()
+    out = []
+    for raw in signers:
+        signed_data, _ = _lp(raw, 0)
+        _digests, off = _lp(signed_data, 0)
+        certs_seq, off = _lp(signed_data, off)
+        certs = _seq(certs_seq)
+        if not certs:
+            _fail("APK signer has no certificate")
+        attrs = []
+        if scheme != "v2" and off < len(signed_data):
+            # v3 and v3.1: minSdkVersion, maxSdkVersion, then the additional attributes.
+            struct.unpack_from("<II", signed_data, off)
+            for attr in _seq(_lp(signed_data, off + 8)[0]):
+                (attr_id,) = struct.unpack_from("<I", attr, 0)
+                if attr_id in ROTATION_ATTRS:
+                    attrs.append(ROTATION_ATTRS[attr_id])
+        out.append(_Signer(hashlib.sha256(certs[0]).hexdigest(), attrs))
+    return out
+
+
+def _rotation(signers):
+    """Why the APK counts as rotated, or None."""
+    digests = {s.cert_sha256 for found in signers.values() for s in found}
+    if len(digests) > 1:
+        parts = ["%s %s" % (scheme, "/".join(s.cert_sha256 for s in found)) for scheme, found in signers.items()]
+        return "the APK's signer certificates differ across its signature blocks (%s)" % ", ".join(parts)
+    for scheme, found in signers.items():
+        for s in found:
+            if s.rotation_attrs:
+                return "the APK's %s signer carries %s" % (scheme, s.rotation_attrs[0])
+    return None
 
 
 def read_apk(path):
@@ -167,11 +234,13 @@ def read_apk(path):
         data = f.read()
     try:
         pairs = signing_block(data)
-        v3 = _first_cert(pairs[V3_BLOCK_ID]) if V3_BLOCK_ID in pairs else None
-        v2 = _first_cert(pairs[V2_BLOCK_ID]) if V2_BLOCK_ID in pairs else None
+        found = {}
+        for scheme, block_id in SCHEMES:
+            if block_id in pairs:
+                found[scheme] = _signers(pairs[block_id], scheme)
     except struct.error:
         _fail("corrupt APK Signing Block")
-    if v3 is None and v2 is None:
+    if "v2" not in found and "v3" not in found:
         _fail("APK has no v2 or v3 signature")
     try:
         with zipfile.ZipFile(path) as z:
@@ -179,4 +248,8 @@ def read_apk(path):
     except (zipfile.BadZipFile, KeyError):
         _fail("APK has no AndroidManifest.xml")
     package, version_code = parse_manifest(manifest)
-    return ApkInfo(package, version_code, v3 or v2, "v3" if v3 else "v2", v2)
+    scheme = "v3" if "v3" in found else "v2"
+    cert = found[scheme][0].cert_sha256
+    v2 = found["v2"][0].cert_sha256 if "v2" in found else None
+    digests = {k: [s.cert_sha256 for s in v] for k, v in found.items()}
+    return ApkInfo(package, version_code, cert, scheme, v2, digests, _rotation(found))

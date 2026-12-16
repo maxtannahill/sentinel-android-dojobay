@@ -117,7 +117,33 @@ def _signing_block(cert, block_id=0x7109871A):
     return struct.pack("<Q", size) + pairs + struct.pack("<Q", size) + b"APK Sig Block 42"
 
 
-def build_apk(package="com.samourai.sentinel", version_code=60100000, cert=TEST_CERT, filler=b""):
+V2 = 0x7109871A
+V3 = 0xF05368C0
+V31 = 0x1B93AD61
+
+
+def _v3_signer(cert, min_sdk, max_sdk, attrs):
+    attr_bytes = b"".join(_lp(struct.pack("<I", attr_id) + value) for attr_id, value in attrs)
+    signed_data = _lp(b"") + _lp(_lp(cert)) + struct.pack("<II", min_sdk, max_sdk) + _lp(attr_bytes)
+    return _lp(signed_data) + struct.pack("<II", min_sdk, max_sdk) + _lp(b"") + _lp(b"throwaway public key")
+
+
+def signing_block_of(blocks):
+    """An APK Signing Block from (block id, [signer]) pairs. A v2 signer is a
+    certificate; a v3 or v3.1 signer is (certificate, minSdk, maxSdk, [(attribute id, value)])."""
+    pairs = b""
+    for block_id, signers in blocks:
+        if block_id == V2:
+            raw = [_lp(_lp(b"") + _lp(_lp(cert)) + _lp(b"")) + _lp(b"") + _lp(b"throwaway public key") for cert in signers]
+        else:
+            raw = [_v3_signer(*signer) for signer in signers]
+        value = _lp(b"".join(_lp(r) for r in raw))
+        pairs += struct.pack("<QI", 4 + len(value), block_id) + value
+    size = len(pairs) + 8 + 16
+    return struct.pack("<Q", size) + pairs + struct.pack("<Q", size) + b"APK Sig Block 42"
+
+
+def build_apk(package="com.samourai.sentinel", version_code=60100000, cert=TEST_CERT, filler=b"", blocks=None):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:
         for name, data in (("AndroidManifest.xml", build_manifest(package, version_code)), ("classes.dex", b"dex\n035\0" + filler)):
@@ -126,7 +152,7 @@ def build_apk(package="com.samourai.sentinel", version_code=60100000, cert=TEST_
     data = buf.getvalue()
     eocd = data.rfind(b"PK\x05\x06")
     (cd_offset,) = struct.unpack_from("<I", data, eocd + 16)
-    block = _signing_block(cert)
+    block = _signing_block(cert) if blocks is None else signing_block_of(blocks)
     new_eocd = data[eocd:eocd + 16] + struct.pack("<I", cd_offset + len(block)) + data[eocd + 20:]
     return data[:cd_offset] + block + data[cd_offset:eocd] + new_eocd
 

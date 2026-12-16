@@ -47,6 +47,7 @@ def cmd_message(args):
     if sums.zip_entry(entries) != sums.source_zip_name(args.tag):
         raise ReleaseError(errors.CHAIN_MISMATCH, "SHA256SUMS source zip doesn't match the tag")
     info = apk.read_apk(args.apk)
+    apk.check_no_rotation(info)
     if info.package != args.package:
         raise ReleaseError(errors.APK_PACKAGE, "APK package is %s, expected %s" % (info.package, args.package))
     if info.version_code != common.version_code(version):
