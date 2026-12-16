@@ -108,6 +108,31 @@ class NoticeTest(unittest.TestCase):
             with self.assertRaises(ReleaseError):
                 notice.parse(bad.encode())
 
+    def test_apk_bytes_match_the_app(self):
+        good = make_notice().render()
+        notice.parse(good.replace("APK bytes: 58269082", "APK bytes: 999999999999").encode())
+        for value in ("1000000000000", "0058269082", "0", "", "+58269082", "-1", "5826 9082", "58269082.0",
+                      "\u0665\u0668\u0662\u0666\u0669\u0660\u0668\u0662", "\u00b2", "\uff15"):
+            with self.subTest(value=value):
+                with self.assertRaises(ReleaseError) as cm:
+                    notice.parse(good.replace("APK bytes: 58269082", "APK bytes: " + value).encode())
+                self.assertEqual(cm.exception.code, "document-format")
+        with self.assertRaises(ReleaseError):
+            make_notice(apk_bytes=10 ** 12)
+
+    def test_only_ascii_digits_in_times(self):
+        good = make_notice().render()
+        arabic_indic = "".join(chr(0x0660 + int(c)) if c.isdigit() else c for c in "2027-01-15T12:00:00Z")
+        for field in ("Issued", "Expires"):
+            line = [l for l in good.split("\n") if l.startswith(field + ": ")][0]
+            for value in (arabic_indic, "\u0968027-01-15T12:00:00Z", "2027-01-15T12:00:0\u06f0Z"):
+                with self.subTest(field=field, value=value):
+                    with self.assertRaises(ReleaseError) as cm:
+                        notice.parse(good.replace(line, field + ": " + value).encode())
+                    self.assertEqual(cm.exception.code, "document-format")
+        with self.assertRaises(ReleaseError):
+            notice.parse_time(arabic_indic, "--now")
+
     def test_signature_file_cap_bounds_the_notice(self):
         # 20 lines of 70 characters fits; a changelog of 1,500 multi-byte
         # characters would not fit in a 4 KiB signature file.

@@ -93,7 +93,7 @@ def extract_json_block(markdown):
         raise ReleaseError(errors.SIGNER_LIST, "signer-list block isn't valid JSON: %s" % exc)
 
 
-_ROW_RE = re.compile(r"^\| *([^|]+?) *\| *([a-z0-9]+) *\| *(PM8T\w+) *\| *(1\w+) *\|$")
+_ROW_RE = re.compile(r"^\| *([^|]+?) *\| *([a-z0-9]+) *\| *(PM8T[A-Za-z0-9]+) *\| *(1[A-Za-z0-9]+) *\|$")
 
 
 def table_rows(markdown):
@@ -116,7 +116,7 @@ def load_markdown(path=None):
     expected = [(s.name, s.id, s.payment_code, s.notification_address) for s in signer_list.signers]
     if rows != expected:
         raise ReleaseError(errors.SIGNER_LIST, "the table in %s doesn't match its json block" % os.path.basename(path))
-    m = re.search(r"Threshold: \*\*(\d+) of (\d+)\*\*", text)
+    m = re.search(r"Threshold: \*\*([0-9]+) of ([0-9]+)\*\*", text)
     if not m or int(m.group(1)) != signer_list.threshold or int(m.group(2)) != len(signer_list.signers):
         raise ReleaseError(errors.SIGNER_LIST, "the stated threshold doesn't match the json block")
     return signer_list

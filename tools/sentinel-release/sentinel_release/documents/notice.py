@@ -16,6 +16,7 @@ TITLE = "Sentinel update notice"
 CAP = 16 * 1024
 CHANGELOG_MAX_LINES = 20
 CHANGELOG_MAX_CHARS = 1500
+APK_BYTES_MAX_DIGITS = 12  # the app's limit; 13 digits would be 1 TB or more
 VALIDITY = datetime.timedelta(days=180)
 CHANNELS = ("stable",)
 KEYS = (
@@ -166,8 +167,8 @@ def parse(data):
     common.require(common.COMMIT, v["Commit"], "Commit")
     common.require(common.HEX64, v["SHA256(MESSAGE.txt)"], "SHA256(MESSAGE.txt)")
     common.require(common.APK_NAME, v["APK file"], "APK file")
-    if not v["APK bytes"].isdigit() or v["APK bytes"].startswith("0") or not v["APK bytes"].isascii():
-        raise ReleaseError(errors.DOCUMENT_FORMAT, "APK bytes must be a positive integer")
+    if not common.is_ascii_digits(v["APK bytes"], APK_BYTES_MAX_DIGITS) or v["APK bytes"].startswith("0"):
+        raise ReleaseError(errors.DOCUMENT_FORMAT, "APK bytes must be a positive integer of at most %d ASCII digits" % APK_BYTES_MAX_DIGITS)
     issued = parse_time(v["Issued"], "Issued")
     expires = parse_time(v["Expires"], "Expires")
     if not issued < expires <= issued + VALIDITY:

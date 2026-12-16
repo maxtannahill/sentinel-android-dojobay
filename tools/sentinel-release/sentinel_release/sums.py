@@ -15,7 +15,7 @@ from .documents.common import APK_NAME
 
 FILE_NAME = "SHA256SUMS"
 CAP = 4 * 1024
-SOURCE_ZIP = re.compile(r"sentinel-android-[vV](\d+\.\d+\.\d+)-source\.zip")  # capital V only for historical tags
+SOURCE_ZIP = re.compile(r"sentinel-android-[vV]([0-9]+\.[0-9]+\.[0-9]+)-source\.zip")  # capital V only for historical tags
 _LINE = re.compile(r"([0-9a-f]{64})  ([A-Za-z0-9][A-Za-z0-9._-]{0,119})")
 
 

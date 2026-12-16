@@ -13,8 +13,15 @@ TAG_PREFIX = "v"  # Release tags use a lowercase v (settled in #823), for exampl
 HISTORICAL_TAG_PREFIX = "V"  # Accepted when verifying, for tags written with a capital V, as V6.0.0 was.
 RC_SUFFIX = "-dojobay."  # Release candidates: v<major>.<minor>.<patch>-dojobay.N
 APK_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}\.apk")
-TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+# ASCII digits only, as the app's parser: Python's \d also matches other
+# scripts' digits, such as Arabic-Indic, and strptime accepts them.
+TIMESTAMP = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 REPO = "github.com/Sentinel-Watch-OSP/sentinel-android"
+
+
+def is_ascii_digits(text, max_len):
+    """1 to max_len ASCII digits, the only digits the app accepts."""
+    return 0 < len(text) <= max_len and all("0" <= c <= "9" for c in text)
 
 
 def parse_version(text):
