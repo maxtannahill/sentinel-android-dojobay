@@ -12,6 +12,8 @@ Shared vectors for every implementation of the release signature rules: `tools/s
 
 The release cases use the lowercase tag style settled in #823: `Tag: v6.1.0`, and the source zip `sentinel-android-v6.1.0-source.zip`. `historical-uppercase-tag` is a valid release whose `Tag` and source zip use the capital `V` that `V6.0.0` used; it shows that verification still accepts that form. APK file names follow the published release assets, `Sentinel_<tag>_production.apk`: `Sentinel_v6.1.0_production.apk` in the lowercase cases, and `Sentinel_V6.1.0_production.apk` in `historical-uppercase-tag`, as in the published `Sentinel_V6.0.0_production.apk`.
 
+Four release cases pin down parsing parity with the app's Kotlin parser: `apk-bytes-13-digits` (`APK bytes` is at most 12 digits), `changelog-non-bmp-over-limit` (the 1,500 changelog limit counts UTF-16 code units, so 750 emoji are 1,502), `issued-arabic-indic-digits` (ASCII digits only) and `changelog-nel-line-end` (valid: U+0085 is neither whitespace to the app's trimming nor a refused control).
+
 Signed texts are stored as JSON strings, so their bytes (LF line endings, indentation, no trailing newline) are exact.
 
 ## Real vectors

@@ -62,7 +62,8 @@ def base_files(**over):
         "APK file": APK_NAME, "APK bytes": str(len(apk)),
         "Issued": notice.format_time(issued), "Expires": notice.format_time(issued + notice.VALIDITY),
         "Security fix": "no", "Minimum supported version": "6.0.0", "Signer list": "unchanged",
-    }, CHANGELOG)
+    }, over.get("changelog", CHANGELOG))
+    note.fields.update(over.get("notice_fields", {}))
     return {"SHA256SUMS": sums_text.encode(), "MESSAGE.txt": msg_text.encode(), "UPDATE-NOTICE.txt": note.render().encode()}
 
 
@@ -136,6 +137,16 @@ def release_cases():
     f = sign_all(base)
     f["MESSAGE.txt"] = f["MESSAGE.txt"] + b"\n"
     add("trailing-newline-message", "MESSAGE.txt ends with a newline", f, "message-hash")
+    # Parsing parity with the app's Kotlin parser, signed so only the notice rules decide.
+    add("apk-bytes-13-digits", "APK bytes has 13 digits; the limit is 12",
+        sign_all(base_files(notice_fields={"APK bytes": "1000000000000"})), "document-format")
+    add("changelog-non-bmp-over-limit", "A changelog of 750 emoji: 752 code points but 1,502 UTF-16 code units, over the 1,500 limit",
+        sign_all(base_files(changelog=["- " + "\U0001F600" * 750])), "document-format")
+    arabic_indic = "".join(chr(0x0660 + int(c)) if c.isdigit() else c for c in notice.format_time(ISSUED))
+    add("issued-arabic-indic-digits", "Issued is written with Arabic-Indic digits; only ASCII digits are accepted",
+        sign_all(base_files(notice_fields={"Issued": arabic_indic})), "document-format")
+    add("changelog-nel-line-end", "A changelog line ends with U+0085 (NEL), which isn't whitespace to the app's trimming and isn't a refused control",
+        sign_all(base_files(changelog=["- In-app updates over Tor\u0085", CHANGELOG[1]])), "valid")
     return cases
 
 
