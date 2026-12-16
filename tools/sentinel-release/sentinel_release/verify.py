@@ -243,14 +243,22 @@ def verify_source(git_dir, msg, zip_path, report=None):
             tree[path.decode("utf-8", "surrogateescape")] = (mode, oid)
     prefix = "sentinel-android-%s/" % msg.tag
     seen = {}
+    names = set()
     with zipfile.ZipFile(zip_path) as z:
         comment = z.comment.decode(errors="replace")
         if comment and comment != msg.commit:
             raise ReleaseError(errors.SOURCE_ZIP, "zip comment names commit %s" % comment)
         for info in z.infolist():
+            # A repeated path is ambiguous: extractors disagree on which copy
+            # wins, so the zip must not hold one, even if the last copy matches.
+            if info.filename in names:
+                raise ReleaseError(errors.SOURCE_ZIP, "zip has more than one entry for %s" % info.filename)
+            names.add(info.filename)
             if not info.filename.startswith(prefix):
                 raise ReleaseError(errors.SOURCE_ZIP, "zip entry %s is outside %s" % (info.filename, prefix))
             rel = info.filename[len(prefix):]
+            if rel and ("\\" in rel or any(part in ("", ".", "..") for part in rel.rstrip("/").split("/"))):
+                raise ReleaseError(errors.SOURCE_ZIP, "zip entry %s isn't a plain relative path" % info.filename)
             if info.is_dir() or rel == "":
                 continue
             data = z.read(info)

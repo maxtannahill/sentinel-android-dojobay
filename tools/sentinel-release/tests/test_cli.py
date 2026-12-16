@@ -243,6 +243,39 @@ class EndToEndTest(unittest.TestCase):
         code, out = self.verify("--prepare", "--git-dir", self.repo)
         self.assertIn("FAILED source-zip:", out)
 
+    def rewrite_zip(self, entries):
+        """Replace the source zip with these (name under the prefix, bytes) entries, in order."""
+        import warnings
+        import zipfile
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # zipfile warns about a duplicate name
+            with zipfile.ZipFile(self.p(ZIP), "w") as z:
+                for name, data in entries:
+                    info = zipfile.ZipInfo("sentinel-android-%s/%s" % (TAG, name), date_time=(2027, 1, 1, 0, 0, 0))
+                    info.external_attr = (0o100755 if name.endswith(".sh") else 0o100644) << 16
+                    z.writestr(info, data)
+        self._rebuild()
+        self.sign()
+
+    def test_source_zip_with_a_duplicate_path_is_refused(self):
+        good = [("README.md", b"Sentinel test source\n"), ("scripts/run.sh", b"#!/bin/sh\necho hi\n")]
+        self.rewrite_zip(good)
+        code, out = self.verify("--prepare", "--git-dir", self.repo)
+        self.assertEqual(code, 0, out)
+        # The first README.md differs from the tag and the last one matches it.
+        self.rewrite_zip([("README.md", b"not the tagged source\n")] + good)
+        code, out = self.verify("--prepare", "--git-dir", self.repo)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAILED source-zip: zip has more than one entry for sentinel-android-v6.1.0/README.md", out)
+
+    def test_source_zip_paths_must_be_plain(self):
+        for name in ("./README.md", "scripts/../README.md", "scripts//run.sh", "scripts\\run.sh"):
+            with self.subTest(name=name):
+                self.rewrite_zip([(name, b"x"), ("README.md", b"Sentinel test source\n")])
+                code, out = self.verify("--prepare", "--git-dir", self.repo)
+                self.assertEqual(code, 1, out)
+                self.assertIn("isn't a plain relative path", out)
+
     def _rebuild(self):
         run("sums", "--apk", self.p(APK), "--source-zip", self.p(ZIP), "-o", self.p("SHA256SUMS"), "--force")
         run("message", "--apk", self.p(APK), "--sums", self.p("SHA256SUMS"), "--tag", TAG, "--commit", self.commit, "-o", self.p("MESSAGE.txt"), "--force")
