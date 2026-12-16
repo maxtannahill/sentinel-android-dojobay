@@ -32,11 +32,18 @@ def sha256(data):
 class Report:
     def __init__(self):
         self.signatures = {}  # document -> list of dicts
+        self.thresholds = {}  # document -> {"valid": n, "needed": n, "met": bool}
         self.checks = []
         self.warnings = []
 
+    def threshold_met(self):
+        """True only if every signed document was checked and has the threshold."""
+        return (all(doc in self.thresholds for doc, _, _ in SIGNED_DOCUMENTS)
+                and all(t["met"] for t in self.thresholds.values()))
+
     def as_dict(self, ok, error=None):
-        out = {"ok": ok, "signatures": self.signatures, "checks": self.checks, "warnings": self.warnings}
+        out = {"ok": ok, "signatures": self.signatures, "thresholds": self.thresholds,
+               "checks": self.checks, "warnings": self.warnings}
         if error is not None:
             out["error"] = {"code": error.code, "message": error.message}
         return out
@@ -66,6 +73,8 @@ def check_signatures(files, doc_key, doc_name, prefix, document_text, signer_lis
         results.append({"file": name, "signer": res.signer.id, "name": res.signer.name, "status": "valid",
                         "layout": res.layout, "header": res.header, "address": res.address})
     report.signatures[doc_key] = results
+    report.thresholds[doc_key] = {"valid": len(valid), "needed": signer_list.threshold,
+                                  "met": len(valid) >= signer_list.threshold}
     if require_threshold and len(valid) < signer_list.threshold:
         raise ReleaseError(
             errors.THRESHOLD,

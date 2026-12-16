@@ -175,6 +175,8 @@ class ApkSignatureTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         report = json.loads(out)
         self.assertTrue(report["fullVerification"])
+        self.assertTrue(report["thresholdMet"])
+        self.assertFalse(report["prepared"])
         self.assertFalse(report["signedOnly"])
         self.assertFalse(report["metadataOnly"])
         code, out = self.verify("--json", "--signed-only")

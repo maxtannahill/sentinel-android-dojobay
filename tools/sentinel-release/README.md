@@ -19,7 +19,7 @@ tools/sentinel-release/sentinel-release notice --changelog changelog.txt [--secu
 # Heartbeat: keep everything but the dates
 tools/sentinel-release/sentinel-release notice --reissue UPDATE-NOTICE.txt -o UPDATE-NOTICE.txt --force
 
-# 4. Before signing: everything except the signature threshold, plus the source zip against the tag
+# 4. Before signing: everything except the signature threshold, plus the source zip against the tag (prints PREPARED, never OK)
 tools/sentinel-release/sentinel-release verify <release dir> --prepare --git-dir .
 
 # After signing: the app's rules, in the app's order. Needs apksigner on PATH
@@ -60,8 +60,10 @@ In this order, stopping at the first failure:
 5. The notice and `MESSAGE.txt` agree on repo, version, tag and commit.
 6. `SHA256SUMS` matches `SHA256(SHA256SUMS)`, lists exactly one APK (the one the notice names) and the source zip, and the APK hash equals `APK SHA256`.
 7. `Signing cert SHA256` is the pinned production certificate (`--cert` to override).
-8. Unless `--signed-only`: exactly one APK in the directory, its size and hash, package, versionCode (`major × 10000000 + minor × 100000 + patch × 1000`) and signing certificate, and the source zip hash. If `apksigner` is on `PATH`, it also checks the APK's signatures, and every signer certificate digest it prints must be the one certificate (more than one is `rotation-unsupported`); otherwise it fails with `apksigner-missing`. `--metadata-only` skips this check; its success line is `METADATA ONLY: not full verification ...`, never `OK`, and `--json` reports `metadataOnly: true` and `fullVerification: false`. `--signed-only` checks only the signed files and skips the APK; `--json` then reports `signedOnly: true` and `fullVerification: false`. `fullVerification` is true only when verification succeeded and checked the APK with apksigner; `--json` always includes `metadataOnly` and `signedOnly`.
-9. With `--prepare`: the signature threshold is skipped, the tag resolves to `Commit`, and the source zip holds exactly the tree at that commit (paths, contents, executable bits).
+8. Unless `--signed-only`: exactly one APK in the directory, its size and hash, package, versionCode (`major × 10000000 + minor × 100000 + patch × 1000`) and signing certificate, and the source zip hash. If `apksigner` is on `PATH`, it also checks the APK's signatures, and every signer certificate digest it prints must be the one certificate (more than one is `rotation-unsupported`); otherwise it fails with `apksigner-missing`. `--metadata-only` skips this check; its success line is `METADATA ONLY: not full verification ...`, never `OK`, and `--json` reports `metadataOnly: true` and `fullVerification: false`. `--signed-only` checks only the signed files and skips the APK; `--json` then reports `signedOnly: true` and `fullVerification: false`. `fullVerification` is true only when verification succeeded, met the signature threshold and checked the APK with apksigner; `--json` always includes `metadataOnly` and `signedOnly`.
+9. With `--prepare`: the signature threshold is skipped, the tag resolves to `Commit`, and the source zip holds exactly the tree at that commit (paths, contents, executable bits). The release is prepared, not verified: the success line is `PREPARED: not verified ...`, never `OK`, and `--json` reports `prepared: true`, `ok: false` and `fullVerification: false`. The exit code is 0 when the preparation checks pass.
+
+The output lists how many valid signatures each signed document has against the threshold (`thresholds` and `thresholdMet` in `--json`). `fullVerification` and `OK` need the threshold met for both documents.
 
 The output lists each signature file with its signer, the layout it used (`mobile` or `desktop`), the header byte and the address, or why it was rejected. `--json` gives the same as JSON.
 

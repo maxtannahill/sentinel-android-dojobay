@@ -106,11 +106,54 @@ class EndToEndTest(unittest.TestCase):
         code, out = self.verify("--prepare", "--git-dir", self.repo)
         self.assertEqual(code, 0, out)
         self.assertIn("source zip == tree at v6.1.0", out)
+        lines = [l.strip() for l in out.splitlines()]
+        self.assertNotIn("OK", lines)
+        self.assertTrue(lines[-1].startswith("PREPARED: not verified"), out)
+        self.assertIn("notice threshold: 0 of 2 needed (not met)", lines)
         self.assertFails("threshold")
         self.sign()
         code, out = self.verify()
         self.assertEqual(code, 0, out)
         self.assertIn("layout=mobile", out)
+
+    def test_prepare_is_never_reported_as_ok_or_full_verification(self):
+        # The same apksigner-free run without --metadata-only, so only --prepare
+        # stands between it and a full verification.
+        self.fake_apksigner(fixtures.TEST_CERT_SHA256)
+        base = ("verify", self.rel, "--signers", self.signers_path, "--cert", fixtures.TEST_CERT_SHA256,
+                "--now", "2027-02-01T00:00:00Z", "--prepare", "--git-dir", self.repo)
+        for signed in (False, True):
+            if signed:
+                self.sign()
+            with self.subTest(signed=signed):
+                code, out = run(*base, "--json")
+                self.assertEqual(code, 0, out)
+                report = json.loads(out)
+                self.assertFalse(report["ok"])
+                self.assertTrue(report["prepared"])
+                self.assertFalse(report["fullVerification"])
+                self.assertEqual(report["thresholdMet"], signed)
+                self.assertEqual(report["thresholds"]["notice"], {"valid": 2 if signed else 0, "needed": 2, "met": signed})
+                code, out = run(*base)
+                self.assertEqual(code, 0, out)
+                self.assertNotIn("OK", [l.strip() for l in out.splitlines()])
+                self.assertIn("PREPARED: not verified", out)
+        # Once signed, the same release without --prepare is a full verification.
+        code, out = run(*base[:-3], "--json")
+        report = json.loads(out)
+        self.assertTrue(report["ok"])
+        self.assertFalse(report["prepared"])
+        self.assertTrue(report["thresholdMet"])
+        self.assertTrue(report["fullVerification"])
+        # A failed --prepare is neither prepared nor ok.
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "later")
+        git(self.repo, "tag", "-f", TAG)
+        code, out = run(*base, "--json")
+        self.assertEqual(code, 1, out)
+        report = json.loads(out)
+        self.assertFalse(report["ok"])
+        self.assertFalse(report["prepared"])
+        self.assertFalse(report["fullVerification"])
 
     def test_json_output_records_layouts(self):
         self.sign((ALICE,), "mobile")

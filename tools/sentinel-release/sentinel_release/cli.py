@@ -82,15 +82,21 @@ def cmd_notice(args):
 
 
 METADATA_ONLY_OK = "METADATA ONLY: not full verification (the APK's signatures were not checked with apksigner)"
+PREPARED_OK = ("PREPARED: not verified (the signature threshold was not checked; "
+               "run verify without --prepare once the release is signed)")
 
 
-def _print_report(report, as_json, ok, error=None, metadata_only=False, signed_only=False):
+def _print_report(report, as_json, ok, error=None, metadata_only=False, signed_only=False, prepared=False):
+    # Full verification means the signed files with the signature threshold met,
+    # and the APK, including apksigner. --prepare is a rehearsal, not a verification.
+    full = bool(ok and not metadata_only and not signed_only and not prepared and report.threshold_met())
     if as_json:
-        data = report.as_dict(ok, error)
+        data = report.as_dict(bool(ok and not prepared), error)
         data["metadataOnly"] = bool(metadata_only)
         data["signedOnly"] = bool(signed_only)
-        # Full verification means the signed files and the APK, including apksigner.
-        data["fullVerification"] = bool(ok and not metadata_only and not signed_only)
+        data["prepared"] = bool(ok and prepared)
+        data["thresholdMet"] = report.threshold_met()
+        data["fullVerification"] = full
         print(json.dumps(data, indent=2, sort_keys=True))
         return
     for doc, results in report.signatures.items():
@@ -104,12 +110,18 @@ def _print_report(report, as_json, ok, error=None, metadata_only=False, signed_o
                 print("  REJECTED %-14s %s: %s" % (r["signer"], r.get("error", r["status"]), r.get("message", "")))
     for c in report.checks:
         print("check: %s" % c)
+    for doc, t in report.thresholds.items():
+        print("%s threshold: %d of %d needed%s" % (doc, t["valid"], t["needed"], "" if t["met"] else " (not met)"))
     for w in report.warnings:
         print("warning: %s" % w)
-    if ok and metadata_only:
+    if not ok:
+        print("FAILED %s" % error)
+    elif prepared:
+        print(PREPARED_OK)
+    elif metadata_only:
         print(METADATA_ONLY_OK)
     else:
-        print("OK" if ok else "FAILED %s" % error)
+        print("OK")
 
 
 def cmd_verify(args):
@@ -144,10 +156,10 @@ def cmd_verify(args):
             for path, status in remote.compare(args.remote, remote.parse_socks(args.tor_socks), local, msg.tag, notice_files, caps):
                 report.checks.append("remote %s: %s" % (path, status))
     except ReleaseError as exc:
-        _print_report(report, args.json, False, exc, args.metadata_only, args.signed_only)
+        _print_report(report, args.json, False, exc, args.metadata_only, args.signed_only, args.prepare)
         return 1
     _print_report(report, args.json, True, metadata_only=args.metadata_only and not args.signed_only,
-                  signed_only=args.signed_only)
+                  signed_only=args.signed_only, prepared=args.prepare)
     return 0
 
 
@@ -198,7 +210,8 @@ def build_parser():
     v = sub.add_parser("verify", help="verify a release directory with the app's rules")
     v.add_argument("release_dir")
     v.add_argument("--signers", help="signer list (default: docs/release-signers.md)")
-    v.add_argument("--prepare", action="store_true", help="before signing: skip the threshold, check the source zip against the tag")
+    v.add_argument("--prepare", action="store_true", help="before signing: skip the threshold, check the source zip against the tag. "
+                        "Reported as PREPARED, never as OK or full verification")
     v.add_argument("--git-dir", help="repository to check the tag and source zip against (--prepare)")
     v.add_argument("--signed-only", action="store_true", help="check only the signed files and SHA256SUMS")
     v.add_argument("--remote", metavar="ONION_URL", help="also compare with the onion mirror over Tor")
