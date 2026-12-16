@@ -275,6 +275,58 @@ class DescriptorImportReviewTest {
         assertTrue(DescriptorImportParser.wrongNetwork(tr, false))
     }
 
+    // --- review round 3: networksOf stays cheap ---------------------------------
+
+    /** A checksummed raw() descriptor whose one Base58 run has [runLength] characters. */
+    private fun oversizedRaw(runLength: Int) = withChecksum("raw(" + "q".repeat(runLength) + ")")
+
+    @Test(timeout = 5_000)
+    fun `an oversized checksummed descriptor is refused quickly`() {
+        for (runLength in listOf(30_000, 60_000)) {
+            val payload = oversizedRaw(runLength)
+            assertTrue(payload.length <= DescriptorImportParser.MAX_PAYLOAD_LENGTH)
+            // Warm up the parser so class loading isn't timed.
+            DescriptorImportParser.parse(oversizedRaw(5_000), true)
+            val started = System.nanoTime()
+            val result = parsed(payload)
+            val millis = (System.nanoTime() - started) / 1_000_000
+            assertTrue(result.accounts.isEmpty())
+            assertEquals(listOf(DescriptorSkip(1, DescriptorSkipReason.TOO_LONG)), result.skipped)
+            assertTrue("took $millis ms", millis < 1_000)
+        }
+    }
+
+    @Test(timeout = 5_000)
+    fun `an oversized checksummed descriptor beside a valid account is refused quickly`() {
+        val payload = F.BIP84_SETTINGS_DESCRIPTOR + "\n" + oversizedRaw(60_000)
+        val started = System.nanoTime()
+        val result = parsed(payload)
+        val millis = (System.nanoTime() - started) / 1_000_000
+        assertEquals(1, result.accounts.size)
+        assertEquals(listOf(DescriptorSkip(2, DescriptorSkipReason.TOO_LONG)), result.skipped)
+        assertTrue("took $millis ms", millis < 1_000)
+    }
+
+    @Test
+    fun `a skipped descriptor keeps its network beside Base58 text that is no key or address`() {
+        val taproot = "tr([59cf6b58/86h/1h/0h]" + F.BIP86_ACCOUNT_XPUB + "/<0;1>/*)"
+        assertEquals(setOf(true), parsed(withChecksum(taproot)).networks)
+        for (filler in listOf("q".repeat(60), "q".repeat(200), "q".repeat(1_500))) {
+            val padded = withChecksum(taproot.dropLast(1) + ",raw(" + filler + "))")
+            assertTrue(padded.length <= DescriptorImportParser.MAX_DESCRIPTOR_LENGTH)
+            val result = parsed(padded)
+            assertEquals(listOf(DescriptorSkip(1, DescriptorSkipReason.TAPROOT)), result.skipped)
+            assertEquals(filler.length.toString(), setOf(true), result.networks)
+        }
+    }
+
+    @Test
+    fun `a skipped descriptor keeps its network from a Base58 address`() {
+        val result = parsed(withChecksum("tr(pk(" + F.BIP49_FIRST_RECEIVE + "))"))
+        assertTrue(result.accounts.isEmpty())
+        assertEquals(setOf(true), result.networks)
+    }
+
     // --- helpers ---------------------------------------------------------------
 
     private fun parsed(payload: String): DescriptorImport.Parsed {
