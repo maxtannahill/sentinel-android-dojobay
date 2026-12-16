@@ -117,6 +117,22 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("layout=mobile", out)
 
+    def test_prepare_line_says_whether_the_threshold_is_met(self):
+        lines_for = {}
+        for signed in (False, True):
+            if signed:
+                self.sign()
+            code, out = self.verify("--prepare", "--git-dir", self.repo)
+            self.assertEqual(code, 0, out)
+            lines_for[signed] = out.splitlines()[-1]
+        self.assertNotIn("was not checked", lines_for[False] + lines_for[True])
+        self.assertEqual(lines_for[False], "PREPARED: not verified (--prepare doesn't require the signature threshold, "
+                                          "which isn't met: notice 0 of 2, message 0 of 2; "
+                                          "run verify without --prepare once the release is signed)")
+        self.assertEqual(lines_for[True], "PREPARED: not verified (--prepare doesn't require the signature threshold, "
+                                          "which is met: notice 2 of 2, message 2 of 2; "
+                                          "run verify without --prepare once the release is signed)")
+
     def test_prepare_is_never_reported_as_ok_or_full_verification(self):
         # The same apksigner-free run without --metadata-only, so only --prepare
         # stands between it and a full verification.

@@ -83,8 +83,13 @@ def cmd_notice(args):
 
 METADATA_ONLY_OK = "METADATA ONLY: not full verification (the APK's signatures were not checked with apksigner)"
 SIGNED_ONLY_OK = "SIGNED FILES ONLY: not full verification (the APK and the source zip were not checked)"
-PREPARED_OK = ("PREPARED: not verified (the signature threshold was not checked; "
-               "run verify without --prepare once the release is signed)")
+def _prepared_ok(report):
+    """The --prepare success line. It says what the signatures showed, because
+    --prepare doesn't require the threshold, whether or not it is met."""
+    counts = ", ".join("%s %d of %d" % (doc, t["valid"], t["needed"]) for doc, t in report.thresholds.items())
+    state = "is met" if report.threshold_met() else "isn't met"
+    return ("PREPARED: not verified (--prepare doesn't require the signature threshold, which %s: %s; "
+            "run verify without --prepare once the release is signed)" % (state, counts))
 
 
 def _print_report(report, as_json, ok, error=None, metadata_only=False, signed_only=False, prepared=False):
@@ -118,7 +123,7 @@ def _print_report(report, as_json, ok, error=None, metadata_only=False, signed_o
     if not ok:
         print("FAILED %s" % error)
     elif prepared:
-        print(PREPARED_OK)
+        print(_prepared_ok(report))
     elif signed_only:
         print(SIGNED_ONLY_OK)
     elif metadata_only:
