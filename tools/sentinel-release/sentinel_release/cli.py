@@ -82,6 +82,7 @@ def cmd_notice(args):
 
 
 METADATA_ONLY_OK = "METADATA ONLY: not full verification (the APK's signatures were not checked with apksigner)"
+SIGNED_ONLY_OK = "SIGNED FILES ONLY: not full verification (the APK and the source zip were not checked)"
 PREPARED_OK = ("PREPARED: not verified (the signature threshold was not checked; "
                "run verify without --prepare once the release is signed)")
 
@@ -98,7 +99,7 @@ def _print_report(report, as_json, ok, error=None, metadata_only=False, signed_o
         data["thresholdMet"] = report.threshold_met()
         data["fullVerification"] = full
         print(json.dumps(data, indent=2, sort_keys=True))
-        return
+        return ok and (full or prepared or signed_only or metadata_only)
     for doc, results in report.signatures.items():
         print("%s signatures:" % doc)
         for r in results:
@@ -118,10 +119,16 @@ def _print_report(report, as_json, ok, error=None, metadata_only=False, signed_o
         print("FAILED %s" % error)
     elif prepared:
         print(PREPARED_OK)
+    elif signed_only:
+        print(SIGNED_ONLY_OK)
     elif metadata_only:
         print(METADATA_ONLY_OK)
-    else:
+    elif full:
         print("OK")
+    else:
+        print("FAILED not full verification")
+        return False
+    return ok
 
 
 def cmd_verify(args):
@@ -158,9 +165,9 @@ def cmd_verify(args):
     except ReleaseError as exc:
         _print_report(report, args.json, False, exc, args.metadata_only, args.signed_only, args.prepare)
         return 1
-    _print_report(report, args.json, True, metadata_only=args.metadata_only and not args.signed_only,
-                  signed_only=args.signed_only, prepared=args.prepare)
-    return 0
+    shown = _print_report(report, args.json, True, metadata_only=args.metadata_only and not args.signed_only,
+                          signed_only=args.signed_only, prepared=args.prepare)
+    return 0 if shown else 1
 
 
 def cmd_signers(args):
@@ -213,7 +220,7 @@ def build_parser():
     v.add_argument("--prepare", action="store_true", help="before signing: skip the threshold, check the source zip against the tag. "
                         "Reported as PREPARED, never as OK or full verification")
     v.add_argument("--git-dir", help="repository to check the tag and source zip against (--prepare)")
-    v.add_argument("--signed-only", action="store_true", help="check only the signed files and SHA256SUMS")
+    v.add_argument("--signed-only", action="store_true", help="check only the signed files and SHA256SUMS. Never reported as OK; not full verification")
     v.add_argument("--remote", metavar="ONION_URL", help="also compare with the onion mirror over Tor")
     v.add_argument("--tor-socks", default="127.0.0.1:9050")
     v.add_argument("--now", help="UTC time to check expiry against (default: now)")

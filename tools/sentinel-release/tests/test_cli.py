@@ -192,6 +192,19 @@ class EndToEndTest(unittest.TestCase):
         self.assertTrue(report["metadataOnly"])
         self.assertFalse(report["fullVerification"])
 
+    def test_plain_text_signed_only_is_not_ok(self):
+        self.sign()
+        base = ("verify", self.rel, "--signers", self.signers_path, "--cert", fixtures.TEST_CERT_SHA256,
+                "--now", "2027-02-01T00:00:00Z")
+        for extra in (("--signed-only",), ("--signed-only", "--metadata-only")):
+            with self.subTest(extra=extra):
+                code, out = run(*base, *extra)
+                self.assertEqual(code, 0, out)
+                lines = [l.strip() for l in out.splitlines()]
+                self.assertNotIn("OK", lines)
+                self.assertEqual(lines[-1], cli.SIGNED_ONLY_OK)
+                self.assertNotIn("METADATA ONLY", out)
+
     def test_lowercase_tag_written_and_uppercase_or_rc_refused(self):
         self.assertIn(b"\nTag: v6.1.0\n", self.read("MESSAGE.txt"))
         self.assertIn(b"\nTag: v6.1.0\n", self.read("UPDATE-NOTICE.txt"))
