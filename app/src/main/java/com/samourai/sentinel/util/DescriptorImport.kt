@@ -475,7 +475,8 @@ internal object DescriptorImportParser {
      */
     private fun parseOne(candidate: String, appTestnet: Boolean): One {
         if (candidate.length > MAX_DESCRIPTOR_LENGTH) {
-            return One.Skip(DescriptorSkipReason.TOO_LONG, networksOf(candidate))
+            // Already too long to import: skip it without reading its network.
+            return One.Skip(DescriptorSkipReason.TOO_LONG)
         }
         val hash = candidate.lastIndexOf('#')
         if (hash < 0) return One.Skip(DescriptorSkipReason.MISSING_CHECKSUM)
