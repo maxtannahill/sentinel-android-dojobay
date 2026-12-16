@@ -268,6 +268,51 @@ class EndToEndTest(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("FAILED source-zip: zip has more than one entry for sentinel-android-v6.1.0/README.md", out)
 
+    def rewrite_zip_with_folders(self, entries):
+        """Replace the source zip with (name under the prefix, bytes, is_folder) entries, in order."""
+        import warnings
+        import zipfile
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            with zipfile.ZipFile(self.p(ZIP), "w") as z:
+                for name, data, folder in entries:
+                    info = zipfile.ZipInfo("sentinel-android-%s/%s" % (TAG, name), date_time=(2027, 1, 1, 0, 0, 0))
+                    info.external_attr = ((0o040755 << 16) | 0x10) if folder else ((0o100755 if name.endswith(".sh") else 0o100644) << 16)
+                    z.writestr(info, data)
+        self._rebuild()
+        self.sign()
+
+    def test_source_zip_folder_with_a_files_name_is_refused(self):
+        readme = ("README.md", b"Sentinel test source\n", False)
+        run_sh = ("scripts/run.sh", b"#!/bin/sh\necho hi\n", False)
+        folder = ("README.md/", b"", True)
+        scripts = ("scripts/", b"", True)
+        # A real folder of the tag beside its files is fine.
+        self.rewrite_zip_with_folders([scripts, readme, run_sh])
+        code, out = self.verify("--prepare", "--git-dir", self.repo)
+        self.assertEqual(code, 0, out)
+        for entries in ([folder, readme, run_sh], [readme, folder, run_sh]):
+            with self.subTest(order=[e[0] for e in entries]):
+                self.rewrite_zip_with_folders(entries)
+                code, out = self.verify("--prepare", "--git-dir", self.repo)
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAILED source-zip:", out)
+                if entries[0] is folder:
+                    # The folder comes first, so it's refused as a folder named like a file.
+                    self.assertIn("zip folder sentinel-android-v6.1.0/README.md/ isn't a folder in v6.1.0", out)
+                else:
+                    self.assertIn("zip has more than one entry for sentinel-android-v6.1.0/README.md", out)
+        # A folder entry that names a file, even without the file beside it.
+        self.rewrite_zip_with_folders([folder, run_sh])
+        code, out = self.verify("--prepare", "--git-dir", self.repo)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAILED source-zip:", out)
+        # A folder that isn't in the tag's tree.
+        self.rewrite_zip_with_folders([("extra/", b"", True), readme, run_sh])
+        code, out = self.verify("--prepare", "--git-dir", self.repo)
+        self.assertEqual(code, 1, out)
+        self.assertIn("isn't a folder in v6.1.0", out)
+
     def test_source_zip_paths_must_be_plain(self):
         for name in ("./README.md", "scripts/../README.md", "scripts//run.sh", "scripts\\run.sh"):
             with self.subTest(name=name):

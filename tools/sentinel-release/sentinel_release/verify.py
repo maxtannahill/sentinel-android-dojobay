@@ -234,13 +234,16 @@ def verify_source(git_dir, msg, zip_path, report=None):
         raise ReleaseError(errors.TAG_COMMIT, "tag %s points at %s, MESSAGE.txt says %s" % (msg.tag, resolved, msg.commit))
     algo = hashlib.sha1 if len(msg.commit) == 40 else hashlib.sha256
     tree = {}
+    dirs = set()
     for entry in _git(git_dir, "ls-tree", "-r", "-z", "--full-tree", msg.commit, binary=True).split(b"\0"):
         if not entry:
             continue
         meta, path = entry.split(b"\t", 1)
         mode, kind, oid = meta.decode().split()
+        name = path.decode("utf-8", "surrogateescape")
         if kind == "blob":
-            tree[path.decode("utf-8", "surrogateescape")] = (mode, oid)
+            tree[name] = (mode, oid)
+        dirs.update(name.rsplit("/", i)[0] for i in range(1, name.count("/") + 1))
     prefix = "sentinel-android-%s/" % msg.tag
     seen = {}
     names = set()
@@ -251,15 +254,24 @@ def verify_source(git_dir, msg, zip_path, report=None):
         for info in z.infolist():
             # A repeated path is ambiguous: extractors disagree on which copy
             # wins, so the zip must not hold one, even if the last copy matches.
-            if info.filename in names:
-                raise ReleaseError(errors.SOURCE_ZIP, "zip has more than one entry for %s" % info.filename)
-            names.add(info.filename)
+            # Names are compared without a trailing slash, so a folder entry
+            # README.md/ beside the file README.md counts as a repeat too.
+            key = info.filename.rstrip("/")
+            if key in names:
+                raise ReleaseError(errors.SOURCE_ZIP, "zip has more than one entry for %s" % key)
+            names.add(key)
             if not info.filename.startswith(prefix):
                 raise ReleaseError(errors.SOURCE_ZIP, "zip entry %s is outside %s" % (info.filename, prefix))
             rel = info.filename[len(prefix):]
             if rel and ("\\" in rel or any(part in ("", ".", "..") for part in rel.rstrip("/").split("/"))):
                 raise ReleaseError(errors.SOURCE_ZIP, "zip entry %s isn't a plain relative path" % info.filename)
-            if info.is_dir() or rel == "":
+            if info.is_dir():
+                # A folder entry must be a folder of the tag's tree, not a file
+                # or a folder that isn't there.
+                if rel and rel.rstrip("/") not in dirs:
+                    raise ReleaseError(errors.SOURCE_ZIP, "zip folder %s isn't a folder in %s" % (info.filename, msg.tag))
+                continue
+            if rel == "":
                 continue
             data = z.read(info)
             unix = info.external_attr >> 16
