@@ -139,17 +139,23 @@ def verify_signed_files(files, signer_list, now=None, min_issued=None, min_versi
     return note, msg, entries
 
 
-def _apksigner_cert(path):
+def _apksigner_certs(path):
+    """Every signer certificate SHA-256 digest apksigner prints, in order,
+    or None when apksigner isn't on PATH. A rotated APK prints more than
+    one (for example one per SDK range), so none of them is skipped."""
     tool = shutil.which("apksigner")
     if not tool:
         return None
     out = subprocess.run([tool, "verify", "--print-certs", path], capture_output=True, text=True)
     if out.returncode != 0:
         raise ReleaseError(errors.APK_FORMAT, "apksigner verify failed: %s" % (out.stderr.strip() or out.stdout.strip()))
+    digests = []
     for line in out.stdout.splitlines():
         if "certificate SHA-256 digest:" in line:
-            return line.split(":", 1)[1].strip().lower()
-    raise ReleaseError(errors.APK_FORMAT, "apksigner printed no certificate digest")
+            digests.append(line.split(":", 1)[1].strip().lower())
+    if not digests:
+        raise ReleaseError(errors.APK_FORMAT, "apksigner printed no certificate digest")
+    return digests
 
 
 def verify_assets(release_dir, note, msg, entries, package=pins.PACKAGE, report=None, use_apksigner=True):
@@ -178,12 +184,16 @@ def verify_assets(release_dir, note, msg, entries, package=pins.PACKAGE, report=
     if info.cert_sha256 != msg.cert_sha256:
         raise ReleaseError(errors.CERT, "APK is signed by %s, MESSAGE.txt names %s" % (info.cert_sha256, msg.cert_sha256))
     if use_apksigner:
-        cert = _apksigner_cert(apk_path)
-        if cert is None:
+        certs = _apksigner_certs(apk_path)
+        if certs is None:
             raise ReleaseError(errors.APKSIGNER_MISSING,
                                "apksigner isn't on PATH, so the APK's signatures can't be checked; "
                                "install Android build-tools, or use --metadata-only for a check that doesn't verify them")
-        if cert != info.cert_sha256:
+        if len(set(certs)) > 1:
+            raise ReleaseError(errors.ROTATION_UNSUPPORTED,
+                               "rotation unsupported: apksigner reports %d different signer certificates (%s)"
+                               % (len(set(certs)), ", ".join(sorted(set(certs)))))
+        if certs[0] != info.cert_sha256:
             raise ReleaseError(errors.CERT, "apksigner reports a different signer certificate")
         report.checks.append("APK bytes, package, versionCode, cert, apksigner verify")
     else:

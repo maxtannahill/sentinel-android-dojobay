@@ -258,6 +258,15 @@ class ApkSignatureTest(unittest.TestCase):
                 self.assertFalse(data["ok"])
                 self.assertFalse(data["fullVerification"])
 
+    def test_apksigner_digests_are_all_compared(self):
+        # apksigner prints the v3.1 signer first and the old signer second, so
+        # reading only the first digest would compare the wrong certificate.
+        digests = verify._apksigner_certs(self.default_rotated)
+        info = apk.read_apk(self.default_rotated)
+        self.assertEqual(len(set(digests)), 2)
+        self.assertEqual(set(digests), set(info.cert_digests))
+        self.assertEqual(verify._apksigner_certs(self.signed), [apk.read_apk(self.signed).cert_sha256])
+
     def test_message_refuses_rotated_apks(self):
         shutil.copy(self.signed, self.p(APK))
         self.assertEqual(run("sums", "--apk", self.p(APK), "--source-zip", self.p(ZIP), "-o", self.p("SHA256SUMS"))[0], 0)

@@ -221,6 +221,36 @@ class EndToEndTest(unittest.TestCase):
         code, out = run("message", "--apk", self.p(APK), "--sums", self.p("SHA256SUMS"), "--tag", TAG, "--commit", self.commit, "-o", self.p("M3"))
         self.assertIn("apk-version-code", out)
 
+    def fake_apksigner(self, *digests):
+        """Put an apksigner on PATH that verifies and prints these digests."""
+        bindir = os.path.join(self.tmp, "bin")
+        os.makedirs(bindir, exist_ok=True)
+        tool = os.path.join(bindir, "apksigner")
+        lines = "".join("echo 'Signer #%d certificate SHA-256 digest: %s'\n" % (i + 1, d) for i, d in enumerate(digests))
+        with open(tool, "w") as f:
+            f.write("#!/bin/sh\n" + lines)
+        os.chmod(tool, 0o755)
+        old = os.environ.get("PATH", "")
+        os.environ["PATH"] = bindir + os.pathsep + old
+        self.addCleanup(os.environ.__setitem__, "PATH", old)
+
+    def test_every_apksigner_digest_is_compared(self):
+        self.sign()
+        full = ("verify", self.rel, "--signers", self.signers_path, "--cert", fixtures.TEST_CERT_SHA256,
+                "--now", "2027-02-01T00:00:00Z")
+        self.fake_apksigner(fixtures.TEST_CERT_SHA256)
+        code, out = run(*full)
+        self.assertEqual(code, 0, out)
+        # A second signer certificate anywhere in apksigner's output is a rotation,
+        # even when the first one matches.
+        self.fake_apksigner(fixtures.TEST_CERT_SHA256, fixtures.OTHER_CERT_SHA256)
+        code, out = run(*full)
+        self.assertEqual(code, 1, out)
+        self.assertIn("FAILED rotation-unsupported:", out)
+        self.fake_apksigner(fixtures.OTHER_CERT_SHA256)
+        code, out = run(*full)
+        self.assertIn("FAILED cert:", out)
+
     def test_second_apk_in_release(self):
         self.sign()
         self.put("Sentinel_v6.1.0_production-unsigned.apk", fixtures.build_apk())
