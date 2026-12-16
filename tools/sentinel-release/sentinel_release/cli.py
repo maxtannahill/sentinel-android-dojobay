@@ -165,6 +165,10 @@ def cmd_verify(args):
     except ReleaseError as exc:
         _print_report(report, args.json, False, exc, args.metadata_only, args.signed_only, args.prepare)
         return 1
+    except Exception as exc:  # never a traceback: report it as a failed verification
+        unexpected = ReleaseError("unexpected-error", "%s: %s" % (type(exc).__name__, exc))
+        _print_report(report, args.json, False, unexpected, args.metadata_only, args.signed_only, args.prepare)
+        return 1
     shown = _print_report(report, args.json, True, metadata_only=args.metadata_only and not args.signed_only,
                           signed_only=args.signed_only, prepared=args.prepare)
     return 0 if shown else 1

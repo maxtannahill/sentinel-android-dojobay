@@ -8,6 +8,7 @@ tool never resolves or contacts a clearnet host.
 import ipaddress
 import re
 import socket
+import time
 import urllib.parse
 
 from . import errors
@@ -16,6 +17,7 @@ from .errors import ReleaseError
 ONION_HOST = re.compile(r"[a-z2-7]{56}\.onion")
 USER_AGENT = "Mozilla/5.0"
 TIMEOUT = 120
+DEADLINE = 600  # seconds for one whole download, however slowly the mirror sends
 
 
 def parse_onion_url(url):
@@ -54,8 +56,19 @@ def _recv_exact(sock, n):
     return buf
 
 
+def _network_error(proxy, exc):
+    if isinstance(exc, ConnectionRefusedError):
+        return ReleaseError(errors.REMOTE, "nothing is listening on the Tor SOCKS proxy %s:%d; is Tor running?" % proxy)
+    if isinstance(exc, (socket.timeout, TimeoutError)):
+        return ReleaseError(errors.REMOTE, "the Tor SOCKS proxy or the mirror didn't answer within %d seconds" % TIMEOUT)
+    return ReleaseError(errors.REMOTE, "connection through the Tor SOCKS proxy %s:%d failed: %s" % (proxy + (exc,)))
+
+
 def socks5_connect(proxy, host, port):
-    sock = socket.create_connection(proxy, timeout=TIMEOUT)
+    try:
+        sock = socket.create_connection(proxy, timeout=TIMEOUT)
+    except OSError as exc:
+        raise _network_error(proxy, exc)
     try:
         sock.sendall(b"\x05\x01\x00")
         if _recv_exact(sock, 2) != b"\x05\x00":
@@ -75,6 +88,9 @@ def socks5_connect(proxy, host, port):
         else:
             raise ReleaseError(errors.REMOTE, "bad SOCKS reply")
         return sock
+    except OSError as exc:
+        sock.close()
+        raise _network_error(proxy, exc)
     except BaseException:
         sock.close()
         raise
@@ -83,17 +99,24 @@ def socks5_connect(proxy, host, port):
 def fetch(proxy, host, port, path, cap):
     """GET path; returns bytes, or None on 404. Anything but 200/404 fails."""
     sock = socks5_connect(proxy, host, port)
+    deadline = time.monotonic() + DEADLINE
     try:
         req = "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nAccept: */*\r\nConnection: close\r\n\r\n" % (path, host, USER_AGENT)
         sock.sendall(req.encode("ascii"))
         data = b""
         while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise ReleaseError(errors.REMOTE, "%s took longer than %d seconds" % (path, DEADLINE))
+            sock.settimeout(min(TIMEOUT, left))
             chunk = sock.recv(65536)
             if not chunk:
                 break
             data += chunk
             if len(data) > cap + 16384:
                 raise ReleaseError(errors.REMOTE, "%s is over its size cap" % path)
+    except OSError as exc:
+        raise _network_error(proxy, exc)
     finally:
         sock.close()
     return parse_response(data, path, cap)

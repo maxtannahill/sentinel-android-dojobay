@@ -9,7 +9,9 @@ import hashlib
 import os
 import shutil
 import subprocess
+import lzma
 import zipfile
+import zlib
 
 from . import apk, errors, pins, signedmsg, sums
 from .documents import common, message, notice
@@ -247,7 +249,11 @@ def verify_source(git_dir, msg, zip_path, report=None):
     prefix = "sentinel-android-%s/" % msg.tag
     seen = {}
     names = set()
-    with zipfile.ZipFile(zip_path) as z:
+    try:
+        archive = zipfile.ZipFile(zip_path)
+    except (zipfile.BadZipFile, zipfile.LargeZipFile, OSError, EOFError, ValueError, NotImplementedError) as exc:
+        raise ReleaseError(errors.SOURCE_ZIP, "source zip can't be read: %s" % exc)
+    with archive as z:
         comment = z.comment.decode(errors="replace")
         if comment and comment != msg.commit:
             raise ReleaseError(errors.SOURCE_ZIP, "zip comment names commit %s" % comment)
@@ -273,7 +279,11 @@ def verify_source(git_dir, msg, zip_path, report=None):
                 continue
             if rel == "":
                 continue
-            data = z.read(info)
+            try:
+                data = z.read(info)
+            except (zipfile.BadZipFile, OSError, EOFError, ValueError, NotImplementedError,
+                    zlib.error, lzma.LZMAError) as exc:
+                raise ReleaseError(errors.SOURCE_ZIP, "zip entry %s can't be read: %s" % (info.filename, exc))
             unix = info.external_attr >> 16
             if unix & 0o170000 == 0o120000:
                 mode = "120000"

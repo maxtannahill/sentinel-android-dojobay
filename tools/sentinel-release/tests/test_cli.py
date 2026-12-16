@@ -10,11 +10,12 @@ import socket
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 
 import fixtures
 from fixtures import ALICE, BOB, CAROL
-from sentinel_release import cli, remote
+from sentinel_release import cli, remote, verify
 from sentinel_release.errors import ReleaseError
 
 TAG = "v6.1.0"
@@ -423,6 +424,82 @@ class EndToEndTest(unittest.TestCase):
         code, out = self.verify("--remote", ONION, "--tor-socks", proxy)
         self.assertIn("FAILED remote-mismatch:", out)
 
+    def rewrite_source_zip_bytes(self, data):
+        self.put(ZIP, data)
+        self._rebuild()
+        self.sign()
+
+    def assertCleanFailure(self, code, out, expect):
+        self.assertEqual(code, 1, out)
+        self.assertIn(expect, out)
+        self.assertNotIn("Traceback", out)
+
+    def test_corrupt_source_zip_is_a_clean_error(self):
+        import zipfile
+        good = self.read(ZIP)
+        cases = {
+            "not a zip": b"this is not a zip file\n",
+            "truncated": good[:len(good) // 2],
+            "empty": b"",
+        }
+        # The central directory names README.md differently from its local header.
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("sentinel-android-%s/README.md" % TAG, b"Sentinel test source\n")
+            z.writestr("sentinel-android-%s/scripts/run.sh" % TAG, b"#!/bin/sh\necho hi\n")
+        renamed = buf.getvalue().replace(b"PK\x01\x02", b"PK\x01\x02", 1)
+        i = renamed.find(b"README.md", renamed.find(b"PK\x01\x02"))
+        self.assertGreater(i, 0)
+        cases["central directory name differs"] = renamed[:i] + b"READMD.md" + renamed[i + 9:]
+        # A stored entry whose bytes were changed fails its CRC when read.
+        crc = bytearray(good)
+        j = crc.find(b"Sentinel test source")
+        self.assertGreater(j, 0)
+        crc[j] ^= 0x01
+        cases["bad crc"] = bytes(crc)
+        for name, data in cases.items():
+            with self.subTest(name):
+                self.rewrite_source_zip_bytes(data)
+                code, out = self.verify("--prepare", "--git-dir", self.repo)
+                self.assertCleanFailure(code, out, "FAILED source-zip:")
+
+    def test_missing_tor_is_a_clean_error(self):
+        self.sign()
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+        probe.close()  # nothing listens on this port now
+        code, out = self.verify("--remote", ONION, "--tor-socks", "127.0.0.1:%d" % port)
+        self.assertCleanFailure(code, out, "FAILED remote: nothing is listening on the Tor SOCKS proxy")
+
+    def test_stalled_mirror_is_a_clean_error(self):
+        self.sign()
+        server = FakeTorSocks({}, stall=True)
+        self.addCleanup(server.close)
+        old = (remote.TIMEOUT, remote.DEADLINE)
+        remote.TIMEOUT, remote.DEADLINE = 1, 3
+        self.addCleanup(lambda: setattr(remote, "TIMEOUT", old[0]))
+        self.addCleanup(lambda: setattr(remote, "DEADLINE", old[1]))
+        started = time.monotonic()
+        code, out = self.verify("--remote", ONION, "--tor-socks", "127.0.0.1:%d" % server.port)
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertCleanFailure(code, out, "FAILED remote:")
+        self.assertTrue("didn't answer" in out or "took longer" in out, out)
+
+    def test_unexpected_errors_are_reported_not_raised(self):
+        self.sign()
+        original = verify.verify_assets
+
+        def boom(*a, **kw):
+            raise RuntimeError("boom")
+        verify.verify_assets = boom
+        self.addCleanup(setattr, verify, "verify_assets", original)
+        code, out = self.verify()
+        self.assertCleanFailure(code, out, "FAILED unexpected-error: RuntimeError: boom")
+        code, out = self.verify("--json")
+        self.assertEqual(code, 1, out)
+        self.assertEqual(json.loads(out)["error"]["code"], "unexpected-error")
+
     def test_remote_hostile_framing_is_a_clean_error(self):
         self.sign()
         name = "/releases/%s/MESSAGE.txt" % TAG
@@ -448,8 +525,9 @@ class FakeTorSocks:
     """A SOCKS5 server that answers HTTP GETs from a dict, recording the
     host names it was asked for (which must never be resolved locally)."""
 
-    def __init__(self, files):
+    def __init__(self, files, stall=False):
         self.files = files
+        self.stall = stall
         self.hosts = set()
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
@@ -487,7 +565,11 @@ class FakeTorSocks:
                 req += conn.recv(4096)
             path = req.split(b" ")[1].decode()
             body = self.files.get(path)
-            if isinstance(body, Raw):
+            if self.stall:
+                # Answer the headers, then hold the connection open without sending more.
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n")
+                time.sleep(5)
+            elif isinstance(body, Raw):
                 conn.sendall(bytes(body))
             elif body is None:
                 conn.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
