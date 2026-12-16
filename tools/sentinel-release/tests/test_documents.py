@@ -133,6 +133,45 @@ class NoticeTest(unittest.TestCase):
         with self.assertRaises(ReleaseError):
             notice.parse_time(arabic_indic, "--now")
 
+    def test_changelog_length_counts_utf16_code_units_like_the_app(self):
+        emoji = "\U0001F600"
+        # 750 emoji: 752 code points, but 1,502 UTF-16 code units, which the app refuses.
+        over = make_notice().render().split("\nChangelog:\n")[0] + "\nChangelog:\n- " + emoji * 750
+        self.assertEqual(len("- " + emoji * 750), 752)
+        with self.assertRaises(ReleaseError) as cm:
+            notice.parse(over.encode())
+        self.assertEqual(cm.exception.code, "document-format")
+        with self.assertRaises(ReleaseError):
+            make_notice(changelog=["- " + emoji * 750])
+        make_notice(changelog=["- " + emoji * 749])  # exactly 1,500 code units
+        make_notice(changelog=["- " + "\u00e9" * 1498])  # BMP characters count once
+
+    def test_whitespace_and_controls_match_the_app(self):
+        # NEL (U+0085) is whitespace to Python's strip() but not to Kotlin's trim().
+        self.assertEqual(common.parse_fields(["Key: value\u0085"], ["Key"], "x"), {"Key": "value\u0085"})
+        for pad in ("\u00a0", "\u2028", "\u2029", "\u3000", "\u2007", "\u202f", "\t"):
+            with self.subTest(pad=repr(pad)):
+                with self.assertRaises(ReleaseError):
+                    common.parse_fields(["Key: value" + pad], ["Key"], "x")
+                with self.assertRaises(ReleaseError):
+                    common.parse_fields(["Key: " + pad + "value"], ["Key"], "x")
+        # C1 controls, NEL and bidi controls are ordinary characters to the app, as here.
+        accepted = ["- Fixes\u0085", "- \u0085", "- \u0080 and \u009f", "- RTL \u202e override \u202c", "- \u2066isolate\u2069",
+                    "- zero width \u200b"]
+        make_notice(changelog=accepted)
+        # Kotlin's isBlank() and trimEnd(), not Python's.
+        for bad in ("- \u00a0", "- text\u00a0", "- text\u2028", "- \u3000"):
+            with self.subTest(bad=repr(bad)):
+                with self.assertRaises(ReleaseError):
+                    make_notice(changelog=[bad])
+        # ASCII controls and DEL stay refused.
+        good = make_notice().render()
+        for c in ("\x00", "\x1b", "\x1f", "\x7f", "\t"):
+            with self.subTest(control=repr(c)):
+                with self.assertRaises(ReleaseError) as cm:
+                    notice.parse(good.replace("- First line", "- First" + c + "line").encode())
+                self.assertEqual(cm.exception.code, "document-format")
+
     def test_signature_file_cap_bounds_the_notice(self):
         # 20 lines of 70 characters fits; a changelog of 1,500 multi-byte
         # characters would not fit in a 4 KiB signature file.

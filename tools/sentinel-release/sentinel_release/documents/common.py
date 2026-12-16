@@ -2,7 +2,7 @@
 
 import re
 
-from .. import errors
+from .. import apptext, errors
 from ..errors import ReleaseError
 from ..signedmsg import ARMOR_LINES, decode_text
 
@@ -84,6 +84,7 @@ def check_text(data, what, cap):
     for line in text.split("\n"):
         if line in ARMOR_LINES:
             raise ReleaseError(errors.DOCUMENT_FORMAT, "%s contains a signed-message armor line" % what)
+        # The app's rule exactly: C1 and bidi controls are not refused (see apptext).
         if any(ord(c) < 0x20 or ord(c) == 0x7F for c in line):
             raise ReleaseError(errors.DOCUMENT_FORMAT, "%s contains a control character" % what)
     return text
@@ -99,7 +100,7 @@ def parse_fields(lines, keys, what):
         if not line.startswith(prefix):
             raise ReleaseError(errors.DOCUMENT_FORMAT, "%s: expected %r, got %r" % (what, prefix.strip(), line[:40]))
         value = line[len(prefix):]
-        if value == "" or value != value.strip():
+        if value == "" or value != apptext.trim(value):
             raise ReleaseError(errors.DOCUMENT_FORMAT, "%s: %s has an empty value or stray spaces" % (what, key))
         values[key] = value
     return values

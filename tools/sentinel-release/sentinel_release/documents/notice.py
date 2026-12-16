@@ -6,7 +6,7 @@ No trailing newline, for the same reason as MESSAGE.txt.
 
 import datetime
 
-from .. import errors, signedmsg
+from .. import apptext, errors, signedmsg
 from ..errors import ReleaseError
 from . import common
 
@@ -140,10 +140,11 @@ def parse_changelog(lines):
         raise ReleaseError(errors.DOCUMENT_FORMAT, "the changelog needs at least one line")
     if len(lines) > CHANGELOG_MAX_LINES:
         raise ReleaseError(errors.DOCUMENT_FORMAT, "the changelog is over %d lines" % CHANGELOG_MAX_LINES)
-    if len("\n".join(lines)) > CHANGELOG_MAX_CHARS:
-        raise ReleaseError(errors.DOCUMENT_FORMAT, "the changelog is over %d characters" % CHANGELOG_MAX_CHARS)
+    # Counted in UTF-16 code units, as the app's String.length does.
+    if apptext.utf16_length("\n".join(lines)) > CHANGELOG_MAX_CHARS:
+        raise ReleaseError(errors.DOCUMENT_FORMAT, "the changelog is over %d UTF-16 code units" % CHANGELOG_MAX_CHARS)
     for line in lines:
-        if not line.startswith("- ") or line[2:].strip() == "" or line != line.rstrip():
+        if not line.startswith("- ") or apptext.is_blank(line[2:]) or line != apptext.trim_end(line):
             raise ReleaseError(errors.DOCUMENT_FORMAT, "changelog lines must be '- text' with no blank lines")
     return lines
 

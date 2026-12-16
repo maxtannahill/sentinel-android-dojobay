@@ -9,7 +9,7 @@ import base64
 import hashlib
 import re
 
-from . import bip47, errors, layouts, secp256k1
+from . import apptext, bip47, errors, layouts, secp256k1
 from .errors import ReleaseError
 
 BEGIN_MESSAGE = "-----BEGIN BITCOIN SIGNED MESSAGE-----"
@@ -140,7 +140,7 @@ def parse_layout(signed_text, document=None):
     if last == "":
         raise ReleaseError(errors.LAYOUT, "trailing newline after the BIP47 line")
     if not last.startswith(layouts.BIP47_LINE_PREFIX):
-        if len(lines) >= 2 and lines[-2].strip() == "BIP47:" and _CODE_RE.fullmatch(last):
+        if len(lines) >= 2 and apptext.trim(lines[-2]) == "BIP47:" and _CODE_RE.fullmatch(last):
             raise ReleaseError(errors.LAYOUT, "the BIP47 line is split over two lines; it must be 'BIP47: <code>' on one line")
         raise ReleaseError(errors.LAYOUT, "the last line must be 'BIP47: <code>'")
     code = last[len(layouts.BIP47_LINE_PREFIX):]
