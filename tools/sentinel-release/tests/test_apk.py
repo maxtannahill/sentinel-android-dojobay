@@ -96,6 +96,24 @@ class ApkTest(unittest.TestCase):
             self.rotation_of([(fixtures.V31, [(fixtures.TEST_CERT, 33, 0x7FFFFFFF, [])])])
         self.assertEqual(cm.exception.code, "apk-format")
 
+    def test_repeated_signing_block_id_is_refused(self):
+        plain = (fixtures.TEST_CERT, 24, 0x7FFFFFFF, [])
+        other = (fixtures.OTHER_CERT, 33, 0x7FFFFFFF, [])
+        for name, blocks in (
+            ("v2 twice", [(fixtures.V2, [fixtures.TEST_CERT]), (fixtures.V2, [fixtures.OTHER_CERT])]),
+            ("v3 twice", [(fixtures.V2, [fixtures.TEST_CERT]), (fixtures.V3, [plain]), (fixtures.V3, [other])]),
+            # The tester's case: a second v3.1 pair naming the old signer after the real one.
+            ("v3.1 twice", [(fixtures.V2, [fixtures.TEST_CERT]), (fixtures.V3, [plain]),
+                            (fixtures.V31, [other]), (fixtures.V31, [plain])]),
+        ):
+            with self.subTest(name):
+                with self.assertRaises(ReleaseError) as cm:
+                    self.rotation_of(blocks)
+                self.assertEqual(cm.exception.code, "apk-format")
+                self.assertIn("repeats block ID", cm.exception.message)
+        # Distinct IDs still read.
+        self.assertIsNone(self.rotation_of([(fixtures.V2, [fixtures.TEST_CERT]), (fixtures.V3, [plain])]).rotation)
+
     def test_garbage_manifest(self):
         with self.assertRaises(ReleaseError):
             apk.parse_manifest(b"\x03\x00\x08\x00\xff\xff\x00\x00" + b"\x00" * 20)

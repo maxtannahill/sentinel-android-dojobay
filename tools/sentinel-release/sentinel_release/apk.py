@@ -177,6 +177,11 @@ def signing_block(data):
     while off < end:
         (plen,) = struct.unpack_from("<Q", data, off)
         (pid,) = struct.unpack_from("<I", data, off + 8)
+        # apksigner and Android use the first pair with an ID, this reader
+        # would keep the last, so a repeated ID is refused rather than read
+        # differently from them.
+        if pid in pairs:
+            _fail("APK Signing Block repeats block ID 0x%08x" % pid)
         pairs[pid] = data[off + 12:off + 8 + plen]
         off += 8 + plen
     return pairs
