@@ -345,6 +345,26 @@ class EndToEndTest(unittest.TestCase):
         code, out = self.verify("--remote", ONION, "--tor-socks", proxy)
         self.assertIn("FAILED remote-mismatch:", out)
 
+    def test_remote_hostile_framing_is_a_clean_error(self):
+        self.sign()
+        name = "/releases/%s/MESSAGE.txt" % TAG
+        for raw, expect in ((b"HTTP/1.1 200 OK\r\nContent-Length: -1\r\n\r\nx", "malformed Content-Length"),
+                            (b"HTTP/1.1 200 OK\r\nContent-Length: 1e9\r\n\r\nx", "malformed Content-Length"),
+                            (b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\nx\r\n0\r\n\r\n", "malformed chunk size")):
+            with self.subTest(expect=expect, raw=raw[:40]):
+                server = FakeTorSocks({name: Raw(raw)})
+                self.addCleanup(server.close)
+                code, out = self.verify("--remote", ONION, "--tor-socks", "127.0.0.1:%d" % server.port)
+                self.assertEqual(code, 1, out)
+                self.assertIn("FAILED remote:", out)
+                self.assertIn(expect, out)
+                self.assertNotIn("Traceback", out)
+                self.assertNotIn("ValueError", out)
+
+
+class Raw(bytes):
+    """A complete HTTP response for FakeTorSocks to send as is."""
+
 
 class FakeTorSocks:
     """A SOCKS5 server that answers HTTP GETs from a dict, recording the
@@ -389,7 +409,9 @@ class FakeTorSocks:
                 req += conn.recv(4096)
             path = req.split(b" ")[1].decode()
             body = self.files.get(path)
-            if body is None:
+            if isinstance(body, Raw):
+                conn.sendall(bytes(body))
+            elif body is None:
                 conn.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
             else:
                 conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(body) + body)

@@ -33,9 +33,15 @@ def parse_socks(value):
     try:
         if not ipaddress.ip_address(host.strip("[]")).is_loopback:
             raise ValueError
+        if not _is_ascii_digits(port, 5) or not 0 < int(port) < 65536:
+            raise ValueError
         return host.strip("[]"), int(port)
     except ValueError:
         raise ReleaseError(errors.REMOTE, "the Tor SOCKS proxy must be a loopback host:port")
+
+
+def _is_ascii_digits(text, max_len):
+    return 0 < len(text) <= max_len and all("0" <= c <= "9" for c in text)
 
 
 def _recv_exact(sock, n):
@@ -90,6 +96,13 @@ def fetch(proxy, host, port, path, cap):
                 raise ReleaseError(errors.REMOTE, "%s is over its size cap" % path)
     finally:
         sock.close()
+    return parse_response(data, path, cap)
+
+
+def parse_response(data, path, cap):
+    """The body of a raw HTTP/1.x response, or None on 404. Malformed or
+    hostile framing (status line, Content-Length, chunk sizes) is a clean
+    remote error, never an exception from int()."""
     head, sep, body = data.partition(b"\r\n\r\n")
     if not sep:
         raise ReleaseError(errors.REMOTE, "malformed HTTP response for %s" % path)
@@ -100,27 +113,49 @@ def fetch(proxy, host, port, path, cap):
     headers = {}
     for line in lines[1:]:
         k, _, v = line.partition(":")
-        headers[k.strip().lower()] = v.strip()
+        k = k.strip().lower()
+        if k in ("content-length", "transfer-encoding") and k in headers:
+            raise ReleaseError(errors.REMOTE, "%s has more than one %s header" % (path, k))
+        headers[k] = v.strip()
     if status[1] == "404":
         return None
     if status[1] != "200":
-        raise ReleaseError(errors.REMOTE, "%s returned HTTP %s (redirects are not followed)" % (path, status[1]))
-    if headers.get("transfer-encoding", "").lower() == "chunked":
-        body = _dechunk(body)
-    elif "content-length" in headers and int(headers["content-length"]) != len(body):
-        raise ReleaseError(errors.REMOTE, "%s was cut short" % path)
+        raise ReleaseError(errors.REMOTE, "%s returned HTTP %s (redirects are not followed)" % (path, status[1][:16]))
+    if "transfer-encoding" in headers:
+        if headers["transfer-encoding"].lower() != "chunked":
+            raise ReleaseError(errors.REMOTE, "%s uses an unsupported transfer encoding" % path)
+        body = _dechunk(body, path, cap)
+    elif "content-length" in headers:
+        if not _is_ascii_digits(headers["content-length"], 19):
+            raise ReleaseError(errors.REMOTE, "%s has a malformed Content-Length" % path)
+        if int(headers["content-length"]) > cap:
+            raise ReleaseError(errors.REMOTE, "%s is over its size cap" % path)
+        if int(headers["content-length"]) != len(body):
+            raise ReleaseError(errors.REMOTE, "%s was cut short" % path)
     if len(body) > cap:
         raise ReleaseError(errors.REMOTE, "%s is over its size cap" % path)
     return body
 
 
-def _dechunk(body):
+HEX_DIGITS = frozenset(b"0123456789abcdefABCDEF")
+
+
+def _dechunk(body, path, cap):
     out = b""
     while True:
-        size_line, _, body = body.partition(b"\r\n")
-        size = int(size_line.split(b";")[0], 16)
+        size_line, sep, body = body.partition(b"\r\n")
+        if not sep:
+            raise ReleaseError(errors.REMOTE, "%s was cut short (chunked encoding)" % path)
+        size_hex = size_line.split(b";")[0].strip(b" \t")
+        if not size_hex or len(size_hex) > 16 or any(c not in HEX_DIGITS for c in size_hex):
+            raise ReleaseError(errors.REMOTE, "%s has a malformed chunk size" % path)
+        size = int(size_hex, 16)
         if size == 0:
             return out
+        if len(out) + size > cap:
+            raise ReleaseError(errors.REMOTE, "%s is over its size cap" % path)
+        if len(body) < size + 2 or body[size:size + 2] != b"\r\n":
+            raise ReleaseError(errors.REMOTE, "%s was cut short (chunked encoding)" % path)
         out += body[:size]
         body = body[size + 2:]
 
