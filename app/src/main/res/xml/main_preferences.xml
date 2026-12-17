@@ -6,6 +6,13 @@
         app:allowDividerBelow="true"
         app:title="Wallet">
 
+        <Preference
+            app:icon="@drawable/ic_alert"
+            app:key="legacySentinel"
+            app:persistent="false"
+            app:summary="@string/legacy_sentinel_summary"
+            app:title="@string/legacy_sentinel_title" />
+
         <CheckBoxPreference
             app:icon="@drawable/ic_baseline_lock_24"
             app:key="pinEnabled"

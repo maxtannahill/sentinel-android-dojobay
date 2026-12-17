@@ -1,5 +1,7 @@
 package com.samourai.sentinel.core.access
 
+import com.samourai.sentinel.data.db.LegacyDatForm
+import com.samourai.sentinel.data.db.LegacySentinelDat
 import com.samourai.sentinel.data.db.PayloadChangedException
 import com.samourai.sentinel.data.db.PayloadCipher
 import com.samourai.sentinel.data.db.PayloadRecord
@@ -429,9 +431,32 @@ class PinVault(
         else -> raw
     }
 
-    fun disable(pin: String, records: List<PayloadRecord>): Boolean {
+    fun disable(pin: String, records: List<PayloadRecord>): Boolean =
+        disable(pin, records, null)
+
+    /**
+     * #817: [legacySentinel] is written back in the clear after the PIN
+     * checks out and before the data key is dropped. Internal because the
+     * file type is not part of the public PIN API.
+     */
+    internal fun disable(
+        pin: String,
+        records: List<PayloadRecord>,
+        legacySentinel: LegacySentinelDat?,
+    ): Boolean {
         if (unlock(pin, records) != UnlockResult.Success) {
             return false
+        }
+        // #817: sentinel.dat is not one of the payload files. Write it back
+        // in the clear while this PIN's data key still exists. If that
+        // cannot be done, leave the PIN on so the file stays readable.
+        // A later failure below encrypts it again.
+        if (legacySentinel != null && legacySentinel.readForm() == LegacyDatForm.PROTECTED) {
+            val key = access.dataKey
+            if (key == null || key.isEmpty() || !legacySentinel.release(key)) {
+                Timber.w("PIN left unchanged: the old wallet file could not be stored in the clear")
+                return false
+            }
         }
         // #786: each payload is read under its file lock together with the
         // exact bytes it came from, so a write that lands before the
@@ -470,6 +495,11 @@ class PinVault(
             access.pin = savedPin
             access.setPinProtected(savedPin?.isNotEmpty() == true)
             upgradeExisting(records)
+            if (legacySentinel != null && keep != null && keep.isNotEmpty()) {
+                if (!legacySentinel.protect(keep)) {
+                    Timber.w("Could not protect the old wallet file")
+                }
+            }
             false
         }
     }

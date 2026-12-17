@@ -7,10 +7,12 @@ import com.samourai.sentinel.ui.dojo.CommunityDojoCache
 import com.samourai.sentinel.ui.dojo.PayNymCache
 import com.samourai.sentinel.ui.dojo.gapprobe.FoundBeyondStore
 import com.samourai.sentinel.ui.dojo.gapprobe.FoundReadHealth
+import com.samourai.sentinel.data.db.LegacySentinelDat
 import com.samourai.sentinel.data.db.appWalletPayloads
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import timber.log.Timber
 import java.io.File
+import java.util.concurrent.CancellationException
 
 /**
  * The wipe behind Settings > Erase, and behind the lock screen's erase
@@ -39,6 +41,8 @@ internal fun eraseWalletData(
     foundBeyond: () -> FoundBeyondStore = { FoundBeyondStore.shared },
     marker: SealMarker = KeystoreSealMarker(),
     access: AccessFactory = AccessFactory.getInstance(null),
+    /** #817: old `sentinel.dat`, when the caller has a context to point at it. */
+    legacySentinel: LegacySentinelDat? = null,
 ) {
     // The saved Community Dojos list goes
     // first, so a later step that throws
@@ -65,6 +69,7 @@ internal fun eraseWalletData(
     // (which keeps the app locked). The second
     // pass below catches later empty writes.
     erasePayloadFiles()
+    removeLegacySentinel(legacySentinel)
     prefsUtil.clearAll()
     marker.clear()
     // Clear the PIN state BEFORE reset() so the
@@ -91,6 +96,21 @@ internal fun eraseWalletData(
     // reappears is the cleared state with nothing
     // behind it.
     erasePayloadFiles()
+    removeLegacySentinel(legacySentinel)
+}
+
+/** #817: erase is an explicit request to delete wallet data, so this copy goes too. */
+private fun removeLegacySentinel(dat: LegacySentinelDat?) {
+    if (dat == null) return
+    try {
+        if (!dat.remove()) {
+            Timber.w("Erase: the old wallet file remains on disk")
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Timber.e(e, "Erase: could not delete the old wallet file")
+    }
 }
 
 /**

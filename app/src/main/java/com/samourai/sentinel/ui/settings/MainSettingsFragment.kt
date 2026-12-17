@@ -29,8 +29,13 @@ import com.samourai.sentinel.core.access.PinVault
 import com.samourai.sentinel.core.access.PrefsPinMaterialStore
 import com.samourai.sentinel.core.access.UnlockResult
 import com.samourai.sentinel.core.access.UnavailableReason
+import com.samourai.sentinel.data.db.LegacySentinelDat
+import com.samourai.sentinel.data.db.LegacySentinelNotice
 import com.samourai.sentinel.data.db.SentinelRoomDb
 import com.samourai.sentinel.data.db.appWalletPayloads
+import com.samourai.sentinel.data.db.legacySentinelBesideFiles
+import com.samourai.sentinel.data.db.legacySentinelNotice
+import com.samourai.sentinel.data.db.openLegacySentinelDat
 import com.samourai.sentinel.data.repository.Bip329Exporter
 import com.samourai.sentinel.data.repository.Bip329Importer
 import com.samourai.sentinel.ui.fragments.ImportLabelsScanBottomSheet
@@ -42,6 +47,7 @@ import com.samourai.sentinel.disguise.DisguiseController
 import com.samourai.sentinel.disguise.DisguiseCoordinator
 import com.samourai.sentinel.disguise.TaskCloser
 import com.samourai.sentinel.tor.SentinelTorManager
+import com.samourai.sentinel.ui.MigrationActivity
 import com.samourai.sentinel.ui.SentinelActivity
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.dojo.PubKeyRescanner
@@ -113,7 +119,13 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
      * disable result is applied. Production uses PinVault.disable.
      */
     internal var removePinDisabler: (pin: String, filesDir: File) -> Boolean =
-        { pin, filesDir -> PinVault(prefsUtil).disable(pin, appWalletPayloads(filesDir)) }
+        { pin, filesDir ->
+            PinVault(prefsUtil).disable(
+                pin,
+                appWalletPayloads(filesDir),
+                LegacySentinelDat(legacySentinelBesideFiles(filesDir)),
+            )
+        }
 
     /**
      * Hide as Tasks: the launcher switch, the stored setting, the to-do
@@ -174,6 +186,8 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         setPreferencesFromResource(R.xml.main_preferences, rootKey)
+        // Shown from onResume only when sentinel.dat is still on disk.
+        findPreference<Preference>("legacySentinel")?.isVisible = false
     }
 
     /**
@@ -216,6 +230,33 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
         // Pairing can change while this screen is underneath the sheet.
         if (preferenceManager != null) setExplorerSettings()
         if (preferenceManager != null) refreshPinSealSummary()
+        if (preferenceManager != null) refreshLegacySentinelNotice()
+    }
+
+    /**
+     * #817: sentinel.dat from an older install is still on disk. The row
+     * opens the migration screen, which imports it or removes it.
+     */
+    private fun refreshLegacySentinelNotice() {
+        if (findPreference<Preference>("legacySentinel") == null) return
+        if (!isAdded) return
+        val dat = requireContext().openLegacySentinelDat()
+        val pinConfigured = prefsUtil.isPinConfigured()
+        settingsScope.launch {
+            val notice = withContext(Dispatchers.IO) {
+                legacySentinelNotice(dat.readForm(), pinConfigured)
+            }
+            if (!isAdded) return@launch
+            val row = findPreference<Preference>("legacySentinel") ?: return@launch
+            row.isVisible = notice != LegacySentinelNotice.HIDDEN
+            row.summary = when (notice) {
+                LegacySentinelNotice.WAITING_IN_CLEAR_UNCOVERED ->
+                    getString(R.string.legacy_sentinel_summary_unprotected)
+                LegacySentinelNotice.WAITING_IN_CLEAR ->
+                    getString(R.string.legacy_sentinel_summary_clear)
+                else -> getString(R.string.legacy_sentinel_summary)
+            }
+        }
     }
 
     /**
@@ -255,6 +296,11 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
 
         setExchangeSettings()
         setExplorerSettings()
+        refreshLegacySentinelNotice()
+        findPreference<Preference>("legacySentinel")?.setOnPreferenceClickListener {
+            startActivity(Intent(requireContext(), MigrationActivity::class.java))
+            true
+        }
 
         val pineEntryCheckBox = findPreference<CheckBoxPreference>("pinEnabled")
         refreshPinSealSummary()
@@ -627,6 +673,7 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
                         // fragment call.
                         val payloadFilesDir = requireContext().filesDir
                         val noBackupDir = requireContext().noBackupFilesDir
+                        val legacySentinel = requireContext().openLegacySentinelDat()
                         settingsScope.launch {
                             try {
                                 // Public output scripts only, but a wipe
@@ -653,6 +700,7 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
                                         prefsUtil = prefsUtil,
                                         eraseStoredRows = { roomDb.eraseStoredRows() },
                                         erasePayloadFiles = { erasePayloadFiles(payloadFilesDir) },
+                                        legacySentinel = legacySentinel,
                                         clearDojo = { dojoUtility.clearDojo() },
                                         resetCollections = {
                                             collectionRepository.reset()
@@ -1013,6 +1061,7 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
             if (removed) {
                 lockScreenDialog.dismiss()
                 checkBox.isChecked = false
+                refreshLegacySentinelNotice()
                 parentFragmentManager.popBackStack()
             } else {
                 lockScreenDialog.showError()
@@ -1024,19 +1073,22 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
         // #355: enable() derives the PIN wrap key (Argon2id).
         kdfOverlay.show("Saving pin\u2026")
         val filesDir = requireContext().filesDir
+        val legacySentinel = requireContext().openLegacySentinelDat()
         settingsScope.launch {
             val enabled = try {
                 withContext(Dispatchers.IO) {
-                    val vault = PinVault(prefsUtil)
-                    vault.enable(pin)
-                    if (!vault.upgradeExisting(appWalletPayloads(filesDir))) {
-                        throw IllegalStateException("Could not update saved payloads")
-                    }
-                    vault.markPayloadsCurrent()
+                    enablePinOnKeylessInstall(
+                        PinVault(prefsUtil),
+                        pin,
+                        appWalletPayloads(filesDir),
+                        legacySentinel,
+                    )
                     dojoUtility.store()
                     collectionRepository.sync()
                     true
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 false
             }
@@ -1045,6 +1097,7 @@ class MainSettingsFragment : PreferenceFragmentCompat() {
                 it.isChecked = true
                 prefsUtil.pinEnabled = true
                 refreshPinSealSummary()
+                refreshLegacySentinelNotice()
                 if (PrefsPinMaterialStore(prefsUtil).isWrapUnsealed()) {
                     Toast.makeText(context, R.string.pin_unsealed_warning, Toast.LENGTH_LONG).show()
                 }

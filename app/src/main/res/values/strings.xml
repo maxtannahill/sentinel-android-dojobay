@@ -71,6 +71,20 @@
     <string name="pin_erase_confirm_no" translatable="false">Cancel</string>
     <string name="pin_erase_done" translatable="false">Wallet data erased</string>
     <string name="pin_unsealed_warning" translatable="false">User PIN code enabled, but this device\'s keystore was unavailable, so the saved PIN data is not sealed to this device. Sentinel will seal it on a later unlock; the seal only protects it from then on. A longer PIN is recommended.</string>
+    <string name="legacy_sentinel_title" translatable="false">Older wallet data</string>
+    <string name="legacy_sentinel_summary" translatable="false">A wallet file from an older version of Sentinel is still on this device. Import it, or start fresh, to remove it.</string>
+    <string name="legacy_sentinel_summary_clear" translatable="false">A wallet file from an older version of Sentinel is still on this device in the clear. Import it, or start fresh, to remove it.</string>
+    <string name="legacy_sentinel_summary_unprotected" translatable="false">A wallet file from an older version of Sentinel is still on this device in the clear. The PIN does not cover it yet. Import it, or start fresh, to remove it.</string>
+    <string name="legacy_sentinel_remove_failed" translatable="false">Could not remove the old wallet file. It is still on this device.</string>
+    <string name="legacy_sentinel_leave_title" translatable="false">Leave migration unfinished?</string>
+    <string name="legacy_sentinel_leave_clear" translatable="false">The old wallet file will stay on this device unencrypted, in the clear. You can import it later from Settings.</string>
+    <string name="legacy_sentinel_leave_protected" translatable="false">The old wallet file will be kept on this device and protected by your PIN, the same way as the rest of your wallet data. You can import it later from Settings.</string>
+    <string name="legacy_sentinel_leave_unknown" translatable="false">The old wallet file will stay on this device. We could not read it, so we cannot say whether it is protected. You can import it later from Settings.</string>
+    <string name="legacy_sentinel_leave_armored_no_pin" translatable="false">The old wallet file will stay on this device in protected form. No PIN is set on this device to open it. You can import it later from Settings once a PIN is set.</string>
+    <string name="legacy_sentinel_still_clear" translatable="false">The old wallet file is still on this device in the clear. It was not protected.</string>
+    <string name="legacy_sentinel_could_not_protect" translatable="false">We could not read or protect the old wallet file. It stays on this device.</string>
+    <string name="legacy_sentinel_leave_stay" translatable="false">Stay</string>
+    <string name="legacy_sentinel_leave_anyway" translatable="false">Leave</string>
     <!-- #420: a current-format restore carries no PIN. The offer is a dialog. -->
     <string name="restore_pin_offer_title" translatable="false">No PIN on this device</string>
     <string name="restore_pin_offer_message" translatable="false">This backup has no PIN on this device. Set a PIN now?</string>

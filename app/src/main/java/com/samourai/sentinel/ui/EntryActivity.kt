@@ -16,6 +16,11 @@ import com.samourai.sentinel.core.access.PrefsPinMaterialStore
 import com.samourai.sentinel.core.access.UnlockResult
 import com.samourai.sentinel.data.db.SentinelRoomDb
 import com.samourai.sentinel.data.db.appWalletPayloads
+import com.samourai.sentinel.data.db.PostponedMigrationStep
+import com.samourai.sentinel.data.db.openLegacySentinelDat
+import com.samourai.sentinel.data.db.postponeLegacyMigration
+import com.samourai.sentinel.data.db.postponedMigrationStep
+import com.samourai.sentinel.data.db.shouldContinuePostponedMigration
 import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.data.repository.FeeRepository
 import com.samourai.sentinel.disguise.DisguiseCoordinator
@@ -30,7 +35,6 @@ import com.samourai.sentinel.ui.views.LockScreenDialog
 import kotlinx.coroutines.*
 import org.koin.java.KoinJavaComponent.inject
 import timber.log.Timber
-import java.io.File
 
 /**
  * The lock / no-PIN entry. Launchers reach it through the
@@ -77,6 +81,19 @@ open class EntryActivity : AppCompatActivity() {
             supportFragmentManager.clearFragmentResult(REQUEST_KEY_UNLOCK_PIN)
             onUnlockPin(bundle.getString(LockScreenDialog.RESULT_PIN).orEmpty())
         }
+        dontDeleteFile = savedInstanceState?.getBoolean(STATE_MIGRATION_POSTPONED, false) == true
+        if (dontDeleteFile && shouldContinuePostponedMigration(
+                postponed = true,
+                relock = isRelock,
+                sessionAdmitted = accessFactory.isSessionAdmitted,
+                pinConfigured = prefsUtil.isPinConfigured(),
+            )
+        ) {
+            // The previous screen was destroyed while the old file was
+            // being protected. Run that step again, then go home.
+            continueAfterPostponedMigration()
+            return
+        }
         if (prefsUtil.isPinConfigured()) {
             // Recreation restores the pad under TAG_UNLOCK_PIN. Adding
             // another one here is how a font change used to stack two.
@@ -113,7 +130,21 @@ open class EntryActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val result = try {
                 withContext(Dispatchers.IO) {
-                    PinVault(prefsUtil).unlock(pin, appWalletPayloads(filesDir))
+                    val unlocked = PinVault(prefsUtil).unlock(pin, appWalletPayloads(filesDir))
+                    // #817: a postponed sentinel.dat is not one of the payload
+                    // files. Encrypt it once the data key is in hand, and keep
+                    // it so the migration screen can still import it.
+                    if (unlocked == UnlockResult.Success) {
+                        // The vault writes the key on the process instance.
+                        // The same object Koin injects in the app.
+                        val key = AccessFactory.getInstance(null).dataKey
+                        if (key != null && key.isNotEmpty()) {
+                            if (!applicationContext.openLegacySentinelDat().protect(key)) {
+                                Timber.w("Could not protect the old wallet file")
+                            }
+                        }
+                    }
+                    unlocked
                 }
             } catch (e: CancellationException) {
                 // The activity is gone; nothing below may touch its UI.
@@ -211,6 +242,7 @@ open class EntryActivity : AppCompatActivity() {
                             noBackupDir = noBackupDir,
                             prefsUtil = prefsUtil,
                             erasePayloadFiles = { eraseWalletPayloadFiles(filesDir) },
+                            legacySentinel = applicationContext.openLegacySentinelDat(),
                             eraseStoredRows = {
                                 // A database that cannot be opened holds nothing
                                 // readable; the rest of the erase must still run.
@@ -300,20 +332,64 @@ open class EntryActivity : AppCompatActivity() {
     }
 
     private fun checkMigration(): Boolean {
-        if(dontDeleteFile){
+        if (dontDeleteFile) {
             return false
         }
-        val dir: File = applicationContext.getDir("wallet", Context.MODE_PRIVATE)
-        val file = File(dir, "sentinel.dat")
-        Timber.i(file.exists().toString());
-        return file.exists()
+        // An emptied file (unlink failed, contents wiped) is not waiting.
+        return applicationContext.openLegacySentinelDat().isWaiting()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_MIGRATION_POSTPONED, dontDeleteFile)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 20) {
-            dontDeleteFile = true;
-            navigate()
+            dontDeleteFile = true
+            continueAfterPostponedMigration()
+        }
+    }
+
+    /**
+     * #817: protect the old file, then open Home. "In the clear" is only
+     * said when the bytes are still plaintext. If this screen is destroyed
+     * first, [onCreate] runs the same step again from the saved flag.
+     */
+    private fun continueAfterPostponedMigration() {
+        val key = AccessFactory.getInstance(null).dataKey
+        val hadKey = key != null && key.isNotEmpty()
+        lifecycleScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                postponeLegacyMigration(applicationContext.openLegacySentinelDat(), key)
+            }
+            when (
+                postponedMigrationStep(
+                    activityUsable = !isFinishing && !isDestroyed,
+                    hadKey = hadKey,
+                    outcome = outcome,
+                )
+            ) {
+                PostponedMigrationStep.RETRY_ON_NEXT_CREATE -> return@launch
+                PostponedMigrationStep.GO_HOME -> navigate()
+                PostponedMigrationStep.GO_HOME_STILL_PLAINTEXT -> {
+                    Toast.makeText(
+                        this@EntryActivity,
+                        getString(R.string.legacy_sentinel_still_clear),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    navigate()
+                }
+                PostponedMigrationStep.GO_HOME_COULD_NOT_PROTECT -> {
+                    Toast.makeText(
+                        this@EntryActivity,
+                        getString(R.string.legacy_sentinel_could_not_protect),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    navigate()
+                }
+            }
         }
     }
 
@@ -348,5 +424,6 @@ open class EntryActivity : AppCompatActivity() {
 
         const val TAG_UNLOCK_PIN = "lock_screen_unlock"
         const val REQUEST_KEY_UNLOCK_PIN = "lock_screen_unlock_result"
+        const val STATE_MIGRATION_POSTPONED = "com.samourai.sentinel.state.MIGRATION_POSTPONED"
     }
 }

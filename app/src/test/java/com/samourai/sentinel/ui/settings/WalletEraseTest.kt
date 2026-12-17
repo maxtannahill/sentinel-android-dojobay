@@ -7,6 +7,8 @@ import com.samourai.sentinel.core.access.MemorySealMarker
 import com.samourai.sentinel.data.db.PayloadCipher
 import com.samourai.sentinel.data.db.PayloadRecord
 import com.samourai.sentinel.data.db.appWalletPayloads
+import com.samourai.sentinel.data.db.legacySentinelBesideFiles
+import com.samourai.sentinel.data.db.openLegacySentinelDat
 import com.samourai.sentinel.ui.dojo.gapprobe.FoundBeyondAddress
 import com.samourai.sentinel.ui.dojo.gapprobe.FoundBeyondStore
 import com.samourai.sentinel.ui.dojo.gapprobe.FoundReadHealth
@@ -94,6 +96,31 @@ class WalletEraseTest {
         assertTrue(prefs.pinKeyMaterial.isNullOrBlank())
         assertFalse(prefs.isPinConfigured())
         assertFalse(access.isPinProtected)
+    }
+
+    @Test
+    fun eraseRemovesTheOldWalletFile() {
+        val dat = app.openLegacySentinelDat()
+        dat.file.writeText("""{"bip84":[{"zpub6rSYNTHETIC":"Savings"}]}""")
+        assertEquals(
+            "getDir(\"wallet\") is app_wallet beside files/",
+            dat.file.absolutePath,
+            legacySentinelBesideFiles(app.filesDir).absolutePath,
+        )
+
+        eraseWalletData(
+            payloadFilesDir = app.filesDir,
+            noBackupDir = app.noBackupFilesDir,
+            prefsUtil = prefs,
+            eraseStoredRows = {},
+            erasePayloadFiles = {},
+            clearDojo = {},
+            resetCollections = {},
+            legacySentinel = dat,
+        )
+
+        assertFalse(dat.file.exists())
+        assertFalse(dat.isWaiting())
     }
 
     /**
