@@ -43,11 +43,14 @@ object BalanceDisplayFormatter {
         !streetMode && !fiatDisabled && mode != BalanceDisplayMode.MASKED
 
     /**
-     * #643: street mode is the global override, so the send surfaces read
-     * their amounts through this one door instead of each caller
-     * re-deriving the mode. Masked whenever street mode is on, whatever
-     * the display preference says; otherwise the preference decides, and
-     * a missing or unknown value falls back to BTC.
+     * #643: street mode is the global override for a balance, so the send
+     * surfaces read their amounts through this one door instead of each
+     * caller re-deriving the mode. Masked whenever [streetMode] is true,
+     * whatever the display preference says; otherwise the preference
+     * decides, and a missing or unknown value falls back to BTC.
+     *
+     * A miner fee does not pass street mode here. Compose and sweep ask
+     * [StreetModeDisplay], which leaves the fee visible.
      *
      * #698: [diagramStyle] renders the diagram rows' compact amount - no
      * unit suffix, no trailing zero padding - so the review rows carry

@@ -17,6 +17,7 @@ import com.samourai.sentinel.R
 import com.samourai.sentinel.data.Tx
 import com.samourai.sentinel.data.repository.TxLabelDetail
 import com.samourai.sentinel.util.BalanceDisplayFormatter
+import com.samourai.sentinel.util.StreetModeDisplay
 import org.apache.commons.lang3.time.DateUtils.isSameDay
 import org.bitcoinj.core.Coin
 import org.koin.java.KoinJavaComponent.inject
@@ -108,10 +109,11 @@ open class TransactionAdapter : ListAdapter<Tx, TransactionAdapter.ViewHolder>(D
             onClickListener.invoke(tx)
         }
         holder.hideDivider()
-        if (prefsUtil.streetMode == false)
-            holder.txAmount.text = tx.result?.let {"${df.format(it.div(1e8))} BTC"}
-        else
+        val streetMode = prefsUtil.streetMode == true
+        if (StreetModeDisplay.masks(streetMode, StreetModeDisplay.Surface.BALANCE))
             holder.txAmount.text = BalanceDisplayFormatter.MASKED_TEXT
+        else
+            holder.txAmount.text = tx.result?.let {"${df.format(it.div(1e8))} BTC"}
         if (tx.result != null) {
             if (tx.result > 0) {
                 holder.directionImageView.setImageDrawable(appContext.getDrawable(R.drawable.ic_baseline_incoming_arrow));
@@ -133,7 +135,10 @@ open class TransactionAdapter : ListAdapter<Tx, TransactionAdapter.ViewHolder>(D
 
         holder.txTime.text = simpleDateFormat.format(current)
 
-        if (prefsUtil.streetMode == false) {
+        // #741: Street Mode hides amounts, not labels. The list and
+        // the details sheet both keep the label so a transaction can
+        // still be recognized without turning Street Mode off.
+        if (StreetModeDisplay.showsLabel(streetMode)) {
             // Bare txid: hash is "txid-collectionId" and, when the same
             // tx is stored once per account, "txid-collectionId-N".
             val txid = tx.hash.split("-")[0].lowercase()

@@ -19,7 +19,7 @@ import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.ui.views.GenericBottomSheet
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.core.SentinelState
-import com.samourai.sentinel.util.BalanceDisplayFormatter
+import com.samourai.sentinel.util.StreetModeDisplay
 import com.samourai.sentinel.util.receivePathFor
 import com.samourai.sentinel.ui.adapters.CollectionRowNetworkState
 import com.samourai.sentinel.ui.adapters.bindCollectionIcon
@@ -188,7 +188,7 @@ class DestinationPickerBottomSheet : GenericBottomSheet() {
             holder.label.text = collection.collectionLabel.ifBlank { collection.id }
             // #643: the row balance rides the one display door - street
             // mode masks it, the display preference formats it.
-            holder.balance.text = BalanceDisplayFormatter.formatForDisplay(
+            holder.balance.text = StreetModeDisplay.formatBalance(
                 collection.balance, prefsUtil.balanceDisplayMode, prefsUtil.streetMode == true
             )
             // #646 leg 1: the row shows the same path+index line the

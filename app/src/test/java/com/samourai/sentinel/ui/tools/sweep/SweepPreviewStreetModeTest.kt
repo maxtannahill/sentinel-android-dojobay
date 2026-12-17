@@ -9,11 +9,12 @@ import org.junit.Test
 import java.io.File
 
 /**
- * #643: the sweep preview painted the balance of the unspent outputs and
- * the cost of the sweep transaction in the clear with street mode on.
- * Both now read through [SweepPreviewAmounts], which masks with the
- * shared street-mode mask, and every rewrite of the cost (slider,
- * custom fee, back to slider) goes through the same door.
+ * #643 / #741: the sweep preview painted the balance of the unspent
+ * outputs and the cost of the sweep transaction in the clear with
+ * street mode on. Both now read through [SweepPreviewAmounts]. Street
+ * mode still masks the balance. The miner fee stays visible, and every
+ * rewrite of the cost (slider, custom fee, back to slider) goes
+ * through the same door.
  */
 class SweepPreviewStreetModeTest {
 
@@ -25,10 +26,35 @@ class SweepPreviewStreetModeTest {
     }
 
     @Test
-    fun `street mode masks the cost of the sweep transaction`() {
-        val text = SweepPreviewAmounts.costText(2_345L, streetMode = true)
-        assertEquals(BalanceDisplayFormatter.MASKED_TEXT, text)
-        assertFalse(text.any { it.isDigit() })
+    fun `street mode leaves the cost of the sweep transaction visible`() {
+        val text = SweepPreviewAmounts.costText(2_345L, streetMode = true, balanceDisplayMode = "BTC")
+        assertEquals("2345 sats", text)
+        assertTrue(text.any { it.isDigit() })
+    }
+
+    @Test
+    fun `street mode leaves the fee visible when the display preference is not masked`() {
+        for (pref in listOf("BTC", "SATS", null)) {
+            val text = SweepPreviewAmounts.costText(2_345L, streetMode = true, balanceDisplayMode = pref)
+            assertEquals(pref ?: "default", "2345 sats", text)
+            assertTrue(text.any { it.isDigit() })
+        }
+    }
+
+    @Test
+    fun `a masked display preference hides the sweep fee`() {
+        assertEquals(
+            BalanceDisplayFormatter.MASKED_TEXT,
+            SweepPreviewAmounts.costText(2_345L, streetMode = true, balanceDisplayMode = "MASKED"),
+        )
+        assertEquals(
+            BalanceDisplayFormatter.MASKED_TEXT,
+            SweepPreviewAmounts.costText(2_345L, streetMode = false, balanceDisplayMode = "MASKED"),
+        )
+        assertFalse(
+            SweepPreviewAmounts.costText(2_345L, streetMode = true, balanceDisplayMode = "MASKED")
+                .any { it.isDigit() }
+        )
     }
 
     @Test
@@ -37,7 +63,10 @@ class SweepPreviewStreetModeTest {
             "${MonetaryUtil.getInstance().getBTCDecimalFormat(123_456L)} BTC",
             SweepPreviewAmounts.balanceText(123_456L, streetMode = false)
         )
-        assertEquals("2345 sats", SweepPreviewAmounts.costText(2_345L, streetMode = false))
+        assertEquals(
+            "2345 sats",
+            SweepPreviewAmounts.costText(2_345L, streetMode = false, balanceDisplayMode = "BTC"),
+        )
     }
 
     @Test
@@ -49,12 +78,15 @@ class SweepPreviewStreetModeTest {
         assertEquals(1, Regex("""binding\.amount\.text\s*=""").findAll(preview).count())
         assertFalse(preview.contains("getBTCDecimalFormat"))
 
-        // The cost is written in one place (plus the "-" for an unusable custom rate).
-        val costWrites = Regex("""binding\.totalMinerFee\.text\s*=\s*([^\n]+)""")
-            .findAll(preview).map { it.groupValues[1].trim() }.toList()
+        // The fee text is the helper's own result: visible in sats unless
+        // the display preference is masked.
         assertEquals(
-            listOf("\"-\"", "SweepPreviewAmounts.costText(feeSats, streetMode())"),
-            costWrites.sorted()
+            "2345 sats",
+            SweepPreviewAmounts.costText(2_345L, streetMode = true, balanceDisplayMode = "BTC"),
+        )
+        assertEquals(
+            BalanceDisplayFormatter.MASKED_TEXT,
+            SweepPreviewAmounts.costText(2_345L, streetMode = true, balanceDisplayMode = "MASKED"),
         )
         assertFalse(Regex("""\} sats"|\bfee sats"""").containsMatchIn(preview))
 

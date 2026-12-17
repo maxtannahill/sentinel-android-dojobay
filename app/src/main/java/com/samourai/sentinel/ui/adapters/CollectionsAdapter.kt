@@ -20,6 +20,7 @@ import com.samourai.sentinel.ui.utils.Preferences
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.util.BalanceDisplayFormatter
 import com.samourai.sentinel.util.BalanceDisplayMode
+import com.samourai.sentinel.util.StreetModeDisplay
 import com.samourai.sentinel.util.MonetaryUtil
 import com.samourai.sentinel.util.figuresFor
 import org.bitcoinj.core.Coin
@@ -209,7 +210,7 @@ CollectionsAdapter : RecyclerView.Adapter<CollectionHolder>() {
         val collection = mDiffer.currentList[position];
         holder.title.text = collection.collectionLabel;
         val rowMode =
-            if (prefsUtil.streetMode == true)
+            if (StreetModeDisplay.masks(prefsUtil.streetMode == true, StreetModeDisplay.Surface.BALANCE))
                 BalanceDisplayMode.MASKED
             else
                 BalanceDisplayMode.fromString(prefsUtil.balanceDisplayMode)

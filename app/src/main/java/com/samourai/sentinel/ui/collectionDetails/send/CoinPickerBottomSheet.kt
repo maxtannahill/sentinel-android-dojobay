@@ -25,7 +25,7 @@ import com.samourai.sentinel.data.whirlpool.CoinLabel
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.ui.utils.ZebraStripedAddress
 import com.samourai.sentinel.ui.views.GenericBottomSheet
-import com.samourai.sentinel.util.BalanceDisplayFormatter
+import com.samourai.sentinel.util.StreetModeDisplay
 import com.samourai.sentinel.util.UtxoMetaUtil
 import org.koin.java.KoinJavaComponent.inject
 
@@ -165,7 +165,7 @@ class CoinPickerBottomSheet : GenericBottomSheet() {
             getString(
                 R.string.coin_picker_mode_pinned,
                 chosen.size,
-                BalanceDisplayFormatter.formatForDisplay(
+                StreetModeDisplay.formatBalance(
                     total, prefsUtil.balanceDisplayMode, prefsUtil.streetMode == true
                 )
             )
@@ -222,7 +222,7 @@ class CoinPickerBottomSheet : GenericBottomSheet() {
             val blocked = UtxoMetaUtil.has(utxo)
             // #643: the row amount follows the wallet's display selection,
             // street mode masking it with everything else on the screen.
-            holder.amount.text = BalanceDisplayFormatter.formatForDisplay(
+            holder.amount.text = StreetModeDisplay.formatBalance(
                 utxo.value ?: 0L, prefsUtil.balanceDisplayMode, prefsUtil.streetMode == true
             )
             // #713: the coin the user is about to spend - wrap the

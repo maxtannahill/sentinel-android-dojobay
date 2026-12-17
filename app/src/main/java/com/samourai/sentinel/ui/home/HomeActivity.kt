@@ -53,6 +53,7 @@ import com.samourai.sentinel.ui.views.ConfirmBottomSheet
 import com.samourai.sentinel.util.AppUtil
 import com.samourai.sentinel.util.BalanceDisplayFormatter
 import com.samourai.sentinel.util.BalanceDisplayMode
+import com.samourai.sentinel.util.StreetModeDisplay
 import com.samourai.sentinel.util.FormatsUtil
 import com.samourai.sentinel.util.MonetaryUtil
 import com.samourai.sentinel.util.TimeOutUtil
@@ -474,6 +475,10 @@ class HomeActivity : SentinelActivity() {
     private fun currentDisplayMode(): BalanceDisplayMode =
         BalanceDisplayMode.fromString(prefsUtil.balanceDisplayMode)
 
+    /** Street Mode hides the home total. The decision lives in one helper. */
+    private fun balanceHiddenByStreetMode(): Boolean =
+        StreetModeDisplay.masks(prefsUtil.streetMode == true, StreetModeDisplay.Surface.BALANCE)
+
     /**
      * Re-renders the home balance according to the persisted display mode
      * (BTC / sats / masked). Street mode always wins and masks everything.
@@ -481,14 +486,14 @@ class HomeActivity : SentinelActivity() {
     private fun applyBalanceDisplayMode() {
         val mode = currentDisplayMode()
         val showFiat = BalanceDisplayFormatter.showsFiat(
-            mode, prefsUtil.streetMode == true, prefsUtil.fiatDisabled == true
+            mode, balanceHiddenByStreetMode(), prefsUtil.fiatDisabled == true
         )
         if (balance == -1L) {
             paintFiat(showFiat)
             renderFrozenCaption()
             return
         }
-        if (prefsUtil.streetMode == true || mode == BalanceDisplayMode.MASKED) {
+        if (balanceHiddenByStreetMode() || mode == BalanceDisplayMode.MASKED) {
             binding.homeBalanceBtc.text = BalanceDisplayFormatter.MASKED_TEXT
             paintFiat(false)
             renderFrozenCaption()
@@ -523,7 +528,7 @@ class HomeActivity : SentinelActivity() {
      */
     private fun renderFrozenCaption() {
         val frozenValue = model.getFrozenBalance().value ?: 0L
-        if (frozenValue <= 0L || prefsUtil.streetMode == true ||
+        if (frozenValue <= 0L || balanceHiddenByStreetMode() ||
             currentDisplayMode() == BalanceDisplayMode.MASKED
         ) {
             binding.frozenBalanceTxt.visibility = View.GONE
@@ -722,14 +727,14 @@ class HomeActivity : SentinelActivity() {
     }
 
     private fun updateBalance(it: Long) {
-        if (prefsUtil.streetMode == true)
+        if (balanceHiddenByStreetMode())
             binding.homeBalanceBtc.text = BalanceDisplayFormatter.MASKED_TEXT
         else
             binding.homeBalanceBtc.text = "${MonetaryUtil.getInstance().getBTCDecimalFormat(it)} BTC"
     }
 
     private fun updateFiat(it: String) {
-        if (prefsUtil.streetMode == true)
+        if (balanceHiddenByStreetMode())
             binding.exchangeRateTxt.text = BalanceDisplayFormatter.MASKED_TEXT
         else
             binding.exchangeRateTxt.text = it

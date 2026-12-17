@@ -55,7 +55,10 @@ import com.samourai.sentinel.ui.views.confirm
 import com.samourai.sentinel.util.FormatsUtil
 import com.samourai.sentinel.util.receivePathFor
 import com.samourai.sentinel.ui.collectionDetails.send.pubIsCrossNetwork
+import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.ui.utils.ZebraStripedAddress
+import com.samourai.sentinel.util.StreetModeDisplay
+import org.koin.java.KoinJavaComponent.inject
 import com.samourai.wallet.segwit.SegwitAddress
 import com.samourai.wallet.util.XPUB
 import org.bitcoinj.core.Address
@@ -94,6 +97,7 @@ class ReceiveFragment : Fragment() {
     private lateinit var addressTypesSpinner: Spinner
 
     private val receiveViewModel: ReceiveViewModel by viewModels()
+    private val prefsUtil: PrefsUtil by inject(PrefsUtil::class.java)
     private lateinit var advancedContainer: ConstraintLayout
     private val HARDENED = 2147483648
     // #654: the cross-network empty notice says itself once per view.
@@ -220,6 +224,8 @@ class ReceiveFragment : Fragment() {
         super.onResume()
         if (collection.isImportFromWallet)
             populateSpinner()
+        // #741: re-read Street Mode after recreation and after Settings.
+        applyStreetModeToRequestAmounts()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -629,6 +635,25 @@ class ReceiveFragment : Fragment() {
         val decimalFormat = nformat as DecimalFormat
         decimalFormat.applyPattern("#,###")
         return decimalFormat.format(number).replace(",", " ")
+    }
+
+    /**
+     * #741: the request fields ask [StreetModeDisplay] on every resume,
+     * including after recreation. Street Mode leaves the typed amount
+     * in place. It is the control being checked, not a wallet balance.
+     */
+    private fun applyStreetModeToRequestAmounts() {
+        if (!::btcEditText.isInitialized || !::satEditText.isInitialized) return
+        val street = prefsUtil.streetMode == true
+        val btc = StreetModeDisplay.receiveRequestText(btcEditText.text?.toString().orEmpty(), street)
+        val sat = StreetModeDisplay.receiveRequestText(satEditText.text?.toString().orEmpty(), street)
+        if (btc == btcEditText.text?.toString() && sat == satEditText.text?.toString()) return
+        btcEditText.removeTextChangedListener(BTCWatcher)
+        satEditText.removeTextChangedListener(satWatcher)
+        btcEditText.setText(btc)
+        satEditText.setText(sat)
+        btcEditText.addTextChangedListener(BTCWatcher)
+        satEditText.addTextChangedListener(satWatcher)
     }
 
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {

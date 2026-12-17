@@ -53,6 +53,7 @@ import com.samourai.sentinel.ui.dojo.gapprobe.isProbeable
 import com.samourai.sentinel.ui.dojo.gapprobe.liveFor
 import com.samourai.sentinel.ui.dojo.gapprobe.neededLookahead
 import com.samourai.sentinel.util.BalanceDisplayMode
+import com.samourai.sentinel.util.StreetModeDisplay
 import com.samourai.sentinel.util.MonetaryUtil
 import com.samourai.sentinel.util.figuresFor
 import org.koin.java.KoinJavaComponent.inject
@@ -210,7 +211,7 @@ class TransactionsFragment : Fragment() {
         binding.collectionBalanceFiat.visibility =
             if (BalanceDisplayFormatter.showsFiat(
                     BalanceDisplayMode.fromString(prefsUtil.balanceDisplayMode),
-                    prefsUtil.streetMode == true,
+                    balanceHiddenByStreetMode(),
                     prefsUtil.fiatDisabled == true
                 )
             ) View.VISIBLE else View.GONE
@@ -288,20 +289,24 @@ class TransactionsFragment : Fragment() {
         }
     }
 
+    /** Street Mode hides this header. The decision lives in one helper. */
+    private fun balanceHiddenByStreetMode(): Boolean =
+        StreetModeDisplay.masks(prefsUtil.streetMode == true, StreetModeDisplay.Surface.BALANCE)
+
     /**
      * Single render point for the collection balance. Honors the global
      * display mode (BTC / sats / masked) and street mode, which always masks.
      */
     private fun renderBalance(sats: Long) {
         val mode =
-            if (prefsUtil.streetMode == true)
+            if (balanceHiddenByStreetMode())
                 BalanceDisplayMode.MASKED
             else
                 BalanceDisplayMode.fromString(prefsUtil.balanceDisplayMode)
         binding.collectionBalanceBtc.text =
             BalanceDisplayFormatter.format(sats, mode)
         val showFiat = BalanceDisplayFormatter.showsFiat(
-            mode, prefsUtil.streetMode == true, prefsUtil.fiatDisabled == true
+            mode, balanceHiddenByStreetMode(), prefsUtil.fiatDisabled == true
         )
         val fiat = if (!showFiat || mode == BalanceDisplayMode.MASKED) {
             ""
@@ -327,7 +332,7 @@ class TransactionsFragment : Fragment() {
      */
     private fun renderFrozenCaption(frozen: Long) {
         val mode =
-            if (prefsUtil.streetMode == true)
+            if (balanceHiddenByStreetMode())
                 BalanceDisplayMode.MASKED
             else
                 BalanceDisplayMode.fromString(prefsUtil.balanceDisplayMode)

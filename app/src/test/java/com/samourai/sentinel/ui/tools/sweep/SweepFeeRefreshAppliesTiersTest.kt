@@ -239,7 +239,7 @@ class SweepFeeRefreshAppliesTiersTest {
     }
 
     @Test
-    fun `under Street Mode the sweep cue shows and the cost stays masked`() {
+    fun `under Street Mode the sweep cue shows and the cost stays visible`() {
         prefs.streetMode = true
         seedStaleAndPair()
         serveFreshFees()
@@ -254,7 +254,11 @@ class SweepFeeRefreshAppliesTiersTest {
         assertEquals(View.VISIBLE, cue.visibility)
         assertFalse(cue.text.toString().any { it.isDigit() })
         val cost = root.findViewById<TextView>(R.id.totalMinerFee).text.toString()
-        assertEquals(BalanceDisplayFormatter.MASKED_TEXT, cost)
+        assertNotEquals(BalanceDisplayFormatter.MASKED_TEXT, cost)
+        assertTrue(cost.endsWith(" sats"))
+        assertTrue(cost.any { it.isDigit() })
+        val balance = root.findViewById<TextView>(R.id.amount).text.toString()
+        assertEquals(BalanceDisplayFormatter.MASKED_TEXT, balance)
     }
 
 

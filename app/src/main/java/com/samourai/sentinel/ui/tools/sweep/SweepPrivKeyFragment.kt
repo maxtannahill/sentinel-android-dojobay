@@ -1303,9 +1303,11 @@ class PreviewBottomSheet : GenericBottomSheet() {
         }
     }
 
-    /** #643: every cost readout goes through here, so street mode masks it on each rewrite. */
+    /** #643 / #741: every cost readout goes through here. Street mode leaves the fee visible unless the display preference is masked. */
     private fun showCost(feeSats: Long) {
-        binding.totalMinerFee.text = SweepPreviewAmounts.costText(feeSats, streetMode())
+        binding.totalMinerFee.text = SweepPreviewAmounts.costText(
+            feeSats, streetMode(), prefsUtil.balanceDisplayMode
+        )
     }
 
     private fun streetMode(): Boolean = prefsUtil.streetMode == true

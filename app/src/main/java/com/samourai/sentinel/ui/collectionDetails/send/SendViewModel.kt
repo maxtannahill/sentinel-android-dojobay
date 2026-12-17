@@ -24,7 +24,7 @@ import org.bouncycastle.util.encoders.Hex
 import com.samourai.sentinel.send.FeeUtil
 import com.samourai.sentinel.send.SuggestedFee
 import com.samourai.sentinel.ui.utils.PrefsUtil
-import com.samourai.sentinel.util.BalanceDisplayFormatter
+import com.samourai.sentinel.util.StreetModeDisplay
 import com.samourai.sentinel.util.FormatsUtil
 import com.samourai.sentinel.util.UtxoMetaUtil
 import com.samourai.sentinel.data.db.dao.TxDao
@@ -101,8 +101,8 @@ class SendViewModel : ViewModel() {
     private val labelRepository: LabelRepository by inject(LabelRepository::class.java)
     private val collectionRepository: CollectionRepository by inject(CollectionRepository::class.java)
     /**
-     * #643: the miner fee readout follows the wallet's display selection;
-     * street mode masks it like every other amount on the send screen.
+     * #643 / #741: the miner fee readout follows the wallet's display
+     * selection. Street mode does not mask it.
      */
     private val prefsUtil: PrefsUtil by inject(PrefsUtil::class.java)
     /**
@@ -508,10 +508,10 @@ class SendViewModel : ViewModel() {
      */
     internal var dojoPaired: () -> Boolean = { SentinelState.isDojoEnabled() }
 
-    // #643: the fee follows the wallet's display selection through the one
-    // formatter door - street mode masks it with the rest of the screen.
+    // #741: the fee follows the display selection. Street mode does not
+    // mask it, so the cost can be checked before signing or exporting.
     private fun formatFee(sats: Long): String =
-        BalanceDisplayFormatter.formatForDisplay(
+        StreetModeDisplay.formatMinerFee(
             sats, prefsUtil.balanceDisplayMode, prefsUtil.streetMode == true
         )
 
