@@ -42,6 +42,12 @@ object UpdateHttp {
     const val USER_AGENT = "Mozilla/5.0"
     const val TIMEOUT_SECONDS = 120L
 
+    /** One whole APK download, however slowly the mirror sends; the release tool uses the same deadline. */
+    const val DOWNLOAD_DEADLINE_SECONDS = 600L
+
+    /** The longest a download may go with no bytes moving. A partial file is resumed next time. */
+    const val DOWNLOAD_IDLE_SECONDS = 120L
+
     fun request(url: String): Request = Request.Builder().url(url).header("User-Agent", USER_AGENT).get().build()
 
     /**
@@ -49,6 +55,26 @@ object UpdateHttp {
      * else, its Dns never resolves, no proxy of OkHttp's own, no redirects.
      */
     fun client(isolation: TorIsolatedSocks, timeoutSeconds: Long = TIMEOUT_SECONDS): OkHttpClient =
+        torBuilder(isolation)
+            .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
+            .build()
+
+    /**
+     * The APK download's own client. An APK over Tor can take longer than
+     * the check's 120 s per call, so it gets a 600 s overall deadline and
+     * an idle limit on reads and writes instead.
+     */
+    fun downloadClient(isolation: TorIsolatedSocks): OkHttpClient =
+        torBuilder(isolation)
+            .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            .readTimeout(DOWNLOAD_IDLE_SECONDS, TimeUnit.SECONDS)
+            .writeTimeout(DOWNLOAD_IDLE_SECONDS, TimeUnit.SECONDS)
+            .callTimeout(DOWNLOAD_DEADLINE_SECONDS, TimeUnit.SECONDS)
+            .build()
+
+    private fun torBuilder(isolation: TorIsolatedSocks): OkHttpClient.Builder =
         OkHttpClient.Builder()
             .proxy(Proxy.NO_PROXY)
             .dns(isolation.dns)
@@ -56,10 +82,6 @@ object UpdateHttp {
             .followRedirects(false)
             .followSslRedirects(false)
             .retryOnConnectionFailure(false)
-            .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
-            .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
-            .callTimeout(timeoutSeconds, TimeUnit.SECONDS)
-            .build()
 
     /** Reads at most maxBytes; one more byte is TooLarge. */
     fun readCapped(response: Response, maxBytes: Int): Fetch = response.use { r ->
@@ -91,26 +113,51 @@ object UpdateHttp {
  * The host is fixed at construction; paths come from [ReleaseUrls]. A
  * stalled connection gets one retry with fresh credentials, as Community
  * Dojos does. There is no other host to fall back to.
+ *
+ * [isolationToken] starts the source on a token already in use: the
+ * download passes the token its check ended on, so the APK comes over the
+ * same circuits as the files it was checked against.
  */
 class OnionReleaseSource(
     private val host: String,
     private val proxy: () -> Proxy?,
     private val clientFor: (TorIsolatedSocks) -> OkHttpClient = { UpdateHttp.client(it) },
+    isolationToken: String? = null,
+    private val downloadClientFor: (TorIsolatedSocks) -> OkHttpClient = { UpdateHttp.downloadClient(it) },
 ) : ReleaseSource {
+    private var startToken: String? = isolationToken
     private var isolation: TorIsolatedSocks? = null
+
+    /** The token the last request went out on, for the download to reuse. */
+    val isolationToken: String? get() = isolation?.isolationToken
 
     init {
         ReleaseUrls.url(host, "/")
     }
 
-    private fun currentClient(fresh: Boolean): OkHttpClient? {
-        val p = proxy() ?: return null
-        if (fresh || isolation == null) isolation = TorIsolatedSocks.fromProxy(p)
-        return clientFor(isolation!!)
+    private fun isolationFor(p: Proxy, fresh: Boolean): TorIsolatedSocks {
+        val reuse = startToken
+        val current = isolation
+        val next = when {
+            !fresh && current != null -> current
+            !fresh && reuse != null -> TorIsolatedSocks.fromProxy(p, reuse)
+            else -> TorIsolatedSocks.fromProxy(p)
+        }
+        startToken = null
+        isolation = next
+        return next
     }
 
-    /** The client for a download, on the same isolation token as the check. */
-    fun downloadClient(): OkHttpClient? = currentClient(false)
+    private fun currentClient(fresh: Boolean): OkHttpClient? {
+        val p = proxy() ?: return null
+        return clientFor(isolationFor(p, fresh))
+    }
+
+    /** The APK download's client (no 120 s call limit), on the same isolation token as the check. */
+    fun downloadClient(): OkHttpClient? {
+        val p = proxy() ?: return null
+        return downloadClientFor(isolationFor(p, false))
+    }
 
     fun url(path: String) = ReleaseUrls.url(host, path)
 

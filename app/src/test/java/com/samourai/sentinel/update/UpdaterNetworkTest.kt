@@ -1,5 +1,6 @@
 package com.samourai.sentinel.update
 
+import com.samourai.sentinel.ui.dojo.TorIsolatedSocks
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -136,6 +137,49 @@ class UpdaterNetworkTest {
             { iso -> clients++; UpdateHttp.client(iso) })
         assertTrue(src.get(ReleaseUrls.noticePath(), 100) is Fetch.Unreachable)
         assertEquals(2, clients)
+    }
+
+    @Test fun downloadClientHasADeadlineInsteadOfTheCheckLimit() {
+        val iso = TorIsolatedSocks(InetSocketAddress("127.0.0.1", 9), "token")
+        val check = UpdateHttp.client(iso)
+        assertEquals(120_000, check.callTimeoutMillis)
+        val dl = UpdateHttp.downloadClient(iso)
+        assertEquals(600_000, dl.callTimeoutMillis)
+        assertEquals(120_000, dl.readTimeoutMillis)
+        assertEquals(120_000, dl.writeTimeoutMillis)
+        assertEquals(120_000, dl.connectTimeoutMillis)
+        assertFalse(dl.followRedirects)
+        assertFalse(dl.followSslRedirects)
+        assertFalse(dl.retryOnConnectionFailure)
+        assertEquals(Proxy.NO_PROXY, dl.proxy)
+        assertTrue(dl.socketFactory === iso.socketFactory)
+        assertTrue(dl.dns === iso.dns)
+    }
+
+    @Test fun downloadReusesTheCheckIsolationToken() = runBlocking {
+        val host = "a".repeat(56) + ".onion"
+        val closed = ServerSocket(0).let { val p = it.localPort; it.close(); p }
+        val proxy = { Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", closed)) }
+        val checkTokens = mutableListOf<String>()
+        val check = OnionReleaseSource(host, proxy, { iso -> checkTokens += iso.isolationToken; UpdateHttp.client(iso) })
+        assertNull(check.isolationToken)
+        assertTrue(check.get(ReleaseUrls.noticePath(), 100) is Fetch.Unreachable)
+        // The stalled first attempt is retried on fresh credentials; the check ends on the second token.
+        assertEquals(2, checkTokens.toSet().size)
+        assertEquals(checkTokens.last(), check.isolationToken)
+        val downloadTokens = mutableListOf<String>()
+        var checkClients = 0
+        val download = OnionReleaseSource(host, proxy, { checkClients++; UpdateHttp.client(it) }, check.isolationToken,
+            { iso -> downloadTokens += iso.isolationToken; UpdateHttp.downloadClient(iso) })
+        val client = download.downloadClient()!!
+        assertEquals(listOf(checkTokens.last()), downloadTokens)
+        assertEquals(600_000, client.callTimeoutMillis)
+        assertEquals(0, checkClients)
+        // Without a check token, a download gets a token of its own; no proxy, no client.
+        val fresh = OnionReleaseSource(host, proxy, downloadClientFor = { iso -> downloadTokens += iso.isolationToken; UpdateHttp.downloadClient(iso) })
+        fresh.downloadClient()
+        assertTrue(downloadTokens.last() != checkTokens.last())
+        assertNull(OnionReleaseSource(host, { null }, isolationToken = "t").downloadClient())
     }
 
     private fun tmp(): File = File.createTempFile("apk", ".part").apply { delete(); deleteOnExit() }

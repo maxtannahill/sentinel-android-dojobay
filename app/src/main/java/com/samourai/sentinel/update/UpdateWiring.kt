@@ -105,6 +105,9 @@ object UpdaterWiring {
     var availability: UpdaterAvailability = UpdaterAvailability.BETA
         private set
     private var installedCert: String? = null
+
+    /** The Tor isolation token the last check ended on; the download reuses it. Memory only. */
+    @Volatile private var checkIsolationToken: String? = null
     private var installedVersionCode: Long = 0
 
     fun install(application: Application, prefs: PrefsUtil, hiddenStartupDeferred: () -> Boolean) {
@@ -143,7 +146,11 @@ object UpdaterWiring {
         val cert = installedCert ?: return CheckOutcome.DIFFERENT_CERT
         if (!SentinelTorManager.isTorReady()) return CheckOutcome.TOR_NOT_CONNECTED
         val source = OnionReleaseSource(host, { SentinelTorManager.getProxy() })
-        return UpdateChecker.check(source, store, installedVersionCode, cert, System.currentTimeMillis()).outcome
+        try {
+            return UpdateChecker.check(source, store, installedVersionCode, cert, System.currentTimeMillis()).outcome
+        } finally {
+            source.isolationToken?.let { checkIsolationToken = it }
+        }
     }
 
     /**
@@ -165,8 +172,9 @@ object UpdaterWiring {
 
     /**
      * Download and install the update on offer: re-parse the stored,
-     * verified files, download over the same kind of Tor client, check the
-     * bytes and the archive, then hand it to PackageInstaller.
+     * verified files, download over the download client on the check's Tor
+     * isolation token, check the bytes and the archive, then hand it to
+     * PackageInstaller.
      */
     suspend fun downloadAndInstall(onProgress: (Long) -> Unit = {}): CheckOutcome {
         val application = app ?: return CheckOutcome.SIGNATURE_FAILED
@@ -175,7 +183,7 @@ object UpdaterWiring {
         val notice = store.availableNotice?.let { UpdateNotice.parse(it.toByteArray(Charsets.UTF_8)) } ?: return CheckOutcome.UP_TO_DATE
         val message = store.availableMessage?.let { ReleaseMessage.parse(it.toByteArray(Charsets.UTF_8)) } ?: return CheckOutcome.UP_TO_DATE
         ReleaseUrls.checkRelease(notice)
-        val source = OnionReleaseSource(host, { SentinelTorManager.getProxy() })
+        val source = OnionReleaseSource(host, { SentinelTorManager.getProxy() }, isolationToken = checkIsolationToken)
         val client = source.downloadClient() ?: return CheckOutcome.TOR_NOT_CONNECTED
         val target = UpdateFiles.apkFile(application, notice.apkFile)
         val apk = try {
