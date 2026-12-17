@@ -146,6 +146,11 @@ full release. The release body is GitHub's generated notes since the
 previous tag. If `release-notes/<tag>.md` is in the tagged commit, that
 file is placed at the top. See `release-notes/README.md`.
 
+If that release has changes a person would notice, add the same commit's
+short in-app notes to `app/src/main/assets/whats_new.json`, keyed by the
+tag without the leading `v`. Bug-fix-only releases omit that entry. The
+popup does not fetch the GitHub notes. See `release-notes/README.md`.
+
 Branch and local builds keep the checked-in version name plus a short git
 revision, and they are not published. The release variant is minified with
 R8. It installs as **Sentinel Beta** (`com.samourai.sentinel.staging`) and

@@ -19,6 +19,7 @@ import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.ui.views.applyScreenshotPolicy
 import com.samourai.sentinel.ui.views.hasShowingLockScreen
 import com.samourai.sentinel.ui.views.screenshotsBlocked
+import com.samourai.sentinel.ui.whatsnew.WhatsNew
 import com.samourai.sentinel.ui.views.swipeLayout.SwipeBackLayout
 import com.samourai.sentinel.ui.views.swipeLayout.app.SwipeBackActivityBase
 import com.samourai.sentinel.ui.views.swipeLayout.app.SwipeBackActivityHelper
@@ -127,9 +128,37 @@ open class SentinelActivity : AppCompatActivity(), SwipeBackActivityBase {
     /** Resume work for subclasses. Never called while the session is expired. */
     protected open fun onAdmittedResume() {}
 
+    /**
+     * #772: the notes dialog is a separate window. Leaving this screen,
+     * including a stop or the lock screen covering it, closes that
+     * window first so it cannot stay visible over the PIN pad. Closing
+     * it here is not a dismissal, so the notes can show again after unlock.
+     */
+    override fun onPause() {
+        if (!isChangingConfigurations) {
+            WhatsNew.dismiss(supportFragmentManager)
+        }
+        super.onPause()
+    }
+
     /** #290: true while a re-lock launched from this activity is on its way up. */
     internal var relocking = false
         private set
+
+    /**
+     * #772: true after Yes on the notification rationale, until the system
+     * permission result arrives. What's new waits so it does not cover
+     * that sheet.
+     */
+    internal var notificationPermissionRequestOpen = false
+
+    /** #772: unlocked Home may show UI. The lock screen and a re-lock may not. */
+    protected fun sessionIsUnlocked(): Boolean {
+        if (!accessFactory.isSessionAdmitted) return false
+        if (relocking) return false
+        if (prefsUtil.isPinConfigured() && accessFactory.isTimedOut) return false
+        return true
+    }
 
     /**
      * #290: lock in place. The lock screen is pushed on top of this
@@ -139,6 +168,9 @@ open class SentinelActivity : AppCompatActivity(), SwipeBackActivityBase {
      */
     private fun lockInPlace() {
         if (relocking) return
+        // Close the notes before the lock activity is started. onPause
+        // also closes them, but that runs after the lock window is up.
+        WhatsNew.dismiss(supportFragmentManager)
         relocking = true
         startActivity(EntryActivity.relockIntent(this))
     }
@@ -215,6 +247,7 @@ open class SentinelActivity : AppCompatActivity(), SwipeBackActivityBase {
      * instead of showing both at once.
      */
     protected fun askNotificationPermission(onComplete: () -> Unit = {}) {
+        notificationPermissionRequestOpen = false
         MaterialAlertDialogBuilder(this)
             .setTitle(resources.getString(R.string.permission_alert_dialog_title_notifications))
             .setMessage(resources.getString(R.string.permission_dialog_message_notifications))
@@ -223,6 +256,7 @@ open class SentinelActivity : AppCompatActivity(), SwipeBackActivityBase {
             }
             .setPositiveButton(resources.getString(R.string.yes)) { _, _ ->
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notificationPermissionRequestOpen = true
                     requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),
                         NOTIF_PERMISSION
                     )
