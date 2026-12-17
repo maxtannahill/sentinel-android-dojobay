@@ -231,7 +231,25 @@ enum class CheckOutcome {
     UNLISTED_SIGNER,
     DIFFERENT_CERT,
     DOWNLOAD_MISMATCH,
+    /** The APK download was cut off (a timeout, the deadline or a dropped connection). The partial file is kept. */
+    DOWNLOAD_INTERRUPTED,
     INSTALL_CANCELLED,
+}
+
+/** What a failed APK download leads to. */
+object DownloadFailure {
+    /**
+     * A [ReleaseException] means the bytes broke a release rule (too large):
+     * the file is gone and the download didn't match. Any other I/O failure
+     * (the idle timeout, the overall deadline, a dropped connection, a short
+     * body) only interrupted it: [ApkDownloader] keeps the partial file and
+     * continues it with a Range request on the next try.
+     */
+    fun outcome(e: Exception): CheckOutcome = when (e) {
+        is ReleaseException -> CheckOutcome.DOWNLOAD_MISMATCH
+        is IOException -> CheckOutcome.DOWNLOAD_INTERRUPTED
+        else -> throw e
+    }
 }
 
 object UpdateChecker {

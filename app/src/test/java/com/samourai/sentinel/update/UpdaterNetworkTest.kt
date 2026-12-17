@@ -198,6 +198,48 @@ class UpdaterNetworkTest {
         assertEquals("0123456789", f.readText())
     }
 
+    @Test fun interruptedDownloadKeepsThePartialAndTheNextTryResumes() = runBlocking {
+        val f = tmp()
+        server.enqueue(MockResponse().setBody("01234"))
+        val cut = try {
+            ApkDownloader(OkHttpClient()).download(server.url("/a.apk").toString(), f, 10)
+            null
+        } catch (e: java.io.IOException) {
+            e
+        }
+        assertEquals(CheckOutcome.DOWNLOAD_INTERRUPTED, DownloadFailure.outcome(cut!!))
+        assertEquals("01234", f.readText())
+        server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 5-9/10").setBody("56789"))
+        ApkDownloader(OkHttpClient()).download(server.url("/a.apk").toString(), f, 10)
+        server.takeRequest()
+        assertEquals("bytes=5-", server.takeRequest().getHeader("Range"))
+        assertEquals("0123456789", f.readText())
+    }
+
+    @Test fun downloadFailuresHaveTheirOwnOutcomes() {
+        assertEquals(CheckOutcome.DOWNLOAD_INTERRUPTED, DownloadFailure.outcome(java.net.SocketTimeoutException("read timed out")))
+        assertEquals(CheckOutcome.DOWNLOAD_INTERRUPTED, DownloadFailure.outcome(java.io.InterruptedIOException("timeout")))
+        assertEquals(CheckOutcome.DOWNLOAD_INTERRUPTED, DownloadFailure.outcome(java.io.IOException("download incomplete")))
+        val tooLarge = try { ReleaseError.APK_SIZE.fail("download is larger than APK bytes") } catch (e: ReleaseException) { e }
+        assertEquals(CheckOutcome.DOWNLOAD_MISMATCH, DownloadFailure.outcome(tooLarge))
+        try { DownloadFailure.outcome(IllegalStateException("not a download failure")); fail() } catch (e: IllegalStateException) {}
+    }
+
+    @Test fun timedOutDownloadIsInterruptedAndKeepsWhatArrived() = runBlocking {
+        val f = tmp()
+        server.enqueue(MockResponse().setBody("0123456789").throttleBody(5, 3, java.util.concurrent.TimeUnit.SECONDS))
+        val client = OkHttpClient.Builder().readTimeout(500, java.util.concurrent.TimeUnit.MILLISECONDS).build()
+        val cut = try {
+            ApkDownloader(client).download(server.url("/a.apk").toString(), f, 10)
+            null
+        } catch (e: java.io.IOException) {
+            e
+        }
+        assertEquals(CheckOutcome.DOWNLOAD_INTERRUPTED, DownloadFailure.outcome(cut!!))
+        assertTrue(f.exists())
+        assertTrue(f.length() in 1L..9L)
+    }
+
     @Test fun restartsWhenServerIgnoresRange() = runBlocking {
         val f = tmp().apply { writeText("XXXXX") }
         server.enqueue(MockResponse().setBody("0123456789"))

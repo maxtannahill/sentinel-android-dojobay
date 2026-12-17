@@ -189,9 +189,9 @@ object UpdaterWiring {
         val apk = try {
             ApkDownloader(client).download(source.url(ReleaseUrls.releasePath(notice.tag, notice.apkFile)), target, notice.apkBytes, onProgress)
         } catch (e: ReleaseException) {
-            return CheckOutcome.DOWNLOAD_MISMATCH
+            return DownloadFailure.outcome(e)
         } catch (e: java.io.IOException) {
-            return CheckOutcome.MIRROR_UNREACHABLE
+            return DownloadFailure.outcome(e)
         }
         try {
             ApkChecks.checkBytes(apk.length(), ReleaseVerifier.sha256Hex(apk), notice, message)
