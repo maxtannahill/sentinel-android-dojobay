@@ -269,6 +269,8 @@ class DojoUtility {
         PubSyncHealth.clearAll()
         // The reported version belonged to the old pairing.
         DojoReportedVersion.clear(prefsUtil)
+        // Failed derivation paths belonged to the old pairing too.
+        com.samourai.sentinel.ui.settings.KeyRegistrationBurst.discardFailedPaths()
     }
 
     companion object {

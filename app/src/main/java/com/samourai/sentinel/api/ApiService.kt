@@ -544,11 +544,11 @@ open class ApiService {
         if ((xpub.child + HARDENED).toString().equals("2147483646"))
             segwitValue = "bip84"
 
-        val http = buildClient(excludeAuthenticator = true)
-        http.newBuilder()
+        val http = buildClient(excludeAuthenticator = true).newBuilder()
             .connectTimeout(120, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .callTimeout(120, TimeUnit.SECONDS)
+            .build()
 
         val formBody = FormBody.Builder()
             .add("xpub", pubKey)
@@ -940,6 +940,9 @@ open class ApiService {
             // without going through Application.onCreate.
             OkHttpLogRedaction.install()
             val builder = OkHttpClient.Builder()
+                // A 307 or 308 must not re-POST a body, including an xpub, to another host.
+                .followRedirects(false)
+                .followSslRedirects(false)
             // #264/#96 (Arc B): the #258 silencer is retired. The wire
             // logger returns at Level.BASIC - request and response lines
             // only; headers and bodies never log (addresses, payload

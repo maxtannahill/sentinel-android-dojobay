@@ -63,6 +63,7 @@ internal fun eraseWalletData(
     }
     eraseStoredRows()
     clearDojo()
+    KeyRegistrationBurst.discardFailedPaths()
     // #790: the encrypted payloads go before the
     // PIN data, so a process death in between
     // cannot leave encrypted files with no PIN

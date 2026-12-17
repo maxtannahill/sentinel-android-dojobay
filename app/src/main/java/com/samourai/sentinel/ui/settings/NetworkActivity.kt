@@ -14,6 +14,7 @@ import com.samourai.sentinel.R
 import com.samourai.sentinel.api.ApiService
 import com.samourai.sentinel.core.DojoContact
 import com.samourai.sentinel.core.DojoReachability
+import com.samourai.sentinel.core.DojoReportedVersion
 import com.samourai.sentinel.core.SentinelState
 import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.data.repository.FeeRepository
@@ -76,6 +77,7 @@ class NetworkActivity : SentinelActivity() {
     var torButton: Button? = null
     var dojoButton: Button? = null
     var dojoDetailsButton: Button? = null
+    private var dojoRetryPathsButton: Button? = null
     var torConnectionIcon: ImageView? = null
     var dojoConnectionIcon: ImageView? = null
     var networkStatusIcon: ImageView? = null
@@ -157,6 +159,8 @@ class NetworkActivity : SentinelActivity() {
         torRenewBtn = findViewById(R.id.networking_tor_renew)
         dojoButton = findViewById(R.id.networking_dojo_btn)
         dojoDetailsButton = findViewById(R.id.networking_dojo_details_btn)
+        dojoRetryPathsButton = findViewById(R.id.networking_dojo_retry_paths_btn)
+        dojoRetryPathsButton?.setOnClickListener { retryFailedPaths() }
         torConnectionIcon = findViewById(R.id.network_tor_status_icon)
         torConnectionStatus = findViewById(R.id.network_tor_status)
         dojoConnectionIcon = findViewById(R.id.network_dojo_status_icon)
@@ -311,21 +315,24 @@ class NetworkActivity : SentinelActivity() {
         // #158/#159: single-flight - one live burst at a time. The pairing
         // sheet can fire its listener more than once per pairing (#159);
         // a second launch while one is live is skipped, never interleaved
-        // onto the same row.
+        // onto the same row. A retry uses the same gate.
         if (!KeyRegistrationBurst.markStarted()) {
             return
         }
         apiScope.launch(networkExceptionHandler) {
-            var registered = 0
-            var failed = 0
             var roundRan = false
             try {
-                val toImport = mutableListOf<Pair<String, String>>()
+                // Generation first, then the snapshot. A discard or a
+                // re-pair in this window leaves invalidated set; begin()
+                // will not clear it, and we do not send the snapshot.
+                val readGeneration = { DojoReportedVersion.pairingGeneration() }
+                val pairingGeneration = readGeneration()
+                val toImport = mutableListOf<DerivationPathRef>()
 
                 repository.collectionsSnapshot().forEach { collection ->
                     collection.pubs.forEach { pub ->
                         val purpose = "bip${pub.getPurpose()}"
-                        toImport.add(pub.pubKey to purpose)
+                        toImport.add(DerivationPathRef(pub.pubKey, purpose))
                     }
                 }
 
@@ -336,68 +343,111 @@ class NetworkActivity : SentinelActivity() {
                 if (toImport.isEmpty()) {
                     return@launch
                 }
-
-                // #98: the burst ran fire-and-forget with zero view writes -
-                // the flow-1 device observation ("no progress indication at
-                // any point", #97 leg). Per-item progress on the Dojo row,
-                // completion tally at the end; setDojoStatus() owns the row's
-                // rest state.
-                // #158: the holder mirrors the round so a re-entered screen
-                // renders from state, and the finally guarantees every round
-                // reports - retries included, never zero times.
-                roundRan = true
-                KeyRegistrationBurst.begin(toImport.size)
-                toImport.forEachIndexed { index, (pubKey, purpose) ->
-                    // #85: re-check per iteration - the pairing can be erased
-                    // mid-loop, and importXpub -> buildClient -> getAPIUrl
-                    // throws ApiNotConfigured once the endpoints are gone.
-                    if (!prefsUtil.isAPIEndpointEnabled()) {
-                        return@forEachIndexed
-                    }
-                    // #158: attempt counter in the holder - option B keeps
-                    // the row counting attempts; failures advance it too.
-                    // #409: onItemStarted publishes the tick from the
-                    // holder to the current subscriber - the launching
-                    // instance's own view write is gone, so a recreated
-                    // screen no longer freezes behind a dead writer.
-                    KeyRegistrationBurst.onItemStarted(index + 1)
-                    try {
-                        apiService.importXpub(pubKey, purpose)
-                        registered++
-                    } catch (e: ApiService.ApiNotConfigured) {
-                        // #85: ApiNotConfigured is a Throwable, NOT an
-                        // Exception - the generic catch below could never
-                        // intercept it, so it escaped the launch and killed
-                        // the process.
-                        Timber.e(e, "Dojo pairing gone, skipping remaining xpub imports")
-                        return@forEachIndexed
-                    } catch (e: Exception) {
-                        Timber.d(e, "Error")
-                        failed++
-                    }
+                if (KeyRegistrationBurst.isInvalidated() || readGeneration() != pairingGeneration) {
+                    return@launch
                 }
+
+                // #98: per-item progress on the Dojo row, completion tally
+                // at the end. #158: the holder mirrors the round so a
+                // re-entered screen renders from state. #780: a non-ok
+                // HTTP answer is a failed path, not a registration.
+                roundRan = true
+                registerListedPaths(
+                    paths = toImport,
+                    retry = false,
+                    endpointEnabled = { prefsUtil.isAPIEndpointEnabled() },
+                    send = { registerOne(it.pubKey, it.purpose) },
+                    pairingGeneration = pairingGeneration,
+                    readGeneration = readGeneration,
+                )
             } catch (e: CancellationException) {
                 // #129 discipline: cancellation is rethrown, never laundered.
                 // apiScope is app-lifetime and never cancels today; the arm
                 // order is the contract anyway.
                 throw e
-            } catch (t: Throwable) {
-                // #158 leg 2: the finally below still reports - this catch
-                // only keeps an escape-class failure off the process (with
-                // the launch CEH) while the report lands anyway.
-                Timber.e(t, "derivation path registration burst escaped mid-flight")
+            } catch (e: Exception) {
+                // Class name only. The throwable message can carry the
+                // onion or a path, and neither belongs in the log.
+                Timber.e(
+                    "derivation path registration burst escaped mid-flight (%s)",
+                    e.javaClass.simpleName,
+                )
             } finally {
-                if (roundRan) {
-                    // #158: every round states its own delta; the gate
-                    // re-arms so the next retry round reports too.
-                    // #409: complete() publishes the Finished event, so
-                    // the row restore and the tally snackbar land on
-                    // whichever screen is live - not only the launcher.
-                    KeyRegistrationBurst.complete(registered, failed, KeyRegistrationBurst.total)
-                } else {
+                if (!roundRan) {
                     KeyRegistrationBurst.markFinished()
                 }
             }
+        }
+    }
+
+    /**
+     * #780: send registration again for paths that failed, and only
+     * those. Same POST /xpub on the existing Tor client, same
+     * single-flight burst. Leaves the pairing and its tokens in place.
+     */
+    private fun retryFailedPaths() {
+        if (!prefsUtil.isAPIEndpointEnabled()) {
+            this.showFloatingSnackBar(
+                findViewById(R.id.network_dojo_layout),
+                text = KeyRegistrationBurst.retryUnavailableText(),
+            )
+            return
+        }
+        val generation = { DojoReportedVersion.pairingGeneration() }
+        val present = currentRegistrationPaths()
+        val paths = KeyRegistrationBurst.claimRetry(generation(), present::contains) ?: run {
+            setDojoStatus()
+            return
+        }
+        apiScope.launch(networkExceptionHandler) {
+            try {
+                registerListedPaths(
+                    paths = paths,
+                    retry = true,
+                    endpointEnabled = { prefsUtil.isAPIEndpointEnabled() },
+                    send = { registerOne(it.pubKey, it.purpose) },
+                    pairingGeneration = generation(),
+                    readGeneration = generation,
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Timber.e(
+                    "derivation path retry escaped mid-flight (%s)",
+                    e.javaClass.simpleName,
+                )
+            }
+        }
+    }
+
+    /** xpubs still stored on the device, in the same purpose form the burst uses. */
+    private fun currentRegistrationPaths(): Set<DerivationPathRef> {
+        val present = HashSet<DerivationPathRef>()
+        repository.collectionsSnapshot().forEach { collection ->
+            collection.pubs.forEach { pub ->
+                present.add(DerivationPathRef(pub.pubKey, "bip${pub.getPurpose()}"))
+            }
+        }
+        return present
+    }
+
+    /**
+     * One POST /xpub. HTTP status is the result. A 400 is a Dojo
+     * rejection, not a success. Throws are classified by type. The
+     * exception message is not logged: OkHttp puts the request URL,
+     * which can be an onion, on IOException.
+     */
+    private suspend fun registerOne(pubKey: String, purpose: String): RegistrationOutcome {
+        return try {
+            apiService.importXpub(pubKey, purpose).use { response ->
+                classifyXpubRegistration(response.code, response.body?.string())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: ApiService.ApiNotConfigured) {
+            RegistrationOutcome(accepted = false, layer = RegistrationLayer.NOT_SENT)
+        } catch (e: Exception) {
+            classifyXpubFailure(e)
         }
     }
 
@@ -424,8 +474,8 @@ class NetworkActivity : SentinelActivity() {
                         setDojoStatus()
                     } else {
                         placeDojoStatus(wide = false)
-                        dojoConnectionStatus?.text =
-                            KeyRegistrationBurst.progressText(event.done, event.total)
+                        dojoConnectionStatus?.text = KeyRegistrationBurst.statusText("")
+                        bindRetryFailedPaths()
                     }
                 }
                 is BurstEvent.Finished -> {
@@ -436,7 +486,7 @@ class NetworkActivity : SentinelActivity() {
                     // started during the burst so its in-flight fees
                     // call cannot sit in Checking, and so a hanging
                     // probe cannot later trip Could not confirm.
-                    if (event.registered > 0) {
+                    if (event.confirmedReachable) {
                         dojoProbe?.cancel()
                         dojoProbe = null
                         dojoCheckingSince = null
@@ -446,7 +496,10 @@ class NetworkActivity : SentinelActivity() {
                     this@NetworkActivity.showFloatingSnackBar(
                         findViewById(R.id.network_dojo_layout),
                         text = KeyRegistrationBurst.resultText(
-                            event.registered, event.failed, event.total
+                            event.registered,
+                            event.failed,
+                            event.total,
+                            event.retryFailureNote,
                         )
                     )
                 }
@@ -530,6 +583,7 @@ class NetworkActivity : SentinelActivity() {
             // Only offer pairing details when a payload actually exists.
             dojoDetailsButton?.visibility = View.VISIBLE
             bindDojoRetry(row.showRetry && text == row.text, text)
+            bindRetryFailedPaths()
         } else {
             placeDojoStatus(wide = false)
             dojoConnectionStatus?.text = getString(R.string.disabled)
@@ -537,7 +591,17 @@ class NetworkActivity : SentinelActivity() {
             dojoConnectionIcon!!.setColorFilter(disabledColor)
             dojoDetailsButton?.visibility = View.GONE
             bindDojoRetry(showRetry = false, statusText = "")
+            bindRetryFailedPaths()
         }
+    }
+
+    /** #780: offer the retry only after a partial burst, never mid-round. */
+    private fun bindRetryFailedPaths() {
+        val show = dojoUtility.isDojoEnabled() &&
+            !KeyRegistrationBurst.inFlight &&
+            KeyRegistrationBurst.hasFailedPaths()
+        dojoRetryPathsButton?.visibility = if (show) View.VISIBLE else View.GONE
+        dojoRetryPathsButton?.isEnabled = show
     }
 
     private fun bindDojoRetry(showRetry: Boolean, statusText: String) {

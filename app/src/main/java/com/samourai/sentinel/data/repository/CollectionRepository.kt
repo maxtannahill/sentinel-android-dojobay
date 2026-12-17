@@ -89,6 +89,7 @@ class CollectionRepository {
             pubKeyCollection.id = UUID.randomUUID().toString()
             pubKeyCollections.add(pubKeyCollection)
         }
+        dropFailedPathRegistrations()
         return this.sync()
     }
 
@@ -130,6 +131,7 @@ class CollectionRepository {
                 }
             }
         }
+        dropFailedPathRegistrations()
         this.emit()
     }
 
@@ -138,6 +140,7 @@ class CollectionRepository {
             if (index < 0 || index >= pubKeyCollections.size) return
             pubKeyCollections.removeAt(index)
         }
+        dropFailedPathRegistrations()
         this.sync()
     }
 
@@ -170,6 +173,7 @@ class CollectionRepository {
             pubKeyCollections[index] = pubKeyCollection
             pubKeyCollections[index].updateBalance()
         }
+        dropFailedPathRegistrations()
         return this.sync()
     }
 
@@ -349,6 +353,7 @@ class CollectionRepository {
             val item = pubKeyCollections.find { it.id == id }
             pubKeyCollections.remove(item)
         }
+        dropFailedPathRegistrations()
         sync()
     }
 
@@ -360,9 +365,15 @@ class CollectionRepository {
         synchronized(pubKeyCollections) {
             this.pubKeyCollections.clear()
         }
+        dropFailedPathRegistrations()
         // An intentional reset must be allowed to persist even if a prior read failed.
         isPayloadUsable = true
         this.sync()
+    }
+
+    /** A collection change means the failed-path set may name keys that are gone. */
+    private fun dropFailedPathRegistrations() {
+        com.samourai.sentinel.ui.settings.KeyRegistrationBurst.discardFailedPaths()
     }
 
 }

@@ -515,7 +515,7 @@ class RescanExpiredTokenTest {
     }
 
     @Test
-    fun `an expired-looking 401 after an off-origin redirect does not refresh or resend`() = withPairedDojo {
+    fun `an off-origin redirect is not followed and does not refresh`() = withPairedDojo {
         seedExpiredToken()
         val offHits = CopyOnWriteArrayList<String>()
         val off = MockWebServer()
@@ -543,15 +543,13 @@ class RescanExpiredTokenTest {
             }
             val response = runBlocking { api.rescanPubKey(XPUB, AddressTypes.BIP84) }
             try {
-                assertEquals(401, response.code)
+                assertEquals(302, response.code)
             } finally {
                 response.close()
             }
             assertEquals(0, authCount())
             assertEquals(1, xpubCount())
-            assertEquals(1, offHits.size)
-            val secrets = listOf(STALE, FRESH, REFRESH, API_KEY, "at=")
-            assertTrue(offHits.none { line -> secrets.any { it in line } })
+            assertEquals(0, offHits.size)
         } finally {
             off.shutdown()
         }

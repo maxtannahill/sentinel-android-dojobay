@@ -25,8 +25,10 @@ import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.ui.webview.ExplorerRepository
 import com.samourai.sentinel.helpers.fromJSON
+import kotlinx.coroutines.Job
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import java.io.File
@@ -171,6 +173,8 @@ class NetworkActivityDojoRowWiringTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(KeyRegistrationBurst.residueText(1, 3), activity.status().text.toString())
         assertSame(activity.titleBlock(), activity.parentOfStatus())
+        // No path was recorded, so there is nothing to retry.
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.networking_dojo_retry_paths_btn).visibility)
 
         // Residue cleared: setDojoStatus's rest label sits under the title.
         KeyRegistrationBurst.markFinished()
@@ -319,6 +323,85 @@ class NetworkActivityDojoRowWiringTest {
             PorterDuffColorFilter(activity.waiting, PorterDuff.Mode.SRC_ATOP),
             activity.dojoConnectionIcon!!.colorFilter,
         )
+    }
+
+    @Test
+    fun `Retry failed paths shows after a partial burst and clears on a full pass`() {
+        setTor(EnumTorState.ON, 100, proxy = true)
+        setPairing(fromJSON<DojoPairing>("""{"pairing":{"type":"dojo.api","version":"1.27.0","apikey":"k","url":"http://dojo.example/v2"}}""")!!)
+        val activity = launch()
+        val button = activity.findViewById<android.widget.Button>(R.id.networking_dojo_retry_paths_btn)
+        assertEquals(View.GONE, button.visibility)
+
+        val failed = (0 until 10).map { DerivationPathRef("path-$it", "bip84") }
+        KeyRegistrationBurst.markStarted()
+        KeyRegistrationBurst.begin(20)
+        failed.forEach {
+            KeyRegistrationBurst.noteFailed(it, RegistrationLayer.DOJO, 400)
+        }
+        KeyRegistrationBurst.complete(10, 10, 20)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(KeyRegistrationBurst.residueText(10, 20), activity.status().text.toString())
+        assertEquals(View.VISIBLE, button.visibility)
+        assertEquals(KeyRegistrationBurst.RETRY_FAILED_PATHS, button.text.toString())
+        assertEquals(activity.getString(R.string.retry_failed_paths), button.text.toString())
+
+        val paths = KeyRegistrationBurst.claimRetry()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(failed, paths)
+        assertEquals(View.GONE, button.visibility)
+        assertTrue(activity.status().text.toString().endsWith("10 of 20 registered"))
+
+        KeyRegistrationBurst.noteRetrySuccess(paths!!.first())
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(
+            "the row count moves as a retried path succeeds",
+            activity.status().text.toString().endsWith("11 of 20 registered"),
+        )
+
+        paths.drop(1).forEach { KeyRegistrationBurst.noteRetrySuccess(it) }
+        KeyRegistrationBurst.completeRetry()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(View.GONE, button.visibility)
+        assertFalse(KeyRegistrationBurst.hasFailedPaths())
+        assertEquals(DojoStatusRow.CONNECTED, activity.status().text.toString())
+        assertFalse(activity.status().text.toString().contains("registered"))
+    }
+
+    @Test
+    fun `an all-fail retry does not cancel an active Dojo probe`() {
+        setTor(EnumTorState.ON, 100, proxy = true)
+        setPairing(fromJSON<DojoPairing>("""{"pairing":{"type":"dojo.api","version":"1.27.0","apikey":"k","url":"http://dojo.example/v2"}}""")!!)
+        val activity = launch()
+        val seen = mutableListOf<BurstEvent>()
+        val listener: (BurstEvent) -> Unit = { seen.add(it) }
+        KeyRegistrationBurst.subscribe(listener)
+        try {
+            KeyRegistrationBurst.markStarted()
+            KeyRegistrationBurst.begin(2)
+            KeyRegistrationBurst.noteFailed(DerivationPathRef("left", "bip84"), RegistrationLayer.DOJO, 400)
+            KeyRegistrationBurst.complete(1, 1, 2)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val probe = Job()
+            val field = NetworkActivity::class.java.getDeclaredField("dojoProbe")
+            field.isAccessible = true
+            field.set(activity, probe)
+
+            assertEquals(listOf("left"), KeyRegistrationBurst.claimRetry()?.map { it.pubKey })
+            KeyRegistrationBurst.completeRetry()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            val finished = seen.filterIsInstance<BurstEvent.Finished>().last()
+            assertTrue(finished.registered > 0)
+            assertFalse(finished.confirmedReachable)
+            assertTrue(probe.isActive)
+            assertFalse(probe.isCancelled)
+        } finally {
+            KeyRegistrationBurst.unsubscribe(listener)
+        }
     }
 
     private fun setTor(state: EnumTorState, progress: Int, proxy: Boolean) {

@@ -13,8 +13,19 @@ sealed interface BurstEvent {
     /** A round is running; done counts attempts, failures included. */
     data class Progress(val done: Int, val total: Int) : BurstEvent
 
-    /** A round completed; every round reports its own delta (#158 leg 2). */
-    data class Finished(val registered: Int, val failed: Int, val total: Int) : BurstEvent
+    /**
+     * A round completed; every round reports its own delta (#158 leg 2).
+     * [retryFailureNote] is empty on the first pass. A retry that is still
+     * partial names the layer (Dojo, transport, or not sent) without a body.
+     */
+    data class Finished(
+        val registered: Int,
+        val failed: Int,
+        val total: Int,
+        val retryFailureNote: String = "",
+        /** True only when this round registered at least one path. */
+        val confirmedReachable: Boolean = false,
+    ) : BurstEvent
 }
 
 /**
@@ -72,6 +83,45 @@ object KeyRegistrationBurst {
     @Volatile
     private var hasResidue: Boolean = false
 
+    /** True while a retry of the failed set is the live round (#780). */
+    @Volatile
+    private var retrying: Boolean = false
+
+    /** Attempts in the live round. The session [total] stays the original size. */
+    @Volatile
+    private var attemptTotal: Int = 0
+
+    /**
+     * Paths that have not registered. Only these are sent on retry.
+     * Keys are xpubs. They stay in memory for this process and are not
+     * logged. Cleared on a full success, a fresh burst, or [markFinished].
+     */
+    private val failedPaths = LinkedHashMap<DerivationPathRef, PathFailure>()
+
+    /** Lock-free snapshot for the row. The map itself stays on [this]. */
+    @Volatile
+    private var failedPathCount: Int = 0
+
+    /**
+     * Pairing generation captured when the failed set was built.
+     * A retry whose generation does not match is dropped.
+     */
+    private var boundGeneration: Long = 0L
+
+    /** Successes in the live retry only. A round that adds none does not confirm reachability. */
+    private var retryRoundRegistered: Int = 0
+
+    /**
+     * Set when the failed set is cleared because the wallet, the
+     * collections, or the pairing changed. An in-flight round must not
+     * put those paths back or confirm reachability when it finishes.
+     */
+    @Volatile
+    private var invalidated: Boolean = false
+
+    /** Button label. The completion toast uses the same words. */
+    const val RETRY_FAILED_PATHS = "Retry failed paths"
+
     // #409: the observer seam. CopyOnWrite because ticks arrive from the
     // apiScope worker while subscribe/unsubscribe arrive from the main
     // thread.
@@ -86,8 +136,9 @@ object KeyRegistrationBurst {
     @Synchronized
     fun subscribe(listener: (BurstEvent) -> Unit) {
         listeners.add(listener)
-        if (inFlight && total > 0) {
-            listener(BurstEvent.Progress(done, total))
+        val shownTotal = if (retrying) attemptTotal else total
+        if (inFlight && shownTotal > 0) {
+            listener(BurstEvent.Progress(done, shownTotal))
         }
     }
 
@@ -111,22 +162,132 @@ object KeyRegistrationBurst {
             return false
         }
         inFlight = true
+        // A discard after this gate, and before begin(), must stay visible.
+        // Clearing the flag here, not in begin(), is what makes that window fail closed.
+        invalidated = false
         return true
     }
 
-    /** Items known; zeroes the counters for the round about to run. */
-    fun begin(totalCount: Int) {
+    /**
+     * Items known; zeroes the counters for the round about to run.
+     * [pairingGeneration] is the pairing this set belongs to.
+     * False when [discardFailedPaths] ran after [markStarted]: the caller
+     * must not send the list it already snapshotted.
+     */
+    @Synchronized
+    fun begin(totalCount: Int, pairingGeneration: Long = 0L): Boolean {
+        if (invalidated) {
+            return false
+        }
         total = totalCount
+        attemptTotal = totalCount
         done = 0
         registered = 0
         failed = 0
+        retrying = false
+        retryRoundRegistered = 0
+        boundGeneration = pairingGeneration
+        failedPaths.clear()
+        failedPathCount = 0
         publish(BurstEvent.Progress(0, totalCount))
+        return true
     }
 
     /** The attempt counter advances before each item's call (option B). */
+    @Synchronized
     fun onItemStarted(attemptsDone: Int) {
         done = attemptsDone
-        publish(BurstEvent.Progress(done, total))
+        val shownTotal = if (retrying) attemptTotal else total
+        publish(BurstEvent.Progress(done, shownTotal))
+    }
+
+    /** Remember a path that did not register, so a retry can send it again. */
+    @Synchronized
+    internal fun noteFailed(path: DerivationPathRef, layer: RegistrationLayer, httpCode: Int?) {
+        failedPaths[path] = PathFailure(layer, httpCode)
+        failedPathCount = failedPaths.size
+    }
+
+    /**
+     * A retried path registered. Drops it from the failed set and bumps
+     * the cumulative registered count. A path that was not failed is
+     * ignored, so a success cannot be counted twice.
+     */
+    @Synchronized
+    internal fun noteRetrySuccess(path: DerivationPathRef) {
+        if (failedPaths.remove(path) == null) return
+        registered++
+        failed = failedPaths.size
+        failedPathCount = failed
+        if (retrying) {
+            retryRoundRegistered++
+            publish(BurstEvent.Progress(done, attemptTotal))
+        }
+    }
+
+    fun hasFailedPaths(): Boolean = failedPathCount > 0
+
+    /** True after [discardFailedPaths] until this round finishes or a new one begins. */
+    fun isInvalidated(): Boolean = invalidated
+
+    /**
+     * Single-flight start of a retry. Returns only failed paths that are
+     * still in [stillPresent] and that belong to [pairingGeneration].
+     * Null when a burst is already live, the pairing changed, or nothing
+     * left is still on the device. The caller must run the list to
+     * [completeRetry]. Does not clear pairing credentials.
+     */
+    @Synchronized
+    internal fun claimRetry(
+        pairingGeneration: Long = boundGeneration,
+        stillPresent: (DerivationPathRef) -> Boolean = { true },
+    ): List<DerivationPathRef>? {
+        if (invalidated || pairingGeneration != boundGeneration) {
+            finishCleared()
+            return null
+        }
+        if (inFlight || failedPaths.isEmpty()) return null
+        val dropped = failedPaths.keys.filterNot(stillPresent)
+        dropped.forEach { failedPaths.remove(it) }
+        failedPathCount = failedPaths.size
+        if (dropped.isNotEmpty()) {
+            total = (total - dropped.size).coerceAtLeast(registered)
+            failed = failedPaths.size
+            hasResidue = failed > 0 || registered < total
+        }
+        if (failedPaths.isEmpty()) {
+            if (!hasResidue || registered >= total) {
+                finishCleared()
+            }
+            return null
+        }
+        inFlight = true
+        retrying = true
+        retryRoundRegistered = 0
+        attemptTotal = failedPaths.size
+        done = 0
+        val paths = failedPaths.keys.toList()
+        publish(BurstEvent.Progress(0, attemptTotal))
+        return paths
+    }
+
+    /**
+     * Drop the failed set. Called when collections change, the wallet
+     * is erased, or the pairing changes. An in-flight round is marked
+     * so its completion cannot confirm reachability or keep the paths.
+     */
+    @Synchronized
+    fun discardFailedPaths() {
+        failedPaths.clear()
+        failedPathCount = 0
+        invalidated = true
+        if (!inFlight) {
+            registered = 0
+            failed = 0
+            total = 0
+            hasResidue = false
+            retrying = false
+        }
     }
 
     /**
@@ -143,27 +304,112 @@ object KeyRegistrationBurst {
      * last real contact in place.
      */
     @Synchronized
-    fun complete(registeredCount: Int, failedCount: Int, totalCount: Int) {
+    fun complete(
+        registeredCount: Int,
+        failedCount: Int,
+        totalCount: Int,
+        pairingGeneration: Long = boundGeneration,
+    ) {
+        if (invalidated || pairingGeneration != boundGeneration) {
+            finishCleared()
+            return
+        }
         registered = registeredCount
         failed = failedCount
         total = totalCount
         hasResidue = failedCount > 0 || registeredCount < totalCount
+        retrying = false
         inFlight = false
-        if (registeredCount > 0) {
+        if (!hasResidue) {
+            failedPaths.clear()
+            failedPathCount = 0
+        }
+        val confirmed = registeredCount > 0
+        if (confirmed) {
             DojoReachability.confirmReachable()
         }
-        publish(BurstEvent.Finished(registeredCount, failedCount, totalCount))
+        publish(
+            BurstEvent.Finished(
+                registeredCount,
+                failedCount,
+                totalCount,
+                confirmedReachable = confirmed,
+            )
+        )
+    }
+
+    /**
+     * A retry round finished. Reachability is confirmed only when this
+     * round registered at least one path. Earlier successes do not count.
+     * A full success clears the failed set and the residue. A partial
+     * retry names the layer on the Finished event.
+     */
+    @Synchronized
+    fun completeRetry(pairingGeneration: Long = boundGeneration) {
+        val registeredThisRound = retryRoundRegistered
+        if (invalidated || pairingGeneration != boundGeneration) {
+            finishCleared()
+            return
+        }
+        failed = failedPaths.size
+        hasResidue = failed > 0 || registered < total
+        val note = if (failedPaths.isEmpty()) "" else retryFailureNote(failedPaths.values)
+        retrying = false
+        inFlight = false
+        retryRoundRegistered = 0
+        if (!hasResidue) {
+            failedPaths.clear()
+            failedPathCount = 0
+        } else {
+            failedPathCount = failedPaths.size
+        }
+        val confirmed = registeredThisRound > 0
+        if (confirmed) {
+            DojoReachability.confirmReachable()
+        }
+        publish(
+            BurstEvent.Finished(
+                registered,
+                failed,
+                total,
+                note,
+                confirmedReachable = confirmed,
+            )
+        )
+    }
+
+    /** Drop residue and the failed set without confirming reachability. */
+    @Synchronized
+    private fun finishCleared() {
+        inFlight = false
+        retrying = false
+        invalidated = false
+        retryRoundRegistered = 0
+        done = 0
+        total = 0
+        attemptTotal = 0
+        registered = 0
+        failed = 0
+        hasResidue = false
+        failedPaths.clear()
+        failedPathCount = 0
     }
 
     /** Empty-wallet launch: silent reset, no residue (the #98 silence leg). */
     @Synchronized
     fun markFinished() {
         inFlight = false
+        retrying = false
+        invalidated = false
+        retryRoundRegistered = 0
         done = 0
         total = 0
+        attemptTotal = 0
         registered = 0
         failed = 0
         hasResidue = false
+        failedPaths.clear()
+        failedPathCount = 0
     }
 
     /**
@@ -172,6 +418,7 @@ object KeyRegistrationBurst {
      * caller's rest-state label.
      */
     fun statusText(restLabel: String): String = when {
+        inFlight && retrying -> retryProgressText(done, attemptTotal, registered, total)
         inFlight -> progressText(done, total)
         hasResidue -> residueText(registered, total)
         else -> restLabel
@@ -187,21 +434,46 @@ object KeyRegistrationBurst {
         "Registering paths\u2026\n$attemptsDone of $totalCount"
 
     /**
+     * Retry progress. The last line is the cumulative registered count
+     * and moves as retried paths succeed. The middle line is this round's
+     * attempts, so a run of failures still moves.
+     */
+    fun retryProgressText(
+        attemptsDone: Int,
+        attemptCount: Int,
+        registeredCount: Int,
+        totalCount: Int,
+    ): String =
+        "Registering paths\u2026\n$attemptsDone of $attemptCount\n" +
+            "$registeredCount of $totalCount registered"
+
+    /**
      * Completion vocabulary, delta stated out loud (option B): the partial
      * note names the failed count when there is one; the erase-skip shape
      * (registered < total, failed == 0) gets the retry note without a
-     * "0 failed" wart.
+     * "0 failed" wart. The note points at [RETRY_FAILED_PATHS].
+     * [retryFailureNote] is the layer line from a retry that failed again.
      */
-    fun resultText(registeredCount: Int, failedCount: Int, totalCount: Int): String {
+    fun resultText(
+        registeredCount: Int,
+        failedCount: Int,
+        totalCount: Int,
+        retryFailureNote: String = "",
+    ): String {
         val partial = failedCount > 0 || registeredCount < totalCount
         return if (partial) {
             val failedNote = if (failedCount > 0) ", $failedCount failed" else ""
+            val layer = if (retryFailureNote.isBlank()) "" else ". $retryFailureNote"
             "Dojo connected ($registeredCount of $totalCount derivation paths " +
-                "registered$failedNote - retry pairing to re-register)"
+                "registered$failedNote - $RETRY_FAILED_PATHS$layer)"
         } else {
             "Dojo connected ($registeredCount derivation paths registered)"
         }
     }
+
+    /** Shown when Retry failed paths is tapped with no pairing endpoint. */
+    fun retryUnavailableText(): String =
+        "Dojo is not connected. $RETRY_FAILED_PATHS once it is."
 
     /**
      * #720: compact enough to sit under the title beside Details and

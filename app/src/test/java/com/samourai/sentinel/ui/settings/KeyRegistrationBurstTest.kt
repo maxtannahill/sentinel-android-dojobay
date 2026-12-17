@@ -56,7 +56,7 @@ class KeyRegistrationBurstTest {
         // item failed - the completion must name the delta, not just say
         // "partial".
         assertEquals(
-            "Dojo connected (18 of 19 derivation paths registered, 1 failed - retry pairing to re-register)",
+            "Dojo connected (18 of 19 derivation paths registered, 1 failed - Retry failed paths)",
             KeyRegistrationBurst.resultText(18, 1, 19)
         )
     }
@@ -66,7 +66,9 @@ class KeyRegistrationBurstTest {
         val text = KeyRegistrationBurst.resultText(17, 0, 19)
         assertTrue(text.contains("17 of 19 derivation paths registered"))
         assertFalse(text.contains("0 failed"))
-        assertTrue(text.contains("retry pairing to re-register"))
+        assertTrue(text.contains(KeyRegistrationBurst.RETRY_FAILED_PATHS))
+        assertFalse(text.contains("retry pairing"))
+        assertFalse(text.contains("unpair"))
     }
 
     @Test
@@ -141,7 +143,7 @@ class KeyRegistrationBurstTest {
                 BurstEvent.Progress(0, 3),
                 BurstEvent.Progress(1, 3),
                 BurstEvent.Progress(2, 3),
-                BurstEvent.Finished(2, 1, 3)
+                BurstEvent.Finished(2, 1, 3, confirmedReachable = true)
             ),
             seen
         )
