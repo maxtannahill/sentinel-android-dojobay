@@ -160,6 +160,17 @@ open class ApiService {
             // then skips every later collection. /wallet keeps its
             // cap and says so. Other capped reads keep the original
             // exception (the previous-transaction tests depend on it).
+            // #782: the sheet still records it as the app failing to
+            // read the reply. The row's contact is left as it was.
+            if (dojoCall) {
+                DojoReachability.recordLocalFailure(
+                    e,
+                    startedEpoch = sentEpoch,
+                    startedGeneration = sentConfirmGeneration,
+                    path = request.url.encodedPath,
+                    unreadableReply = true,
+                )
+            }
             if (dojoCall && isWalletRequest(request)) {
                 throw DojoReplyTooLarge()
             }
@@ -169,7 +180,20 @@ open class ApiService {
                 e,
                 startedEpoch = sentEpoch,
                 startedGeneration = sentConfirmGeneration,
+                path = request.url.encodedPath,
             )
+            throw e
+        } catch (e: Exception) {
+            // Failed on the device before the Dojo could answer. The
+            // row keeps its last contact. The sheet names this as the app.
+            if (dojoCall) {
+                DojoReachability.recordLocalFailure(
+                    e,
+                    startedEpoch = sentEpoch,
+                    startedGeneration = sentConfirmGeneration,
+                    path = request.url.encodedPath,
+                )
+            }
             throw e
         }
     }
@@ -209,16 +233,18 @@ open class ApiService {
     }
 
     private fun noteDojoResponse(response: Response, sentEpoch: Int, sentConfirmGeneration: Int) {
-        val envelope = try {
-            dojoErrorEnvelope(response.peekBody(DOJO_STATUS_PEEK_BYTES).string())
+        val prefix = try {
+            response.peekBody(DOJO_STATUS_PEEK_BYTES).string()
         } catch (_: Exception) {
-            false
+            ""
         }
         DojoReachability.recordHttp(
             response.code,
-            envelope,
+            dojoErrorEnvelope(prefix),
             startedEpoch = sentEpoch,
             startedGeneration = sentConfirmGeneration,
+            path = response.request.url.encodedPath,
+            tokenExpired = response.code == 401 && isDojoInvalidJwtBody(prefix),
         )
     }
 

@@ -217,6 +217,9 @@
       strings; drop the attribute once translations are supplied.
     -->
     <string name="dojo_pairing_details" translatable="false">Details</string>
+    <string name="dojo_last_error_label" translatable="false">Last error</string>
+    <string name="dojo_last_error_none" translatable="false">None</string>
+    <string name="dojo_last_error_copy" translatable="false">Copy last error</string>
     <string name="Enabled">Enabled</string>
 
     <!--

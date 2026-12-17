@@ -25,6 +25,11 @@ import java.util.concurrent.CopyOnWriteArrayList
  *
  * The transport label is a short kind. The exception message is not
  * stored: it can carry the request, and the request can carry the onion.
+ *
+ * #782: [lastError] is the same failure, named as Tor, Dojo, or the
+ * app, with a redacted path. A successful contact clears it. [reset]
+ * does not, so a Tor recovery does not wipe the explanation. A pairing
+ * change calls [forgetLastError].
  */
 internal sealed class DojoContact {
     data object Unknown : DojoContact()
@@ -36,6 +41,14 @@ internal sealed class DojoContact {
 internal object DojoReachability {
     @Volatile
     var current: DojoContact = DojoContact.Unknown
+        private set
+
+    /**
+     * #782. Null after a successful contact or [forgetLastError].
+     * Not written to prefs or to a log.
+     */
+    @Volatile
+    var lastError: DojoLastError? = null
         private set
 
     private val listeners = CopyOnWriteArrayList<(DojoContact) -> Unit>()
@@ -80,7 +93,22 @@ internal object DojoReachability {
     fun reset() {
         commitAndDispatch {
             generation++
+            // Last error stays. Tor recovery and a liveness check call
+            // this so the row is not stuck red, and the sheet can still
+            // show why the previous attempt failed.
             DojoContact.Unknown
+        }
+    }
+
+    /** A new pairing, or none. The previous node's failure is not this one's. */
+    fun forgetLastError() {
+        commitAndDispatch {
+            if (lastError == null) {
+                null
+            } else {
+                lastError = null
+                current
+            }
         }
     }
 
@@ -95,6 +123,7 @@ internal object DojoReachability {
     fun confirmReachable(now: Long = System.currentTimeMillis()) {
         commitAndDispatch {
             generation++
+            lastError = null
             DojoContact.Reachable(now)
         }
     }
@@ -115,6 +144,8 @@ internal object DojoReachability {
         now: Long = System.currentTimeMillis(),
         startedEpoch: Int? = null,
         startedGeneration: Int? = null,
+        path: String? = null,
+        tokenExpired: Boolean = false,
     ) {
         val authFailure = code == 401 || code == 403
         val contact = if (code in 200..299 && !errorEnvelope && !authFailure) {
@@ -127,12 +158,18 @@ internal object DojoReachability {
             }
             DojoContact.DojoError(now, code, kind)
         }
+        val failure = if (contact is DojoContact.DojoError) {
+            remembered(classifyDojoHttp(code, errorEnvelope, tokenExpired), path, now)
+        } else {
+            null
+        }
         commitAndDispatch {
             if (contact !is DojoContact.Reachable &&
                 dropStaleFailure(startedEpoch, startedGeneration)
             ) {
                 null
             } else {
+                lastError = failure
                 contact
             }
         }
@@ -143,16 +180,58 @@ internal object DojoReachability {
         now: Long = System.currentTimeMillis(),
         startedEpoch: Int? = null,
         startedGeneration: Int? = null,
+        path: String? = null,
     ) {
         if (isCanceledTransport(error)) return
+        val failure = remembered(classifyDojoThrowable(error), path, now)
         commitAndDispatch {
             if (dropStaleFailure(startedEpoch, startedGeneration)) {
                 null
             } else {
+                lastError = failure
                 DojoContact.Unreachable(now, transportKind(error))
             }
         }
     }
+
+    /**
+     * A failure that must not repaint the row. An oversized body and a
+     * crash before the request is sent are the app's, and the row
+     * already has its own text for the last contact. The sheet still
+     * learns which layer failed. A stale call is dropped the same way
+     * as [recordTransport].
+     */
+    fun recordLocalFailure(
+        error: Throwable,
+        now: Long = System.currentTimeMillis(),
+        startedEpoch: Int? = null,
+        startedGeneration: Int? = null,
+        path: String? = null,
+        unreadableReply: Boolean = false,
+    ) {
+        if (error is java.util.concurrent.CancellationException) return
+        val failure = remembered(classifyDojoThrowable(error, unreadableReply), path, now)
+        commitAndDispatch {
+            if (dropStaleFailure(startedEpoch, startedGeneration)) {
+                null
+            } else {
+                lastError = failure
+                current
+            }
+        }
+    }
+
+    private fun remembered(
+        classified: ClassifiedDojoFailure,
+        path: String?,
+        now: Long,
+    ): DojoLastError = DojoLastError(
+        layer = classified.layer,
+        unreadable = classified.unreadable,
+        path = redactDojoPath(path),
+        result = classified.result,
+        atMillis = now,
+    )
 
     private fun dropStaleFailure(startedEpoch: Int?, startedGeneration: Int?): Boolean {
         if (startedEpoch != null && !TorLiveness.gate.acceptsFailure(startedEpoch)) return true

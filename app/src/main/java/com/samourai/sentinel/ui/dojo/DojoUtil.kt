@@ -262,6 +262,10 @@ class DojoUtility {
      */
     private fun notePairingChanged() {
         DojoReachability.reset()
+        // #782: the last error named the previous node. Reachability
+        // reset keeps that error across a Tor recovery; a new pairing
+        // must not.
+        DojoReachability.forgetLastError()
         PubSyncHealth.clearAll()
         // The reported version belonged to the old pairing.
         DojoReportedVersion.clear(prefsUtil)

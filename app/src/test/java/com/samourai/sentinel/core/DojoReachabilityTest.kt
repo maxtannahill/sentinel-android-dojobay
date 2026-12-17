@@ -3,6 +3,7 @@ package com.samourai.sentinel.core
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -23,11 +24,13 @@ class DojoReachabilityTest {
     @Before
     fun reset() {
         DojoReachability.reset()
+        DojoReachability.forgetLastError()
     }
 
     @After
     fun clear() {
         DojoReachability.reset()
+        DojoReachability.forgetLastError()
     }
 
     @Test
@@ -100,7 +103,8 @@ class DojoReachabilityTest {
         assertTrue(call.contains("DojoReachability.recordTransport("))
         assertTrue(call.contains("DojoReachability.recordHttp("))
         assertTrue(call.contains("catch (e: kotlinx.coroutines.CancellationException)"))
-        assertTrue(call.contains("dojoErrorEnvelope(response.peekBody"))
+        assertTrue(call.contains("response.peekBody(DOJO_STATUS_PEEK_BYTES)"))
+        assertTrue(call.contains("dojoErrorEnvelope(prefix)"))
         assertFalse(call.contains("e.message"))
         assertFalse(call.contains("request.url.toString()"))
     }
@@ -183,6 +187,10 @@ class DojoReachabilityTest {
                 "iteration $i: a failure from generation $startedAt overwrote the confirm",
                 DojoContact.Reachable(20L),
                 DojoReachability.current,
+            )
+            assertNull(
+                "iteration $i: a failure from generation $startedAt restored the last error",
+                DojoReachability.lastError,
             )
         }
     }
