@@ -225,6 +225,15 @@ data class UpdateNotice(
             "Issued", "Expires", "Security fix", "Minimum supported version", "Signer list",
         )
 
+        /**
+         * C1 controls (U+0080 to U+009F, NEL included) and bidi controls can
+         * make the changelog read differently from the signed bytes, so the
+         * changelog refuses them, as the release tool does.
+         */
+        fun isRefusedInChangelog(c: Char): Boolean =
+            c in '\u0080'..'\u009F' || c in '\u202A'..'\u202E' || c in '\u2066'..'\u2069' ||
+                c == '\u200E' || c == '\u200F' || c == '\u061C'
+
         fun parseChangelog(lines: List<String>): List<String> {
             if (lines.isEmpty()) ReleaseError.DOCUMENT_FORMAT.fail("the changelog needs at least one line")
             if (lines.size > CHANGELOG_MAX_LINES) ReleaseError.DOCUMENT_FORMAT.fail("the changelog is too long")
@@ -233,6 +242,7 @@ data class UpdateNotice(
                 if (!line.startsWith("- ") || line.substring(2).isBlank() || line != line.trimEnd()) {
                     ReleaseError.DOCUMENT_FORMAT.fail("changelog lines must be '- text'")
                 }
+                if (line.any { isRefusedInChangelog(it) }) ReleaseError.DOCUMENT_FORMAT.fail("the changelog contains a C1 or bidi control")
             }
             return lines
         }

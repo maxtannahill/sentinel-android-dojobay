@@ -68,6 +68,27 @@ class UpdaterCoreTest {
         assertEquals("document-format", code { UpdateNotice.parse(String(noticeBytes).replace("Issued: 2027-01-15", "Issued: 2027-02-30").toByteArray()) })
     }
 
+    private fun withChangelog(vararg lines: String) =
+        (String(noticeBytes).substringBefore("\nChangelog:") + "\nChangelog:\n" + lines.joinToString("\n")).toByteArray()
+
+    @Test fun changelogRefusesC1AndBidiControls() {
+        val refused = (0x80..0x9F) + (0x202A..0x202E) + (0x2066..0x2069) + listOf(0x200E, 0x200F, 0x061C)
+        assertEquals(44, refused.size)
+        for (cp in refused) {
+            val c = cp.toChar()
+            for (line in listOf("- Fixes$c", "- ${c}text", "- a $c b")) {
+                assertEquals("U+%04X".format(cp), "document-format", code { UpdateNotice.parse(withChangelog("- First", line)) })
+            }
+        }
+        val accepted = listOf("- zero width \u200b and joiner \u200d", "- a\u00a0b and a\u202fb", "- \u2065 and \u206a",
+            "- \u061b and \u061d", "- \u05e9\u05dc\u05d5\u05dd", "- \u007e and \u00a1")
+        assertEquals(accepted, UpdateNotice.parse(withChangelog(*accepted.toTypedArray())).changelog)
+        for (cp in 0..0xFFFF) {
+            val c = cp.toChar()
+            if (UpdateNotice.isRefusedInChangelog(c)) assertTrue(cp in refused) else assertFalse(cp in refused)
+        }
+    }
+
     @Test fun signatureFileCapLimitsTheNotice() {
         // A 4 KiB signature file cap leaves about 3.6 KiB for the notice text.
         val over = ByteArray(ReleaseSignatures.SIGNATURE_FILE_CAP + 1) { 'a'.code.toByte() }
