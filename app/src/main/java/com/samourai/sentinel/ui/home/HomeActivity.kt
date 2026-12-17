@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.transition.ChangeBounds
 import android.transition.TransitionManager
 import android.view.Gravity
 import android.view.Menu
@@ -276,7 +275,7 @@ class HomeActivity : SentinelActivity() {
         if (banner.visibility != target) {
             TransitionManager.beginDelayedTransition(
                 binding.root as ViewGroup,
-                ChangeBounds().setDuration(250L)
+                homeBannerGlide(progress),
             )
         }
 
@@ -287,6 +286,10 @@ class HomeActivity : SentinelActivity() {
             }
         }
 
+        // #820: one decision for the circle. Progress ticks must not
+        // touch a spinner that is already spinning.
+        applyHomeBannerSpinner(state, progress)
+
         when (state) {
             is SyncState.Idle -> {
                 banner.visibility = View.GONE
@@ -294,39 +297,13 @@ class HomeActivity : SentinelActivity() {
 
             is SyncState.WaitingForTor -> {
                 banner.visibility = View.VISIBLE
-                progress.visibility = View.VISIBLE
                 retry.visibility = View.GONE
-                // #94: determinate bootstrap % on the banner indicator -
-                // same threshold as the text below it.
-                if (state.progress in 1..99) {
-                    if (progress.isIndeterminate) {
-                        // Mode switches must never run on a VISIBLE indicator;
-                        // INVISIBLE keeps the slot without drawing.
-                        progress.visibility = View.INVISIBLE
-                        progress.isIndeterminate = false
-                        progress.visibility = View.VISIBLE
-                    }
-                    progress.setProgressCompat(state.progress, true)
-                }
-                setText(
-                    if (state.progress in 1..99) {
-                        "Connecting via Tor\u2026 ${state.progress}%"
-                    } else {
-                        "Connecting via Tor\u2026"
-                    }
-                )
+                setText(torBootBannerText(state.progress))
             }
 
             is SyncState.Syncing -> {
                 banner.visibility = View.VISIBLE
                 retry.visibility = View.GONE
-                // #94: a Tor bar frozen at N% must not ride through the
-                // sync round - reset to indeterminate behind INVISIBLE.
-                if (!progress.isIndeterminate) {
-                    progress.visibility = View.INVISIBLE
-                    progress.isIndeterminate = true
-                }
-                progress.visibility = View.VISIBLE
                 val base = if (state.total > 1) {
                     "Syncing ${state.done} of ${state.total} collections\u2026"
                 } else {
@@ -342,9 +319,6 @@ class HomeActivity : SentinelActivity() {
             }
 
             is SyncState.Success -> {
-                progress.visibility = View.GONE
-                // #94: re-arm indeterminate behind GONE for the next cycle.
-                progress.isIndeterminate = true
                 retry.visibility = View.GONE
                 setText("Updated just now")
                 banner.visibility = View.VISIBLE
@@ -353,7 +327,7 @@ class HomeActivity : SentinelActivity() {
                     if (model.syncState().value is SyncState.Success) {
                         TransitionManager.beginDelayedTransition(
                             binding.root as ViewGroup,
-                            ChangeBounds().setDuration(250L)
+                            homeBannerGlide(progress),
                         )
                         banner.visibility = View.GONE
                     }
@@ -362,9 +336,6 @@ class HomeActivity : SentinelActivity() {
 
             is SyncState.Failed -> {
                 banner.visibility = View.VISIBLE
-                progress.visibility = View.GONE
-                // #94: re-arm indeterminate behind GONE for the next cycle.
-                progress.isIndeterminate = true
                 setText(state.reason)
                 retry.visibility = if (state.retryable) View.VISIBLE else View.GONE
             }
