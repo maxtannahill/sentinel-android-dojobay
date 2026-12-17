@@ -71,6 +71,33 @@ class UpdaterCoreTest {
     private fun withChangelog(vararg lines: String) =
         (String(noticeBytes).substringBefore("\nChangelog:") + "\nChangelog:\n" + lines.joinToString("\n")).toByteArray()
 
+    /** The release tool's parser follows these rules too (shared vectors and tools/sentinel-release/apptext.py). */
+    @Test fun parsingParityWithTheReleaseTool() {
+        val text = String(noticeBytes)
+        fun withBytes(v: String) = text.replace("APK bytes: 779", "APK bytes: $v").toByteArray()
+        assertEquals(999_999_999_999L, UpdateNotice.parse(withBytes("999999999999")).apkBytes)
+        for (bad in listOf("1000000000000", "0779", "+779", "\u0667\u0667\u0669", "\uff17\uff17\uff19", "779\u00a0", "779\u0085", "\u0085779", "\u00b9")) {
+            assertEquals(bad, "document-format", code { UpdateNotice.parse(withBytes(bad)) })
+        }
+        // ASCII digits only in times and versions.
+        val arabicIssued = text.replace("Issued: 2027-01-15", "Issued: \u0662\u0660\u0662\u0667-01-15")
+        assertEquals("document-format", code { UpdateNotice.parse(arabicIssued.toByteArray()) })
+        assertNull(ReleaseVersion.parseOrNull("6.\u0661.0"))
+        assertNull(ReleaseVersion.parseOrNull("\uff16.1.0"))
+        // The changelog limit counts UTF-16 code units, as String.length does.
+        val emoji = "\uD83D\uDE00"
+        UpdateNotice.parse(withChangelog("- " + emoji.repeat(749)))
+        assertEquals("document-format", code { UpdateNotice.parse(withChangelog("- " + emoji.repeat(750))) })
+        UpdateNotice.parse(withChangelog("- " + "\u00e9".repeat(1498)))
+        assertEquals("document-format", code { UpdateNotice.parse(withChangelog("- " + "\u00e9".repeat(1499))) })
+        // Kotlin's trimEnd() and isBlank(): Unicode spaces count, NEL doesn't (and is refused as a C1 control).
+        for (bad in listOf("- text\u00a0", "- text\u2028", "- \u3000", "- text\u202f", "- text\t", "- text ")) {
+            assertEquals(bad, "document-format", code { UpdateNotice.parse(withChangelog(bad)) })
+        }
+        assertFalse('\u0085'.isWhitespace())
+        assertTrue("- text\u0085" == "- text\u0085".trimEnd())
+    }
+
     @Test fun changelogRefusesC1AndBidiControls() {
         val refused = (0x80..0x9F) + (0x202A..0x202E) + (0x2066..0x2069) + listOf(0x200E, 0x200F, 0x061C)
         assertEquals(44, refused.size)

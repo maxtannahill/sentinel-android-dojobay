@@ -57,6 +57,12 @@ class ReleaseVectorsTest {
                 res = ReleaseSignatures.verifySignatureFile(c.getString("signatureFile").toByteArray(Charsets.UTF_8), c.getString("document"), sl)
             }
             assertEquals(c.getString("id"), c.getString("expect"), got)
+            if (c.optBoolean("bitcoinMessageValid")) {
+                // A genuine signed message that the release layout rules still refuse (split BIP47 line).
+                val armor = ReleaseSignatures.parseArmor(c.getString("signatureFile").toByteArray(Charsets.UTF_8))
+                val recovered = ReleaseSignatures.recoverAddress(armor.signedText, armor.signature)
+                assertTrue(c.getString("id"), sl.signers.any { it.notificationAddress == recovered })
+            }
             res?.let {
                 assertEquals(c.getString("id"), c.getString("layout"), it.layout.name.lowercase())
                 assertEquals(c.getString("signer"), it.signer.id)
@@ -66,10 +72,17 @@ class ReleaseVectorsTest {
         assertEquals(ReleaseLayouts.Layout.values().toSet(), layouts)
     }
 
+    /**
+     * The real vectors are Ashigaru Mobile and Ashigaru Desktop signatures
+     * from one listed signer over a short plain text, with no operational
+     * fields (see the vectors' README).
+     */
     @Test fun realSignatureVectorsAgainstPinnedList() {
         val cases = JSONObject(File(vectors, "real-signatures.json").readText()).getJSONArray("cases")
+        assertTrue(cases.length() >= 2)
         val headers = HashSet<Int>()
         val signedBy = HashSet<String>()
+        val layouts = HashSet<String>()
         for (i in 0 until cases.length()) {
             val c = cases.getJSONObject(i)
             val raw = c.getString("signatureFile").toByteArray(Charsets.UTF_8)
@@ -81,17 +94,16 @@ class ReleaseVectorsTest {
             assertEquals(c.getString("id"), c.getInt("header"), armor.signature[0].toInt())
             res?.let {
                 signedBy.add(it.signer.id)
+                layouts.add(it.layout.name.lowercase())
+                assertEquals(c.getString("signer"), it.signer.id)
                 assertEquals(c.getString("layout"), it.layout.name.lowercase())
                 assertEquals(ReleaseLayouts.wrap(it.layout, c.getString("document"), it.signer.paymentCode), armor.signedText)
             }
-            if (c.optBoolean("bitcoinMessageValid")) {
-                // A genuine signed message that the release layout rules still refuse (split BIP47 line).
-                val signer = PinnedReleaseSigners.LIST.signers.first { it.id == c.getString("signer") }
-                assertEquals(signer.notificationAddress, ReleaseSignatures.recoverAddress(armor.signedText, armor.signature))
-            }
         }
         assertTrue(headers.containsAll(listOf(31, 32)))
-        assertEquals(setOf("maxtannahill", "tetragrammalol", "wanderingking"), signedBy)
+        assertEquals(setOf("mobile", "desktop"), layouts)
+        assertTrue(signedBy.isNotEmpty())
+        assertTrue(PinnedReleaseSigners.LIST.signers.map { it.id }.containsAll(signedBy))
     }
 
     @Test fun releaseVectorsMatchTheReleaseTool() {
