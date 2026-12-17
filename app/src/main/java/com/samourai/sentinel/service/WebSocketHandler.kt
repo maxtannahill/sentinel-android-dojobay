@@ -7,8 +7,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import androidx.core.net.toUri
 import com.samourai.sentinel.api.ApiService
+import com.samourai.sentinel.api.endpointHostIsOnion
 import com.samourai.sentinel.core.SentinelState
 import com.samourai.sentinel.data.Tx
 import com.samourai.sentinel.data.repository.CollectionRepository
@@ -66,6 +66,12 @@ class WebSocketHandler : WebSocketListener() {
     private val socketMutex = Any()
     private var socket: WebSocket? = null
     private var socketState = SocketState.IDLE
+
+    /**
+     * Final handshake URL, after OkHttp has rewritten ws/wss to http/https.
+     * Subscribe frames are sent only when this still matches the paired Dojo.
+     */
+    @Volatile private var acceptedOrigin: okhttp3.HttpUrl? = null
     private var reconnectJob: Job? = null
 
     @Volatile private var mainJob = SupervisorJob()
@@ -140,9 +146,11 @@ class WebSocketHandler : WebSocketListener() {
                         apiService.getAPIUrl()?.toHttpUrl()
                     } catch (er: ApiService.ApiNotConfigured) {
                         null
+                    } catch (er: IllegalArgumentException) {
+                        null
                     }
                     val torGateRequired = SentinelState.isTorRequired() ||
-                            (apiEndPoint?.host?.endsWith(".onion") == true)
+                            endpointHostIsOnion(apiEndPoint?.host)
                     if (torGateRequired &&
                         SentinelTorManager.getTorState().state == EnumTorState.OFF
                     ) {
@@ -172,6 +180,11 @@ class WebSocketHandler : WebSocketListener() {
             apiService.getAPIUrl()?.toHttpUrl()
         } catch (er: ApiService.ApiNotConfigured) {
             return null
+        } catch (er: IllegalArgumentException) {
+            // toHttpUrl() puts the rejected string in the exception message.
+            // Log a fixed line only, with no endpoint and no token.
+            reportUnusableEndpoint()
+            return null
         } ?: return null
 
         // An .onion endpoint is only reachable through the Tor proxy. Without
@@ -182,7 +195,7 @@ class WebSocketHandler : WebSocketListener() {
         // client resolves .onion via system DNS again. Defer until
         // boot=100 AND proxy != null.
         val torGateRequired = SentinelState.isTorRequired() ||
-                apiEndPoint.host.endsWith(".onion")
+                endpointHostIsOnion(apiEndPoint.host)
         // #693: snapshot state and proxy once, then let buildClient
         // take its own snapshot when it attaches the SOCKS proxy.
         val torState = SentinelTorManager.getTorState()
@@ -207,13 +220,15 @@ class WebSocketHandler : WebSocketListener() {
             reconnectJob?.cancel()
             reconnectJob = null
             socketState = SocketState.CONNECTING
+            acceptedOrigin = null
         }
 
         Timber.i("OnConnect(reason=$reason)")
 
-        val scheme = if (apiEndPoint.isHttps) "wss://" else "ws://"
-        val webSocketEndPoint = (scheme + apiEndPoint.host + "/" +
-                apiEndPoint.pathSegments.joinToString("/") + "/inv").toUri()
+        // The socket URL is built from this endpoint, so comparing the
+        // two here cannot fail and cannot see a redirect. The origin
+        // check is in onOpen, against the final response URL.
+        val webSocketEndPoint = dojoPushSocketUrl(apiEndPoint)
 
         val client = try {
             ApiService.buildClient(
@@ -223,6 +238,10 @@ class WebSocketHandler : WebSocketListener() {
                 excludeAuthenticator = true,
                 authToken = prefsUtil.authorization)
                 .newBuilder()
+                // A handshake redirect must not be followed. The subscribe
+                // frame is sent only after onOpen accepts the final URL.
+                .followRedirects(false)
+                .followSslRedirects(false)
                 // Without pings, an airplane-mode kill leaves a CONNECTED
                 // zombie that never fails and never reconnects (QA round 1,
                 // legs 2-3). 30s ping bounds detection at ~60-90s.
@@ -247,7 +266,7 @@ class WebSocketHandler : WebSocketListener() {
         return ensureScope().launch {
             try {
                 val request = Request.Builder()
-                    .url(webSocketEndPoint.toString())
+                    .url(webSocketEndPoint)
                     .build()
                 synchronized(socketMutex) {
                     socket = client.newWebSocket(request, this@WebSocketHandler)
@@ -307,6 +326,7 @@ class WebSocketHandler : WebSocketListener() {
         val isCurrent = synchronized(socketMutex) {
             if (webSocket !== socket) return
             socketState = SocketState.IDLE
+            acceptedOrigin = null
             true
         }
         if (!isCurrent) return
@@ -339,6 +359,7 @@ class WebSocketHandler : WebSocketListener() {
             socket?.cancel()
             socket = null
             socketState = SocketState.IDLE
+            acceptedOrigin = null
         }
         socketStatus = Status.DISCONNECTED
         reconnectPolicy.reset()
@@ -356,6 +377,7 @@ class WebSocketHandler : WebSocketListener() {
             socket?.cancel()
             socket = null
             socketState = SocketState.IDLE
+            acceptedOrigin = null
         }
         socketStatus = Status.DISCONNECTED
     }
@@ -391,49 +413,127 @@ class WebSocketHandler : WebSocketListener() {
     }
 
     override fun onOpen(webSocket: WebSocket, response: Response) {
-        val isCurrent = synchronized(socketMutex) {
-            if (webSocket !== socket) {
-                false
-            } else {
-                socketState = SocketState.CONNECTED
-                true
-            }
-        }
+        val isCurrent = synchronized(socketMutex) { webSocket === socket }
         if (!isCurrent) {
             Timber.w("onOpen for superseded socket, cancelling it")
             webSocket.cancel()
             return
         }
+        // response.request is the request that produced this response,
+        // which is the post-redirect URL when a redirect was followed.
+        // webSocket.request() stays the URL we first asked for.
+        val finalUrl = response.request.url
+        if (!pushOriginMatches(finalUrl)) {
+            reportPushMismatch()
+            socketStatus = Status.DISCONNECTED
+            webSocket.cancel()
+            return
+        }
+        val stillCurrent = synchronized(socketMutex) {
+            if (webSocket !== socket) {
+                false
+            } else {
+                acceptedOrigin = finalUrl
+                socketState = SocketState.CONNECTED
+                true
+            }
+        }
+        if (!stillCurrent) {
+            webSocket.cancel()
+            return
+        }
         reconnectPolicy.reset()
         socketStatus = Status.CONNECTED
-        subscribeBlocks(webSocket)
-        subscribeNewTx(webSocket)
-    }
-
-    private fun subscribeNewTx(webSocket: WebSocket) {
-        collectionRepo.collectionsSnapshot().forEach { pubKeyCollection ->
-            pubKeyCollection.pubs.forEach {
-                val payload = JSONObject().apply {
-                    put("op", "addr_sub")
-                    put("addr", it.pubKey)
-                    addToken()
-                }.toString()
-                val item = webSocket.send(payload)
-                Timber.d("SubscribeTx status:$item op:addr_sub")
-            }
+        val blocks = subscribeBlocks(webSocket)
+        if (blocks == SubscribeResult.MISMATCH) return
+        if (subscribeNewTx(webSocket) == SubscribeResult.SENT) {
+            DojoPushNotices.clear()
         }
     }
 
-    private fun subscribeBlocks(webSocket: WebSocket) {
-        try {
-            val payload = JSONObject().apply {
-                put("op", "blocks_sub")
-                addToken()
-            }.toString()
-            val item = webSocket.send(payload)
-            Timber.d("SubscribeBlocks status:$item op:blocks_sub")
+    private enum class SubscribeResult { SENT, MISMATCH, FAILED }
+
+    /**
+     * Read the token before the origin check. A re-pair clears the token
+     * before it moves the endpoint, so a frame that passes the check was
+     * not given a newer pairing's token. A miss does not send the frame:
+     * the body would still carry watched addresses to the wrong origin.
+     */
+    private fun sendDojoPush(
+        webSocket: WebSocket,
+        op: String,
+        address: String?,
+        logName: String,
+    ): SubscribeResult {
+        val token = prefsUtil.authorization
+        val origin = acceptedOrigin
+        val matches = origin != null && pushOriginMatches(origin)
+        if (!matches) {
+            reportPushMismatch()
+            webSocket.cancel()
+            return SubscribeResult.MISMATCH
+        }
+        val payload = dojoPushFrame(
+            op = op,
+            address = address,
+            token = token,
+            dojoEnabled = SentinelState.isDojoEnabled(),
+            originMatches = true,
+        )
+        return try {
+            val item = webSocket.send(payload.toString())
+            Timber.d("$logName status:$item op:$op")
+            SubscribeResult.SENT
         } catch (er: Exception) {
             Timber.e(er)
+            SubscribeResult.FAILED
+        }
+    }
+
+    private fun subscribeNewTx(webSocket: WebSocket): SubscribeResult {
+        for (pubKeyCollection in collectionRepo.collectionsSnapshot()) {
+            for (pub in pubKeyCollection.pubs) {
+                val result = sendDojoPush(webSocket, "addr_sub", pub.pubKey, "SubscribeTx")
+                if (result != SubscribeResult.SENT) return result
+            }
+        }
+        return SubscribeResult.SENT
+    }
+
+    private fun subscribeBlocks(webSocket: WebSocket): SubscribeResult {
+        return sendDojoPush(webSocket, "blocks_sub", null, "SubscribeBlocks")
+    }
+
+    /**
+     * [finalUrl] is the handshake's final request URL (http or https),
+     * against the endpoint configured now. Unparseable or missing
+     * configuration fails closed.
+     */
+    private fun pushOriginMatches(finalUrl: okhttp3.HttpUrl): Boolean {
+        val configured = try {
+            apiService.getAPIUrl()?.toHttpUrl()
+        } catch (e: ApiService.ApiNotConfigured) {
+            null
+        } catch (e: IllegalArgumentException) {
+            null
+        } ?: return false
+        return dojoPushOriginMatches(configured, finalUrl)
+    }
+
+    private fun reportPushMismatch() {
+        if (DojoPushNotices.reportMismatch()) {
+            Timber.w(DojoPushNotices.LOG)
+        }
+    }
+
+    private fun reportUnusableEndpoint() {
+        synchronized(socketMutex) {
+            if (socketState == SocketState.IDLE) {
+                socketStatus = Status.DISCONNECTED
+            }
+        }
+        if (DojoPushNotices.reportMismatch()) {
+            Timber.w("Dojo push connection: stored endpoint is not usable")
         }
     }
 
@@ -517,16 +617,11 @@ class WebSocketHandler : WebSocketListener() {
             socket?.cancel()
             socket = null
             socketState = SocketState.IDLE
+            acceptedOrigin = null
         }
         socketStatus = Status.DISCONNECTED
         if (mainJob.isActive) {
             mainJob.cancel("Dispose")
-        }
-    }
-
-    private fun JSONObject.addToken() {
-        if (SentinelState.isDojoEnabled()) {
-            put("at", prefsUtil.authorization)
         }
     }
 }

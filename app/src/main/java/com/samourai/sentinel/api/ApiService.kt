@@ -920,12 +920,13 @@ open class ApiService {
         /**
          * #229: true when the endpoint's parsed host ends in .onion.
          * Parsed via java.net.URI - never a substring match (the old WebUtil
-         * gate treated "https://example.com/onion" as an onion). Unparseable
-         * or missing URL fails closed (false).
+         * gate treated "https://example.com/onion" as an onion). One trailing
+         * dot is ignored, the same host pairing accepts. Unparseable or
+         * missing URL fails closed (false).
          */
         private fun isOnionEndpoint(url: String?): Boolean {
             val host = url?.let { runCatching { URI(it).host }.getOrNull() }
-            return host?.lowercase()?.endsWith(".onion") == true
+            return endpointHostIsOnion(host)
         }
 
         fun buildClient(

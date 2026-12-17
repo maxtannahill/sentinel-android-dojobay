@@ -22,6 +22,7 @@ import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.snackbar.Snackbar
 import com.google.android.material.shape.ShapeAppearanceModel
 import com.samourai.sentinel.BuildConfig
 import com.samourai.sentinel.R
@@ -30,6 +31,7 @@ import com.samourai.sentinel.core.SentinelState
 import com.samourai.sentinel.core.SyncState
 import com.samourai.sentinel.ui.views.ConnectionIndicatorController
 import com.samourai.sentinel.databinding.ActivityHomeBinding
+import com.samourai.sentinel.service.DojoPushNotices
 import com.samourai.sentinel.service.WebSocketHandler
 import com.samourai.sentinel.service.WebSocketService
 import com.samourai.sentinel.tor.EnumTorState
@@ -89,6 +91,10 @@ class HomeActivity : SentinelActivity() {
     // #184: named observer so a menu re-pass can retire the previous one -
     // the indicator LiveData is one shared mediator for the process now.
     private var indicatorObserver: Observer<ConnectionIndicator>? = null
+    private var pushNoticeBar: Snackbar? = null
+    private val pushNoticeListener: (String?) -> Unit = { lead ->
+        runOnUiThread { renderPushNotice(lead) }
+    }
 
     override fun onCreateAdmitted(savedInstanceState: Bundle?) {
         binding = ActivityHomeBinding.inflate(layoutInflater)
@@ -215,6 +221,11 @@ class HomeActivity : SentinelActivity() {
 
         // Drive all loading UI from the explicit SyncState.
         model.syncState().observe(this) { renderSyncState(it) }
+
+        // One notice for a refused Dojo push connection. The text is the
+        // fixed lead, never an endpoint or a token, and the handler
+        // reports a mismatch only once per episode.
+        DojoPushNotices.addListener(pushNoticeListener)
 
         // NOTE: the toolbar indicator is wired up in setNetWorkMenu(), once the
         // menu's action view actually exists.
@@ -963,12 +974,34 @@ class HomeActivity : SentinelActivity() {
     }
 
     override fun onDestroy() {
+        DojoPushNotices.removeListener(pushNoticeListener)
+        pushNoticeBar?.dismiss()
+        pushNoticeBar = null
         indicatorController?.dispose()
         indicatorController = null
         // #184: lifecycle teardown owns observer removal; this drops the
         // stale reference so a later pass cannot reuse a dead observer.
         indicatorObserver = null
         super.onDestroy()
+    }
+
+    /**
+     * Shows [DojoPushNotices.LEAD] and nothing else. Any other value
+     * dismisses the bar, so a URL or a token cannot be rendered here.
+     */
+    private fun renderPushNotice(lead: String?) {
+        if (isFinishing || isDestroyed) return
+        if (lead != DojoPushNotices.LEAD) {
+            pushNoticeBar?.dismiss()
+            pushNoticeBar = null
+            return
+        }
+        if (pushNoticeBar?.isShown == true) return
+        pushNoticeBar = Snackbar.make(binding.root, DojoPushNotices.LEAD, Snackbar.LENGTH_INDEFINITE)
+            .apply {
+                anchorView = binding.fab
+                show()
+            }
     }
 
     fun connectSocket() {
