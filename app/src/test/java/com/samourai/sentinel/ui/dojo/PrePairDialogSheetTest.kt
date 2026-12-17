@@ -122,7 +122,21 @@ class PrePairDialogSheetTest {
             TorState().apply { state = EnumTorState.ON; progressIndicator = 100 }
     }
 
-    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
+    /**
+     * #783: one pass is not a settled UI. Fragment transactions and deferred
+     * lifecycle work can post another runnable; drain nested work before any
+     * directoryLoads baseline or assertion is read, as the sibling regression
+     * test already does. The bound prevents a broken looper from hanging here.
+     */
+    private fun idle() {
+        val shadow = shadowOf(Looper.getMainLooper())
+        var drained = 0
+        while (!shadow.isIdle && drained < 100) {
+            shadow.idle()
+            drained++
+        }
+        assertTrue("main looper did not settle after $drained passes", shadow.isIdle)
+    }
 
     /**
      * idle() runs one pass of posted runnables. Drain until the looper

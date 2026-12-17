@@ -684,6 +684,53 @@ class PsbtFileExportTest {
         assertTrue(walkAddressMatches(address.uppercase(), wallet.zpub, AddressTypes.BIP84, 3))
     }
 
+    @Test
+    fun savingOverALongerProviderDocumentCannotKeepTheOldTail() {
+        val bytes = review(
+            compose(wallet.funded(1_000_000L, 0))
+        ).getPsbtBytes()!!
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        val provider = installPickerDocumentsProvider(context)
+        val binary = provider.put(
+            "longer-binary",
+            bytes + ByteArray(257) { 0x55 },
+        )
+        val reviewedText = Hex.toHexString(bytes)
+        val text = provider.put(
+            "longer-text",
+            (reviewedText + "55".repeat(257)).toByteArray(Charsets.UTF_8),
+        )
+
+        val saved = PsbtFileExport.write(
+            bytes = bytes,
+            params = params(),
+            documentAlreadyExists = true,
+            open = { context.contentResolver.openOutputStream(binary, "rwt") },
+            delete = { PsbtFileExport.deleteExportedDocument(context, binary) },
+        )
+        val savedText = PsbtFileExport.writeText(
+            text = reviewedText,
+            params = params(),
+            documentAlreadyExists = true,
+            open = { context.contentResolver.openOutputStream(text, "rwt") },
+            delete = { PsbtFileExport.deleteExportedDocument(context, text) },
+        )
+
+        assertTrue(saved is PsbtFileExport.Outcome.Saved)
+        assertTrue(savedText is PsbtFileExport.Outcome.Saved)
+        assertEquals(listOf("rwt", "rwt"), provider.openedModes)
+        assertArrayEquals(
+            "Binary export must contain exactly the reviewed bytes",
+            bytes,
+            provider.documentBytes("longer-binary"),
+        )
+        assertArrayEquals(
+            "Text export must contain exactly the reviewed hex",
+            reviewedText.toByteArray(Charsets.UTF_8),
+            provider.documentBytes("longer-text"),
+        )
+    }
+
     private class ThrowingPsbt(source: PSBT, private val failure: Throwable) :
         PSBT(source.transaction) {
         override fun toBytes(): ByteArray = throw failure

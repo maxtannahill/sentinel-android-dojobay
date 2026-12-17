@@ -149,7 +149,17 @@ class URQRView : View {
     // no width yet (still GONE) - the frames are then rebuilt on size.
     private var encodedSize = -1
 
-    private var onFramesFailed: (() -> Unit)? = null
+    /**
+     * #785: an unavailable QR is not necessarily a broken PSBT. The frame
+     * cap is a transport limitation and has a file-export fallback; an
+     * encoder exception remains a fail-closed review error.
+     */
+    enum class FrameFailure {
+        FRAME_LIMIT_EXCEEDED,
+        ENCODING_FAILED,
+    }
+
+    private var onFramesFailed: ((FrameFailure) -> Unit)? = null
 
     /**
      * Test seams, not for production callers. A superseding build normally
@@ -173,12 +183,12 @@ class URQRView : View {
     }
 
     /**
-     * #706: called on the main thread when the latest content cannot be
-     * drawn as an animated QR - more frames than [MAX_FRAMES], or an
-     * encode that threw. The view is left empty. Never called for a
-     * superseded or cancelled build.
+     * #706/#785: called on the main thread when the latest content cannot
+     * be drawn as an animated QR. The reason distinguishes the frame cap
+     * from an encoding exception. The view is left empty. Never called
+     * for a superseded or cancelled build.
      */
-    fun setOnFramesFailedListener(callback: (() -> Unit)?) {
+    fun setOnFramesFailedListener(callback: ((FrameFailure) -> Unit)?) {
         onFramesFailed = callback
     }
 
@@ -231,7 +241,7 @@ class URQRView : View {
         val size = width.coerceAtMost(MAX_BITMAP_PX)
         encodeJob = CoroutineScope(Dispatchers.Default).launch {
             val frames = arrayListOf<Bitmap?>()
-            var failed = false
+            var failure: FrameFailure? = null
             try {
                 val encoder = UREncoder(ur, maxLength, minLength, 0)
                 if (encoder.isSinglePart) {
@@ -247,7 +257,8 @@ class URQRView : View {
                     framesEncoded.incrementAndGet()
                 } else if (encoder.seqLen > MAX_FRAMES) {
                     // A payload this large would hold hundreds of bitmaps.
-                    failed = true
+                    // #785: the bytes remain exportable; only QR is unavailable.
+                    failure = FrameFailure.FRAME_LIMIT_EXCEEDED
                 } else {
                     while (!encoder.isComplete) {
                         ensureActive()
@@ -267,22 +278,27 @@ class URQRView : View {
             } catch (e: CancellationException) {
                 frames.recycleAll()
                 throw e
+            } catch (e: OutOfMemoryError) {
+                // Bitmap allocation can exhaust the heap. Use the same
+                // fail-closed path as an encoder exception; the frames are
+                // recycled below and PSBT contents are never logged.
+                failure = FrameFailure.ENCODING_FAILED
             } catch (e: Exception) {
-                // An encode that threw is a failure to report, not frames
-                // to show. Errors (OOM, stack overflow) are not caught.
+                // Other Errors, such as stack overflow, are not caught.
                 // Nothing is logged: the release logcat gate allows no
                 // new log site here, and the PSBT must not reach one.
-                failed = true
+                failure = FrameFailure.ENCODING_FAILED
             }
-            if (failed) frames.recycleAll()
+            if (failure != null) frames.recycleAll()
             withContext(Dispatchers.Main) {
                 if (gen != generation) {
                     frames.recycleAll()
                     return@withContext
                 }
-                if (failed) {
+                val result = failure
+                if (result != null) {
                     if (!keepFrames) encodedSize = -1
-                    onFramesFailed?.invoke()
+                    onFramesFailed?.invoke(result)
                     return@withContext
                 }
                 stopLoop()

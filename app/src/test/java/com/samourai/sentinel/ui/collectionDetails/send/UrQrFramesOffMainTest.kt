@@ -122,19 +122,21 @@ class UrQrFramesOffMainTest {
     }
 
     @Test
-    fun `a payload over the frame cap reports failure and never ready`() {
+    fun `a payload over the frame cap reports that limit and never ready`() {
         val qr = view()
         var ready = 0
-        var failed = 0
+        var failure: URQRView.FrameFailure? = null
         qr.setOnFramesReadyListener { ready++ }
-        qr.setOnFramesFailedListener { failed++ }
+        qr.setOnFramesFailedListener { failure = it }
         qr.maxFragmentLength = 40
         val huge = UR.fromBytes(RegistryType.CRYPTO_PSBT.type, ByteArray(40_000) { it.toByte() })
         assertTrue(com.sparrowwallet.hummingbird.UREncoder(huge, 40, 10, 0).seqLen > URQRView.MAX_FRAMES)
         qr.setContent(huge)
-        idleUntil { failed > 0 }
+        idleUntil { failure != null }
         settle(100)
-        assertEquals(1, failed)
+        // #785: this is a QR transport limit, not a broken PSBT. The
+        // review uses this distinction to retain the file-export path.
+        assertEquals(URQRView.FrameFailure.FRAME_LIMIT_EXCEEDED, failure)
         assertEquals(0, ready)
         assertEquals(0, qr.framesEncoded.get())
     }

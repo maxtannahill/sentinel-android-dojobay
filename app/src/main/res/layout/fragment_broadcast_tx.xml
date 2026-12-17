@@ -294,7 +294,7 @@
                     android:layout_height="wrap_content"
                     android:layout_gravity="center_vertical"
                     android:gravity="center"
-                    android:text="Payload is too large to fit in QR code"
+                    android:text="@string/send_qr_too_large_file_export"
                     android:textColor="@color/primary_dark"
                     android:visibility="gone" />
 

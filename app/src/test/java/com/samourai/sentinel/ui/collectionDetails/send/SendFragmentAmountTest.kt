@@ -1,6 +1,7 @@
 package com.samourai.sentinel.ui.collectionDetails.send
 
 import android.app.Application
+import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
 import android.text.InputFilter
@@ -467,6 +468,32 @@ class SendFragmentAmountTest {
 class SendHostActivity : SentinelActivity() {
     companion object {
         const val CONTAINER_ID = 0x5EED0001
+    }
+
+    /** When set, startActivity throws this instead of launching. */
+    var startActivityFailure: Throwable? = null
+
+    /** Runs immediately before [startActivityFailure] is thrown. */
+    var beforeStartActivityFailure: (() -> Unit)? = null
+
+    /**
+     * When set, startActivity records the intent and returns. A chooser
+     * with no resolved target would otherwise throw.
+     */
+    var captureStarts: Boolean = false
+    val capturedStarts = ArrayList<Intent>()
+
+    override fun startActivity(intent: Intent, options: Bundle?) {
+        val failure = startActivityFailure
+        if (failure != null) {
+            beforeStartActivityFailure?.invoke()
+            throw failure
+        }
+        if (captureStarts) {
+            capturedStarts.add(Intent(intent))
+            return
+        }
+        super.startActivity(intent, options)
     }
 
     override fun onCreateAdmitted(savedInstanceState: Bundle?) {

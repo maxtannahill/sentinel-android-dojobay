@@ -713,7 +713,8 @@
     <!-- #566: the reviewed PSBT could not be exported, or is no longer the one on screen. -->
     <string name="send_psbt_rebuilding" translatable="false">The transaction is still updating. Try again.</string>
     <!-- #706: the review QR could not be built. -->
-    <string name="send_qr_failed" translatable="false">This transaction is too large to show as a QR. Try fewer coins.</string>
+    <string name="send_qr_failed" translatable="false">Could not create the QR code. Try again.</string>
+    <string name="send_qr_too_large_file_export" translatable="false">This transaction is too large for an animated QR. Use Export to save or share the PSBT file.</string>
     <string name="send_psbt_unusable" translatable="false">This transaction could not be built. Try again.</string>
     <string name="send_review_edited" translatable="false">The amount, fee or address changed. Compose again.</string>
     <string name="send_review_inputs_changed" translatable="false">A coin in this transaction was spent or frozen. Review it again.</string>
