@@ -5,9 +5,10 @@ package com.samourai.sentinel.tor
  * (ADR 0002, option (b)) stops Tor afterward only if it started it and
  * nothing else is using it: Tor Routing is the pref, and everything else
  * that may use a running Tor with routing off registers here while it does.
- * Today that is the Community Dojos sheet (TorRouting.directoryMayUseTor)
- * and the Dojo pairing sheet (DojoConfigureBottomSheet), which pairs over
- * Tor whatever the routing pref says.
+ * Today that is the Community Dojos sheet (TorRouting.directoryMayUseTor),
+ * the Dojo pairing sheet (DojoConfigureBottomSheet), which pairs over
+ * Tor whatever the routing pref says, and the updater's own Tor sessions
+ * (UpdaterTorSession), so one updater session never stops Tor under another.
  */
 object TorUsers {
     class Hold internal constructor(val name: String)

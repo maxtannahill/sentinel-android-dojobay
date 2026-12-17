@@ -1,11 +1,17 @@
 package com.samourai.sentinel.update
 
 import com.samourai.sentinel.tor.EnumTorState
+import com.samourai.sentinel.tor.TorUsers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.io.File
 import kotlin.random.Random
@@ -314,10 +320,12 @@ class UpdaterCoreTest {
             return st == EnumTorState.ON
         }
         override fun routingEnabled() = routing
-        override fun otherUsers() = others
+        override fun otherUsers() = others || TorUsers.inUse()
         override fun start() { starts++; st = EnumTorState.STARTING }
         override fun stop() { stops++; st = EnumTorState.OFF }
     }
+
+    @Before fun noTorUsers() = TorUsers.clearForTests()
 
     private fun session(tor: FakeTor, hidden: Boolean = false): UpdaterTorSession {
         var now = 0L
@@ -386,8 +394,57 @@ class UpdaterCoreTest {
         val tor = FakeTor(EnumTorState.OFF)
         val s = session(tor, hidden = true)
         assertEquals(UpdaterTorSession.Outcome.HIDDEN, s.acquire())
+        assertFalse(TorUsers.inUse())
         s.release()
         assertEquals(0, tor.starts); assertEquals(0, tor.stops)
+    }
+
+    @Test fun sessionHoldIsReleasedOnSuccessFailureAndCancel() = runBlocking {
+        // Success: held while the session runs, gone after release, and its
+        // own hold doesn't keep it from stopping the Tor it started.
+        val ok = FakeTor(EnumTorState.OFF).apply { readyAfterPolls = 2 }
+        val s1 = session(ok)
+        assertEquals(UpdaterTorSession.Outcome.READY, s1.acquire())
+        assertTrue(s1.holdsTor); assertTrue(TorUsers.inUse())
+        s1.release()
+        assertFalse(s1.holdsTor); assertFalse(TorUsers.inUse())
+        assertEquals(1, ok.stops)
+        // Failure: the same.
+        val bad = FakeTor(EnumTorState.OFF).apply { readyAfterPolls = Int.MAX_VALUE }
+        val s2 = session(bad)
+        assertEquals(UpdaterTorSession.Outcome.TOR_FAILED, s2.acquire())
+        assertTrue(TorUsers.inUse())
+        s2.release()
+        s2.release()
+        assertFalse(TorUsers.inUse())
+        assertEquals(1, bad.stops)
+        // Cancel while waiting for Tor, run the way UpdaterWiring runs a session.
+        val slow = FakeTor(EnumTorState.OFF).apply { readyAfterPolls = Int.MAX_VALUE }
+        val s3 = UpdaterTorSession(slow, { false }, { 0L }, { delay(it) })
+        val job = launch {
+            try { s3.acquire() } finally { s3.release() }
+        }
+        while (!s3.holdsTor) yield()
+        assertTrue(TorUsers.inUse())
+        job.cancelAndJoin()
+        assertFalse(s3.holdsTor); assertFalse(TorUsers.inUse())
+        assertEquals(1, slow.stops)
+    }
+
+    @Test fun aCheckSessionDoesNotStopTorUnderADownloadSession() = runBlocking {
+        val tor = FakeTor(EnumTorState.OFF).apply { readyAfterPolls = 1 }
+        val check = session(tor)
+        assertEquals(UpdaterTorSession.Outcome.READY, check.acquire())
+        assertTrue(check.startedByUpdater)
+        val download = session(tor)
+        assertEquals(UpdaterTorSession.Outcome.READY, download.acquire())
+        assertFalse(download.startedByUpdater)
+        check.release()
+        assertEquals(0, tor.stops)
+        assertEquals(EnumTorState.ON, tor.st)
+        download.release()
+        assertEquals(0, tor.stops)
+        assertFalse(TorUsers.inUse())
     }
 
     @Test fun launcherAliasNamesArePinned() {

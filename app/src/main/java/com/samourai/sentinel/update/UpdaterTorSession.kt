@@ -1,6 +1,7 @@
 package com.samourai.sentinel.update
 
 import com.samourai.sentinel.tor.EnumTorState
+import com.samourai.sentinel.tor.TorUsers
 import com.samourai.sentinel.ui.dojo.CommunityDojoTorWait
 
 /** The Tor operations the updater uses, behind an interface for tests. */
@@ -20,6 +21,11 @@ interface UpdaterTor {
  * for the check, leave Tor Routing untouched, and afterwards stop Tor only
  * if the updater started it and nothing else is using it. Waits with the
  * Community Dojos limits (30 s to start, 120 s to be ready).
+ *
+ * The session holds a [TorUsers] registration from [acquire] to [release],
+ * so another updater session (a check and a download that overlap) sees
+ * it as a Tor user and doesn't stop Tor under it. Its own registration is
+ * dropped before it decides whether to stop Tor.
  */
 class UpdaterTorSession(
     private val tor: UpdaterTor,
@@ -32,8 +38,14 @@ class UpdaterTorSession(
     var startedByUpdater = false
         private set
 
+    private var hold: TorUsers.Hold? = null
+
+    /** True from [acquire] until [release]. */
+    val holdsTor: Boolean get() = hold != null
+
     suspend fun acquire(): Outcome {
         if (hiddenStartupDeferred()) return Outcome.HIDDEN
+        if (hold == null) hold = TorUsers.acquire(HOLD_NAME)
         if (tor.isReady()) return Outcome.READY
         val begin = clock()
         if (tor.state() == EnumTorState.OFF) {
@@ -55,8 +67,10 @@ class UpdaterTorSession(
         }
     }
 
-    /** Always call when the check ends, fails, times out or is cancelled. */
+    /** Always call when the check ends, fails, times out or is cancelled. Safe to call more than once. */
     fun release() {
+        TorUsers.release(hold)
+        hold = null
         if (!startedByUpdater) return
         startedByUpdater = false
         if (tor.routingEnabled() || tor.otherUsers()) return
@@ -66,5 +80,6 @@ class UpdaterTorSession(
 
     companion object {
         const val POLL_MS = 250L
+        const val HOLD_NAME = "updater"
     }
 }
