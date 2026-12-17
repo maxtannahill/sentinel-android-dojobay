@@ -289,7 +289,7 @@ class PinMigrationBackupTest {
             if (step != RewriteStep.DROP_BACKUP) {
                 assertEquals("$step", oldBak, bak(collections).readText())
             }
-            assertFalse("$step: verifier kept until files are current", store.pinHash.isNullOrBlank())
+            assertTrue("$step: verifier cleared once the wrap is stored", store.pinHash.isNullOrBlank())
 
             clearAccess()
             assertEquals("$step", UnlockResult.Success, PinVault(store, access, NoAtRestSealer).unlock(PIN, records))
@@ -352,11 +352,10 @@ class PinMigrationBackupTest {
             if (step == RewriteStep.DROP_BACKUP) {
                 // Replacement verified; only the leftover removal failed.
                 assertTrue(PayloadCipher.isModern(collections.file.readText()))
-                assertTrue(store.pinHash.isNullOrBlank())
             } else {
                 assertEquals("$step: .bak untouched", COLLECTIONS_V1, bak(collections).readText())
-                assertFalse("$step: verifier kept", store.pinHash.isNullOrBlank())
             }
+            assertTrue("$step: verifier cleared once the wrap is stored", store.pinHash.isNullOrBlank())
 
             clearAccess()
             assertEquals("$step", UnlockResult.Success, PinVault(store, access, NoAtRestSealer).unlock(PIN, records))

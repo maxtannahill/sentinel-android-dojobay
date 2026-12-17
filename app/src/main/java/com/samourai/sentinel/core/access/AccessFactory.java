@@ -5,8 +5,7 @@ import android.os.SystemClock;
 
 import androidx.annotation.Nullable;
 
-import com.samourai.sentinel.util.Hash;
-
+import org.bouncycastle.util.encoders.Hex;
 import org.jetbrains.annotations.NotNull;
 
 import java.nio.charset.StandardCharsets;
@@ -53,12 +52,41 @@ public class AccessFactory {
     /**
      * Previous PIN verifier. New installs do not store one. Still used to
      * recognise a correct PIN while an older install is migrated.
+     * #788: the digest is compared in constant time. A missing or
+     * malformed verifier does not match.
      */
-    public boolean validateHash(@NotNull String pin, String pinHash) throws Exception {
+    public boolean validateHash(@NotNull String pin, @Nullable String pinHash) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        byte[] b = digest.digest(pin.getBytes(StandardCharsets.UTF_8));
-        Hash hash = new Hash(b);
-        return hash.toString().equals(pinHash);
+        byte[] actual = digest.digest(pin.getBytes(StandardCharsets.UTF_8));
+        byte[] expected = new byte[actual.length];
+        boolean wellFormed = fillExpectedHash(pinHash, expected);
+        // Always compare the full digest. Skipping this when the stored
+        // value is malformed would make that case take a different time.
+        boolean equal = MessageDigest.isEqual(actual, expected);
+        Arrays.fill(actual, (byte) 0);
+        Arrays.fill(expected, (byte) 0);
+        return wellFormed && equal;
+    }
+
+    /** Copies a 32-byte hex digest into {@code expected}. Anything else leaves it zeroed. */
+    private static boolean fillExpectedHash(String pinHash, byte[] expected) {
+        if (pinHash == null || pinHash.length() != expected.length * 2) {
+            return false;
+        }
+        try {
+            byte[] parsed = Hex.decode(pinHash);
+            try {
+                if (parsed.length != expected.length) {
+                    return false;
+                }
+                System.arraycopy(parsed, 0, expected, 0, expected.length);
+                return true;
+            } finally {
+                Arrays.fill(parsed, (byte) 0);
+            }
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     /**

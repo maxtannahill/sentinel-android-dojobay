@@ -112,6 +112,7 @@ class PinRefusalHardeningTest {
         val result = PinVault(store, access, GcmSealer(), MemorySealMarker()).unlock(PIN, records)
         assertEquals(UnlockResult.Success, result)
         assertFalse(store.pinKeyMaterial.isNullOrBlank())
+        assertTrue("verifier drops once the wrap is stored, even if a file stays behind", store.pinHash.isNullOrBlank())
         assertTrue(access.dataKey != null)
     }
 

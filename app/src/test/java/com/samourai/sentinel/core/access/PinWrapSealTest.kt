@@ -147,6 +147,7 @@ class PinWrapSealTest {
 
         assertEquals(UnlockResult.Success, PinVault(store, access, absent, MemorySealMarker()).unlock(PIN))
         assertTrue(store.isWrapUnsealed())
+        assertTrue(store.pinHash.isNullOrBlank())
         assertTrue(access.dataKey != null)
     }
 
