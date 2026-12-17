@@ -47,6 +47,7 @@ import com.samourai.sentinel.tor.EnumTorState
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.tor.TorRouting
 import com.samourai.sentinel.tor.TorState
+import com.samourai.sentinel.tor.TorUsers
 import com.samourai.sentinel.ui.utils.AndroidUtil
 import com.samourai.sentinel.ui.utils.PermissionResult
 import com.samourai.sentinel.ui.utils.PrefsUtil
@@ -559,8 +560,16 @@ class DojoConfigureBottomSheet : GenericBottomSheet() {
         return view
     }
 
+    /**
+     * Pairing reaches the Dojo over Tor even with Tor Routing off, so while
+     * the sheet is open the updater must not stop a Tor it started.
+     */
+    private var torUse: TorUsers.Hold? = null
+
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
+        TorUsers.release(torUse)
+        torUse = TorUsers.acquire("dojo-pairing")
         setUpViewPager()
         // #181: no sheet-side page wiring anymore. Every page event
         // travels fragment -> sheet at event time: each page resolves
@@ -602,6 +611,8 @@ class DojoConfigureBottomSheet : GenericBottomSheet() {
     }
 
     override fun onDestroyView() {
+        TorUsers.release(torUse)
+        torUse = null
         dismissPairingConfirmDialog()
         // The scan page shares this dialog window. Closing the sheet
         // puts that window back on Disable Screenshots and does not

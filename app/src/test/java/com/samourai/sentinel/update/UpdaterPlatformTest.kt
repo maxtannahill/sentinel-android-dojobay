@@ -157,6 +157,9 @@ class UpdaterPlatformTest {
         val sheet = File(root, "app/src/main/java/com/samourai/sentinel/ui/dojo/CommunityDojoListBottomSheet.kt").readText()
         assertTrue(sheet.contains("TorUsers.acquire(\"community-dojos\")"))
         assertTrue(sheet.substringAfter("override fun onDestroyView()").substringBefore("}").contains("TorUsers.release(torUse)"))
+        val pairing = File(root, "app/src/main/java/com/samourai/sentinel/ui/dojo/DojoConfigureBottomSheet.kt").readText()
+        assertTrue(pairing.substringAfter("override fun onViewCreated(").substringBefore("setUpViewPager()").contains("torUse = TorUsers.acquire(\"dojo-pairing\")"))
+        assertTrue(pairing.substringAfter("override fun onDestroyView()").substringBefore("}").contains("TorUsers.release(torUse)"))
     }
 
     @Test fun updaterTorReadsTheRegistryAndRouting() {
