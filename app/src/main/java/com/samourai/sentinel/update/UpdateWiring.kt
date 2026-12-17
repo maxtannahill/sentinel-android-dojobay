@@ -190,7 +190,10 @@ object UpdaterWiring {
             ApkChecks.checkArchive(PackageSigning.archiveInfo(application.packageManager, apk), message, cert, application.packageName)
         } catch (e: ReleaseException) {
             apk.delete()
-            return if (e.code == ReleaseError.CERT) CheckOutcome.DIFFERENT_CERT else CheckOutcome.DOWNLOAD_MISMATCH
+            return when (e.code) {
+                ReleaseError.CERT, ReleaseError.ROTATION_UNSUPPORTED -> CheckOutcome.DIFFERENT_CERT
+                else -> CheckOutcome.DOWNLOAD_MISMATCH
+            }
         }
         UpdateInstaller.install(application, apk, notice.releaseVersion.versionCode, store)
         return CheckOutcome.UPDATE_AVAILABLE

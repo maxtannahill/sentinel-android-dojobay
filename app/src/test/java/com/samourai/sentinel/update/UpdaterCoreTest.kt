@@ -121,8 +121,14 @@ class UpdaterCoreTest {
 
     // ---- APK checks ----
     private val cert = message.certSha256
-    private fun info(signers: List<String> = listOf(cert), lineage: List<String> = emptyList(), pkg: String = "com.samourai.sentinel", vc: Long = 60100000L) =
-        ArchiveInfo(pkg, vc, signers, lineage)
+    private fun info(
+        signers: List<String> = listOf(cert),
+        lineage: List<String> = emptyList(),
+        pkg: String = "com.samourai.sentinel",
+        vc: Long = 60100000L,
+        multiple: Boolean = signers.size > 1,
+        block: ApkSigningBlock.Signers? = SigningBlockFixtures.signersOf(signers.firstOrNull() ?: cert),
+    ) = ArchiveInfo(pkg, vc, signers, lineage, multiple, block)
 
     @Test fun apkBytesAndHash() {
         val apk = File(vectors, "releases/valid-2of3").listFiles()!!.firstOrNull { it.name.endsWith(".apk") }
@@ -136,12 +142,29 @@ class UpdaterCoreTest {
 
     @Test fun archiveSignerAndLineage() {
         val old = "1".repeat(64)
-        ApkChecks.checkArchive(info(), message, cert, "com.samourai.sentinel")
-        // Rotated: installed old key appears in the archive's lineage.
-        ApkChecks.checkArchive(info(lineage = listOf(old, cert)), message, old, "com.samourai.sentinel")
-        assertEquals("cert", code { ApkChecks.checkArchive(info(), message, old, "com.samourai.sentinel") })
-        assertEquals("cert", code { ApkChecks.checkArchive(info(signers = listOf(old)), message, old, "com.samourai.sentinel") })
-        assertEquals("cert", code { ApkChecks.checkArchive(info(signers = listOf(cert, old)), message, cert, "com.samourai.sentinel") })
+        val pkg = "com.samourai.sentinel"
+        ApkChecks.checkArchive(info(), message, cert, pkg)
+        ApkChecks.checkArchive(info(lineage = listOf(cert)), message, cert, pkg)
+        // Rotated APKs are refused even when the installed key is in the lineage.
+        assertEquals("rotation-unsupported", code { ApkChecks.checkArchive(info(lineage = listOf(old, cert)), message, old, pkg) })
+        assertEquals("rotation-unsupported", code { ApkChecks.checkArchive(info(lineage = listOf(old, cert)), message, cert, pkg) })
+        assertEquals("rotation-unsupported", code { ApkChecks.checkArchive(info(signers = listOf(cert, old)), message, cert, pkg) })
+        assertEquals("rotation-unsupported", code { ApkChecks.checkArchive(info(multiple = true), message, cert, pkg) })
+        val rotatedBlock = ApkSigningBlock.Signers(mapOf(
+            "v2" to listOf(ApkSigningBlock.Signer(old, emptyList())),
+            "v3" to listOf(ApkSigningBlock.Signer(old, emptyList())),
+            "v3.1" to listOf(ApkSigningBlock.Signer(cert, emptyList())),
+        ))
+        // API 24 to 27 see only the old key through GET_SIGNATURES; the block still shows the rotation.
+        assertEquals("rotation-unsupported", code { ApkChecks.checkArchive(info(signers = listOf(old), block = rotatedBlock), message, old, pkg) })
+        assertEquals("rotation-unsupported", code { ApkChecks.checkArchive(info(block = rotatedBlock), message, cert, pkg) })
+        val attrBlock = ApkSigningBlock.Signers(mapOf("v3" to listOf(ApkSigningBlock.Signer(cert, listOf("a proof-of-rotation lineage")))))
+        assertEquals("rotation-unsupported", code { ApkChecks.checkArchive(info(block = attrBlock), message, cert, pkg) })
+        // Not rotated, but the block names another cert than Android reports.
+        assertEquals("cert", code { ApkChecks.checkArchive(info(block = SigningBlockFixtures.signersOf(old)), message, cert, pkg) })
+        assertEquals("apk-format", code { ApkChecks.checkArchive(info(block = null), message, cert, pkg) })
+        assertEquals("cert", code { ApkChecks.checkArchive(info(), message, old, pkg) })
+        assertEquals("cert", code { ApkChecks.checkArchive(info(signers = listOf(old)), message, old, pkg) })
         assertEquals("apk-package", code { ApkChecks.checkArchive(info(pkg = "com.samourai.sentinel.staging"), message, cert, "com.samourai.sentinel") })
         assertEquals("apk-version-code", code { ApkChecks.checkArchive(info(vc = 60100001L), message, cert, "com.samourai.sentinel") })
         assertEquals("apk-format", code { ApkChecks.checkArchive(null, message, cert, "com.samourai.sentinel") })

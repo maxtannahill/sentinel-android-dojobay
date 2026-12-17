@@ -33,6 +33,7 @@ object PackageSigning {
             packageName, versionCode,
             current.map { certSha256(it) },
             if (multipleSigners) emptyList() else history.map { certSha256(it) },
+            multipleSigners || current.size > 1,
         )
 
     private fun fromPackageInfo(info: PackageInfo): ArchiveInfo {
@@ -56,7 +57,13 @@ object PackageSigning {
         return toArchiveInfo(info.packageName, code, sigs.size > 1, sigs.map { it.toByteArray() }, emptyList())
     }
 
-    /** Reads the downloaded APK. Null if Android can't parse it. */
+    /**
+     * Reads the downloaded APK: package, versionCode and signers through
+     * PackageManager (SigningInfo on API 28+, GET_SIGNATURES on 24 to 27),
+     * plus the APK Signing Block's v2, v3 and v3.1 signers on every API
+     * level, so rotation is caught on 24 to 27 too. Null if Android can't
+     * parse it; a malformed signing block is apk-format.
+     */
     fun archiveInfo(pm: PackageManager, apk: File): ArchiveInfo? {
         val flags = signingFlag(Build.VERSION.SDK_INT)
         val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -65,7 +72,7 @@ object PackageSigning {
             @Suppress("DEPRECATION")
             pm.getPackageArchiveInfo(apk.absolutePath, flags)
         } ?: return null
-        return fromPackageInfo(info)
+        return fromPackageInfo(info).copy(signingBlock = ApkSigningBlock.read(apk))
     }
 
     /** The installed app: its current cert, plus its lineage on API 28+. */

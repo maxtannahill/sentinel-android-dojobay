@@ -41,6 +41,7 @@ enum class ReleaseError(val code: String) {
     APK_PACKAGE("apk-package"),
     APK_VERSION_CODE("apk-version-code"),
     CERT("cert"),
+    ROTATION_UNSUPPORTED("rotation-unsupported"),
     EXTRA_APK("extra-apk"),
     MISSING_FILE("missing-file"),
     /** App only: the notice's tag or file name doesn't fit the download URL rule. */

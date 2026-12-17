@@ -143,7 +143,7 @@ object CheckSchedule {
     fun delayAfterTorReadyMs(random: Random = Random.Default) = random.nextLong(MIN_DELAY_MS, MAX_DELAY_MS + 1)
 }
 
-/** What the downloaded archive says about itself (read by ArchiveInspector). */
+/** What the downloaded archive says about itself (read by PackageSigning.archiveInfo). */
 data class ArchiveInfo(
     val packageName: String,
     val versionCode: Long,
@@ -151,6 +151,10 @@ data class ArchiveInfo(
     val signers: List<String>,
     /** Proof-of-rotation history, oldest first, including the current cert. Empty below API 28. */
     val lineage: List<String>,
+    /** Android reported more than one signer (API 28+), or more than one signature (below). */
+    val multipleSigners: Boolean = signers.size > 1,
+    /** The APK Signing Block's signers, read the same way on every API level. Null for the installed app. */
+    val signingBlock: ApkSigningBlock.Signers? = null,
 )
 
 /** Post-download checks (spec 8.7 and ADR 0002, 13 Dec decision 2). */
@@ -161,17 +165,34 @@ object ApkChecks {
     }
 
     /**
-     * The archive's single current signer must be the cert MESSAGE.txt names,
-     * and the installed app's cert must be that signer or in its lineage.
-     * Android stays the final gatekeeper.
+     * Key rotation is unsupported (ADR 0002), so a rotated APK is refused
+     * whatever else matches, before the cert is compared: the signing block
+     * names more than one signer cert across v2, v3 and v3.1 or carries a
+     * rotation attribute, Android reports a signing history longer than one
+     * cert (API 28+), or it reports more than one signer.
+     */
+    fun checkNotRotated(info: ArchiveInfo) {
+        val block = info.signingBlock ?: ReleaseError.APK_FORMAT.fail("the APK's signing block wasn't read")
+        block.rotation?.let { ReleaseError.ROTATION_UNSUPPORTED.fail("rotation unsupported: $it") }
+        if (info.lineage.size > 1) ReleaseError.ROTATION_UNSUPPORTED.fail("rotation unsupported: the APK has a signing certificate history")
+        if (info.multipleSigners || info.signers.size > 1) ReleaseError.ROTATION_UNSUPPORTED.fail("rotation unsupported: the APK has more than one signer")
+    }
+
+    /**
+     * The archive must not be rotated, its single signer must be the cert
+     * MESSAGE.txt names, the signing block must name that same cert, and the
+     * installed app's cert must be that signer. Android stays the final
+     * gatekeeper.
      */
     fun checkArchive(info: ArchiveInfo?, message: ReleaseMessage, installedCert: String, packageName: String) {
         if (info == null) ReleaseError.APK_FORMAT.fail("not a readable APK")
         if (info.packageName != packageName) ReleaseError.APK_PACKAGE.fail("unexpected package")
         if (info.versionCode != ReleaseVersion.parse(message.version).versionCode) ReleaseError.APK_VERSION_CODE.fail("unexpected versionCode")
+        checkNotRotated(info)
         if (info.signers.size != 1) ReleaseError.CERT.fail("the APK must have exactly one signer")
         val current = info.signers[0]
         if (current != message.certSha256) ReleaseError.CERT.fail("APK signer isn't the cert MESSAGE.txt names")
-        if (installedCert != current && installedCert !in info.lineage) ReleaseError.CERT.fail("APK isn't signed by the installed app's key or its lineage")
+        if (info.signingBlock!!.certDigests != setOf(current)) ReleaseError.CERT.fail("the APK's signing block names a different cert")
+        if (installedCert != current) ReleaseError.CERT.fail("APK isn't signed by the installed app's key")
     }
 }

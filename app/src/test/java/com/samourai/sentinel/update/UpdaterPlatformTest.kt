@@ -57,9 +57,12 @@ class UpdaterPlatformTest {
         val single = PackageSigning.toArchiveInfo("p", 1, false, listOf("b".toByteArray()), listOf("a".toByteArray(), "b".toByteArray()))
         assertEquals(listOf(PackageSigning.certSha256("b".toByteArray())), single.signers)
         assertEquals(2, single.lineage.size)
+        assertFalse(single.multipleSigners)
         val multi = PackageSigning.toArchiveInfo("p", 1, true, listOf("a".toByteArray(), "b".toByteArray()), listOf("a".toByteArray()))
         assertEquals(2, multi.signers.size)
         assertTrue(multi.lineage.isEmpty())
+        assertTrue(multi.multipleSigners)
+        assertTrue(PackageSigning.toArchiveInfo("p", 1, false, listOf("a".toByteArray(), "b".toByteArray()), emptyList()).multipleSigners)
     }
 
     @Test fun archiveReaderReturnsNullForNonApk() {

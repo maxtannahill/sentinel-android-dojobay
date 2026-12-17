@@ -196,7 +196,8 @@ object UpdateChecker {
         // A mirror serving an older notice or release than one already accepted.
         ReleaseError.ISSUED_OLDER, ReleaseError.VERSION_LOWER -> CheckOutcome.COULD_NOT_CONFIRM
         ReleaseError.VERSION_NOT_NEWER -> CheckOutcome.UP_TO_DATE
-        ReleaseError.CERT -> CheckOutcome.DIFFERENT_CERT
+        // A rotated release is signed by another key than the one installed.
+        ReleaseError.CERT, ReleaseError.ROTATION_UNSUPPORTED -> CheckOutcome.DIFFERENT_CERT
         ReleaseError.THRESHOLD -> if (hasUnlistedSigner(files, signers)) CheckOutcome.UNLISTED_SIGNER else CheckOutcome.SIGNATURE_FAILED
         else -> CheckOutcome.SIGNATURE_FAILED
     }
