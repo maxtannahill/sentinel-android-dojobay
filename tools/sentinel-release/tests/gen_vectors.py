@@ -145,8 +145,10 @@ def release_cases():
     arabic_indic = "".join(chr(0x0660 + int(c)) if c.isdigit() else c for c in notice.format_time(ISSUED))
     add("issued-arabic-indic-digits", "Issued is written with Arabic-Indic digits; only ASCII digits are accepted",
         sign_all(base_files(notice_fields={"Issued": arabic_indic})), "document-format")
-    add("changelog-nel-line-end", "A changelog line ends with U+0085 (NEL), which isn't whitespace to the app's trimming and isn't a refused control",
-        sign_all(base_files(changelog=["- In-app updates over Tor\u0085", CHANGELOG[1]])), "valid")
+    add("changelog-nel-line-end", "A changelog line ends with U+0085 (NEL), a C1 control, which the changelog refuses",
+        sign_all(base_files(changelog=["- In-app updates over Tor\u0085", CHANGELOG[1]])), "document-format")
+    add("changelog-bidi-override", "A changelog line contains U+202E (right-to-left override), a bidi control, which the changelog refuses",
+        sign_all(base_files(changelog=["- In-app updates \u202erot revo\u202c", CHANGELOG[1]])), "document-format")
     return cases
 
 

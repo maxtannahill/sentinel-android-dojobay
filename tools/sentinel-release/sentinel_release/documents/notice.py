@@ -146,6 +146,9 @@ def parse_changelog(lines):
     for line in lines:
         if not line.startswith("- ") or apptext.is_blank(line[2:]) or line != apptext.trim_end(line):
             raise ReleaseError(errors.DOCUMENT_FORMAT, "changelog lines must be '- text' with no blank lines")
+        bad = apptext.refused_changelog_char(line)
+        if bad is not None:
+            raise ReleaseError(errors.DOCUMENT_FORMAT, "the changelog contains a C1 or bidi control (U+%04X)" % ord(bad))
     return lines
 
 

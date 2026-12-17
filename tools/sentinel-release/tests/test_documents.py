@@ -155,9 +155,9 @@ class NoticeTest(unittest.TestCase):
                     common.parse_fields(["Key: value" + pad], ["Key"], "x")
                 with self.assertRaises(ReleaseError):
                     common.parse_fields(["Key: " + pad + "value"], ["Key"], "x")
-        # C1 controls, NEL and bidi controls are ordinary characters to the app, as here.
-        accepted = ["- Fixes\u0085", "- \u0085", "- \u0080 and \u009f", "- RTL \u202e override \u202c", "- \u2066isolate\u2069",
-                    "- zero width \u200b"]
+        # Characters next to the refused ranges stay ordinary text.
+        accepted = ["- zero width \u200b and joiner \u200d", "- a\u00a0b and a\u202fb", "- \u2065 and \u206a",
+                    "- \u061b and \u061d", "- \u05e9\u05dc\u05d5\u05dd"]
         make_notice(changelog=accepted)
         # Kotlin's isBlank() and trimEnd(), not Python's.
         for bad in ("- \u00a0", "- text\u00a0", "- text\u2028", "- \u3000"):
@@ -168,6 +168,23 @@ class NoticeTest(unittest.TestCase):
         good = make_notice().render()
         for c in ("\x00", "\x1b", "\x1f", "\x7f", "\t"):
             with self.subTest(control=repr(c)):
+                with self.assertRaises(ReleaseError) as cm:
+                    notice.parse(good.replace("- First line", "- First" + c + "line").encode())
+                self.assertEqual(cm.exception.code, "document-format")
+
+    def test_changelog_refuses_c1_and_bidi_controls(self):
+        refused = (list(range(0x80, 0xA0)) + list(range(0x202A, 0x202F)) + list(range(0x2066, 0x206A))
+                   + [0x200E, 0x200F, 0x061C])
+        self.assertEqual(len(refused), 32 + 5 + 4 + 3)
+        good = make_notice().render()
+        for cp in refused:
+            c = chr(cp)
+            for line in ("- Fixes" + c, "- " + c + "text", "- a " + c + " b"):
+                with self.subTest(cp="U+%04X" % cp, at=line.index(c)):
+                    with self.assertRaises(ReleaseError) as cm:
+                        make_notice(changelog=[line])
+                    self.assertEqual(cm.exception.code, "document-format")
+            with self.subTest(cp="U+%04X" % cp, parse=True):
                 with self.assertRaises(ReleaseError) as cm:
                     notice.parse(good.replace("- First line", "- First" + c + "line").encode())
                 self.assertEqual(cm.exception.code, "document-format")
