@@ -11,6 +11,7 @@ import org.jetbrains.annotations.NotNull;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.LongSupplier;
 
 //import android.util.Log;
@@ -30,6 +31,12 @@ public class AccessFactory {
     private static String _pin = "";
     private static boolean isPinProtected = false;
     private static byte[] dataKey = null;
+    /** #787: bumped on each installed key and each idle clear, under [secretLock]. */
+    private static int secretGeneration = 0;
+    private static final Object secretLock = new Object();
+    /** #787: non-zero while a legacy payload migration is inside this process. */
+    private static final AtomicInteger legacyMigrationDepth = new AtomicInteger(0);
+    private static final PayloadSession payloadSession = new PayloadSession();
 
     private static AccessFactory instance = null;
 
@@ -95,18 +102,66 @@ public class AccessFactory {
      */
     @Nullable
     public byte[] getDataKey() {
-        return dataKey;
+        synchronized (secretLock) {
+            return dataKey;
+        }
     }
 
     public void setDataKey(@Nullable byte[] key) {
-        if (dataKey != null && dataKey != key) {
-            Arrays.fill(dataKey, (byte) 0);
+        synchronized (secretLock) {
+            if (dataKey != null && dataKey != key) {
+                Arrays.fill(dataKey, (byte) 0);
+            }
+            dataKey = key;
+            if (key != null) {
+                secretGeneration++;
+            }
         }
-        dataKey = key;
+        // Wake a clear that is waiting on a write. The clear is bound to
+        // the generation it captured, so it cannot wipe this key.
+        if (key != null) {
+            payloadSession.noteKeyInstalled();
+        }
     }
 
     public void clearDataKey() {
         setDataKey(null);
+    }
+
+    /** Generation of the key currently installed. A clear captures this. */
+    public int secretGeneration() {
+        synchronized (secretLock) {
+            return secretGeneration;
+        }
+    }
+
+    /**
+     * #787: wipe the key and the PIN string only when [expected] is still
+     * the installed generation. A clear scheduled before a fresh unlock
+     * sees a newer generation and leaves the new key in place.
+     *
+     * @return true when this call wiped the secrets for [expected]
+     */
+    public boolean clearSecretsIfGeneration(int expected) {
+        synchronized (secretLock) {
+            if (secretGeneration != expected) {
+                return false;
+            }
+            if (dataKey != null) {
+                Arrays.fill(dataKey, (byte) 0);
+                dataKey = null;
+            }
+            if (legacyMigrationDepth.get() == 0) {
+                _pin = null;
+            }
+            secretGeneration++;
+            return true;
+        }
+    }
+
+    /** #787: idle-lock gate for payload reads, writes, and background jobs. */
+    public PayloadSession getPayloadSession() {
+        return payloadSession;
     }
 
     public String getPin() {
@@ -123,6 +178,48 @@ public class AccessFactory {
             isPinProtected = true;
         }
         updatePin();
+    }
+
+    /**
+     * #787: drop the PIN string. Does not clear [isPinProtected] and does
+     * not move the idle clock. No-op while a legacy migration is running
+     * on this process, because that migration still decrypts previous-format
+     * payloads with the PIN.
+     */
+    public void dropPinForLock() {
+        synchronized (secretLock) {
+            if (legacyMigrationDepth.get() > 0) {
+                return;
+            }
+            _pin = null;
+        }
+    }
+
+    /** #787: a legacy migration is reading previous-format payloads. */
+    public void beginLegacyMigration() {
+        synchronized (secretLock) {
+            legacyMigrationDepth.incrementAndGet();
+        }
+    }
+
+    /**
+     * #787: the migration finished. When [stillNeeded] is false, no
+     * previous-format payload remains and the PIN string is dropped.
+     * The data key is what later reads use.
+     */
+    public void endLegacyMigration(boolean stillNeeded) {
+        synchronized (secretLock) {
+            int left = legacyMigrationDepth.updateAndGet(v -> v > 0 ? v - 1 : 0);
+            if (!stillNeeded && left == 0) {
+                _pin = null;
+            }
+        }
+    }
+
+    public boolean isLegacyMigrationActive() {
+        synchronized (secretLock) {
+            return legacyMigrationDepth.get() > 0;
+        }
     }
 
     /**
@@ -160,6 +257,16 @@ public class AccessFactory {
 
     public void updatePin() {
         lastPin = clock.getAsLong();
+        IdleSecretWatch.INSTANCE.arm();
+    }
+
+    /** Milliseconds until [isTimedOut] becomes true. Zero when already due. */
+    public long millisUntilTimeout() {
+        if (lastPin == NEVER) {
+            return 0L;
+        }
+        long remain = TIMEOUT_DELAY - (clock.getAsLong() - lastPin);
+        return remain <= 0L ? 0L : remain;
     }
 
     /**
@@ -187,5 +294,26 @@ public class AccessFactory {
     /** Test seam for the idle clock. Pass null to restore the system clock. */
     public static void setClockForTest(@Nullable LongSupplier testClock) {
         clock = testClock != null ? testClock : SystemClock::elapsedRealtime;
+    }
+
+    /**
+     * #787: the secrets a new process starts with. The payload key and
+     * the PIN string are static and are not written to disk, so a process
+     * death while locked drops both. Tests call this instead of a new VM.
+     */
+    public static void resetProcessStateForTest() {
+        if (dataKey != null) {
+            Arrays.fill(dataKey, (byte) 0);
+            dataKey = null;
+        }
+        _pin = "";
+        isLoggedIn = false;
+        isPinProtected = false;
+        sessionAdmitted = false;
+        legacyMigrationDepth.set(0);
+        secretGeneration = 0;
+        lastPin = NEVER;
+        payloadSession.resetState();
+        IdleSecretWatch.INSTANCE.clearForTest();
     }
 }

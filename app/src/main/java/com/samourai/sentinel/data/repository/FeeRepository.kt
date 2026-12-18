@@ -3,6 +3,9 @@ package com.samourai.sentinel.data.repository
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import com.samourai.sentinel.api.ApiService
+import com.samourai.sentinel.core.access.AccessFactory
+import com.samourai.sentinel.core.access.PayloadLockedException
+import com.samourai.sentinel.core.access.PayloadSession
 import com.samourai.sentinel.data.db.SentinelCollectionStore
 import com.samourai.sentinel.helpers.SafeJson
 import com.samourai.sentinel.helpers.toJSON
@@ -65,15 +68,38 @@ class FeeRepository : FeeUtil() {
     fun freshness(nowMs: Long = System.currentTimeMillis()): FeeFreshness =
         FeeFreshness.of(estimatesLoaded, fetchedAtMs, nowMs)
 
+    /** #787: the fee payload was not read or written because the session was locked. */
+    @Volatile
+    private var reloadAfterUnlock = false
+
+    private val payloadJob = object : PayloadSession.Job {
+        override val name = "fee-payload"
+        override fun pauseForIdleLock() {}
+        override fun resumeAfterUnlock() {
+            if (!reloadAfterUnlock) return
+            reloadAfterUnlock = false
+            init()
+        }
+    }
+
     init {
+        AccessFactory.getInstance(null).payloadSession.register(payloadJob)
         init()
     }
 
     fun init() {
+        if (AccessFactory.getInstance(null).payloadSession.isPaused) {
+            reloadAfterUnlock = true
+            return
+        }
         dataBaseScope.launch(Dispatchers.IO) {
-            val json = sentinelCollectionStore.getFee().read<JSONObject>()
-            if (json != null) {
-                parse(json)
+            try {
+                val json = sentinelCollectionStore.getFee().read<JSONObject>()
+                if (json != null) {
+                    parse(json)
+                }
+            } catch (e: PayloadLockedException) {
+                reloadAfterUnlock = true
             }
         }
     }
@@ -112,6 +138,10 @@ class FeeRepository : FeeUtil() {
      * leaves the note as it was. At most one refresh runs at a time.
      */
     fun refreshIfStale(scope: CoroutineScope = apiScope) {
+        if (AccessFactory.getInstance(null).payloadSession.isPaused) {
+            reloadAfterUnlock = true
+            return
+        }
         if (freshness() !is FeeFreshness.Fresh && dojoUtility.isDojoEnabled()) {
             // One refresh at a time: repeated Send or Sweep opens while a
             // fetch is still out do not start another Tor fee fetch.
@@ -268,8 +298,14 @@ class FeeRepository : FeeUtil() {
             if (json.has(key)) tiers.put(key, json.get(key))
         }
         dataBaseScope.launch(Dispatchers.IO) {
+            if (AccessFactory.getInstance(null).payloadSession.isPaused) {
+                reloadAfterUnlock = true
+                return@launch
+            }
             try {
                 sentinelCollectionStore.getFee().write(tiers)
+            } catch (e: PayloadLockedException) {
+                reloadAfterUnlock = true
             } catch (e: Exception) {
                 // The fee payload is a cache; failing to persist it must
                 // never take the app down with it.

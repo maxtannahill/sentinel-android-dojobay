@@ -589,6 +589,9 @@ class TransactionsRepository {
                     // caught one would be counted as a pub failure and
                     // the round would keep going.
                     throw e
+                } catch (e: com.samourai.sentinel.core.access.PayloadLockedException) {
+                    // #787: the idle lock, not a failed pub. The round waits.
+                    throw e
                 } catch (e: Exception) {
                     val kind = syncFailureKind(e)
                     pubFailures.add(e)
@@ -1231,6 +1234,8 @@ class TransactionsRepository {
             // #103: degrade, no rethrow. The throw left the loop
             // before saveUtxos, so nothing is reconciled.
             Timber.e(e)
+        } catch (e: com.samourai.sentinel.core.access.PayloadLockedException) {
+            throw e
         } catch (e: Exception) {
             // #287: rethrow so syncCollections counts the collection
             // failed. Swallowing here was the Success banner over a

@@ -63,7 +63,8 @@ class LockScreenDialog() : DialogFragment() {
     }
 
     private val prefsUtil: PrefsUtil by inject(PrefsUtil::class.java)
-    private var userInput = StringBuilder()
+    /** #787: overwritten on backspace and clear, not only shortened. */
+    private val userInput = PinBuffer()
     private var strPassphrase = ""
     private var onConfirm: ((String) -> Unit)? = null
     private lateinit var touchInterceptor: View
@@ -101,14 +102,27 @@ class LockScreenDialog() : DialogFragment() {
         // erase, import PIN).
         requireActivity().window.acquireHideUntrustedOverlays(this)
         binding.pinEntryView.setConfirmClickListener {
-            val pin = userInput.toString()
+            val chars = userInput.copyChars()
+            userInput.clear()
             val key = requestKey
-            if (key.isNotEmpty()) {
+            if (purpose == PURPOSE_UNLOCK) {
+                // The unlock listener takes this array and wipes it.
+                // The result bundle does not carry the PIN.
+                PinHandoff.offer(chars)
+                chars.fill('\u0000')
+                if (key.isNotEmpty()) {
+                    parentFragmentManager.setFragmentResult(key, Bundle())
+                }
+            } else if (key.isNotEmpty()) {
+                val pin = String(chars)
+                chars.fill('\u0000')
                 parentFragmentManager.setFragmentResult(
                     key,
                     Bundle().apply { putString(RESULT_PIN, pin) }
                 )
             } else {
+                val pin = String(chars)
+                chars.fill('\u0000')
                 onConfirm?.invoke(pin)
             }
         }
@@ -120,7 +134,7 @@ class LockScreenDialog() : DialogFragment() {
             restorePromptAfterAdvisory()
             if (userInput.length <= AccessFactory.MAX_PIN_LENGTH - 1) {
                 hapticFeedBack()
-                userInput = userInput.append(key)
+                if (key.isNotEmpty()) userInput.append(key[0])
                 if (userInput.length >= AccessFactory.MIN_PIN_LENGTH) {
                     binding.pinEntryView.showCheckButton()
                 } else {
@@ -132,7 +146,7 @@ class LockScreenDialog() : DialogFragment() {
         binding.pinEntryView.setClearListener { clearType ->
             restorePromptAfterAdvisory()
             if (clearType === PinEntryView.KeyClearTypes.CLEAR) {
-                if (userInput.isNotEmpty()) userInput = java.lang.StringBuilder(userInput.substring(0, userInput.length - 1))
+                userInput.backspace()
                 if (userInput.length >= AccessFactory.MIN_PIN_LENGTH) {
                     binding.pinEntryView.showCheckButton()
                 } else {
@@ -140,7 +154,7 @@ class LockScreenDialog() : DialogFragment() {
                 }
             } else {
                 strPassphrase = ""
-                userInput = java.lang.StringBuilder()
+                userInput.clear()
                 binding.pinEntryMaskLayout.removeAllViews()
                 binding.pinEntryView.hideCheckButton()
             }
@@ -224,7 +238,7 @@ class LockScreenDialog() : DialogFragment() {
     fun showError() {
         binding.pinEntryMaskLayout.removeAllViews()
         binding.pinEntryView.removeUserInput()
-        userInput.delete(0, userInput.length)
+        userInput.clear()
         binding.pinEntryView.hideCheckButton()
         binding.pinEntryView.flashErrorCross()
         if (purpose == PURPOSE_UNLOCK || purpose == PURPOSE_REMOVE || purpose == PURPOSE_IMPORT) {
@@ -243,7 +257,7 @@ class LockScreenDialog() : DialogFragment() {
     fun resetPad(message: String) {
         binding.pinEntryMaskLayout.removeAllViews()
         binding.pinEntryView.removeUserInput()
-        userInput.delete(0, userInput.length)
+        userInput.clear()
         binding.pinEntryView.hideCheckButton()
         binding.lockScreenText.text = message
         binding.lockScreenText.setTextColor(ContextCompat.getColor(requireContext(), R.color.red))

@@ -2,6 +2,7 @@ package com.samourai.sentinel.data.db
 
 import com.google.gson.reflect.TypeToken
 import com.samourai.sentinel.core.access.AccessFactory
+import com.samourai.sentinel.core.access.PayloadLockedException
 import com.samourai.sentinel.helpers.fromJSON
 import com.samourai.sentinel.helpers.toJSON
 import com.samourai.sentinel.ui.utils.logThreadInfo
@@ -161,6 +162,8 @@ class PayloadRecord internal constructor(
             try {
                 val string = decrypt(file.readText())
                 return fromJSON<T>(string, itemType)
+            } catch (e: PayloadLockedException) {
+                throw e
             } catch (e: Exception) {
                 Timber.e(e)
                 null
@@ -194,6 +197,8 @@ class PayloadRecord internal constructor(
                 val decrypted = decrypt(raw)
                 val parsed = fromJSON<T>(decrypted, itemType)
                 if (parsed != null) return parsed
+            } catch (e: PayloadLockedException) {
+                throw e
             } catch (e: Exception) {
                 Timber.e(e, "Primary payload $name unreadable, attempting backup")
             }
@@ -217,6 +222,8 @@ class PayloadRecord internal constructor(
         return try {
             val text = readBackupForRecovery() ?: return null
             fromJSON<T>(text, itemType)
+        } catch (e: PayloadLockedException) {
+            throw e
         } catch (e: Exception) {
             Timber.e(e, "Backup for $name also unreadable")
             null
@@ -379,21 +386,30 @@ class PayloadRecord internal constructor(
      * writes through [writeForPinRemoval] instead.
      */
     fun writeToFile(value: String, keepBackup: Boolean = true) {
-        // Serialize all writers to the same file. Without this, two
-        // concurrent writers share the fixed-name tmp file: one rename
-        // consumes it and the other's fallback copy then crashes with
-        // NoSuchFileException (seen post-update on fee.payload).
-        lockFor(file).withLock {
-            val encrypted = encrypt(value)
-            if (rankOf(encrypted) == RANK_PLAIN && protectionFloor() > RANK_PLAIN) {
-                throw PayloadReadException(
-                    "Refusing to write $name unprotected over an encrypted payload"
-                )
+        // #787: hold the in-memory key for the whole write. The idle lock
+        // does not clear it until this returns, and a paused session
+        // refuses the write before any byte changes.
+        val session = AccessFactory.getInstance(null).payloadSession
+        if (!session.enter()) throw PayloadLockedException()
+        try {
+            // Serialize all writers to the same file. Without this, two
+            // concurrent writers share the fixed-name tmp file: one rename
+            // consumes it and the other's fallback copy then crashes with
+            // NoSuchFileException (seen post-update on fee.payload).
+            lockFor(file).withLock {
+                val encrypted = encrypt(value)
+                if (rankOf(encrypted) == RANK_PLAIN && protectionFloor() > RANK_PLAIN) {
+                    throw PayloadReadException(
+                        "Refusing to write $name unprotected over an encrypted payload"
+                    )
+                }
+                persistLocked(encrypted, keepBackup)
+                if (rankOf(encrypted) == RANK_CURRENT) {
+                    markProtectedQuietly(RANK_CURRENT)
+                }
             }
-            persistLocked(encrypted, keepBackup)
-            if (rankOf(encrypted) == RANK_CURRENT) {
-                markProtectedQuietly(RANK_CURRENT)
-            }
+        } finally {
+            session.exit()
         }
     }
 
@@ -498,6 +514,11 @@ class PayloadRecord internal constructor(
      * Ordinary writes keep using [writeToFile] and its `.bak` rotation.
      */
     fun rewriteProtected(expectedRaw: String, value: String) {
+        // #787: same hold as [writeToFile]. The verify reads use the key
+        // that encrypted the staged bytes.
+        val session = AccessFactory.getInstance(null).payloadSession
+        if (!session.enter()) throw PayloadLockedException()
+        try {
         lockFor(file).withLock {
             checkUnchanged(expectedRaw)
             val encrypted = encrypt(value)
@@ -525,6 +546,9 @@ class PayloadRecord internal constructor(
                 if (!io.rename(tempFile, file)) {
                     throw PayloadReadException("Unable to replace $name")
                 }
+            } catch (e: PayloadLockedException) {
+                tempFile.delete()
+                throw e
             } catch (e: Exception) {
                 tempFile.delete()
                 if (e is PayloadReadException) throw e
@@ -533,6 +557,8 @@ class PayloadRecord internal constructor(
             val written = try {
                 fault(RewriteStep.REPLACE_VERIFY)
                 decrypt(file.readText())
+            } catch (e: PayloadLockedException) {
+                throw e
             } catch (e: Exception) {
                 throw PayloadReadException("Rewritten $name could not be read back", e)
             }
@@ -542,7 +568,7 @@ class PayloadRecord internal constructor(
             if (!syncFolder()) {
                 // The rename may not be on the medium yet; keep .bak as the
                 // other copy. The next unlock syncs and removes it.
-                return
+                return@withLock
             }
             try {
                 fault(RewriteStep.DROP_BACKUP)
@@ -556,6 +582,9 @@ class PayloadRecord internal constructor(
             } catch (e: SecurityException) {
                 Timber.w(e, "Could not remove the previous backup of $name")
             }
+        }
+        } finally {
+            session.exit()
         }
     }
 
@@ -618,6 +647,8 @@ class PayloadRecord internal constructor(
                 file.isFile && file.length() > 0 && file.readText().let {
                     PayloadCipher.isModern(it) && decrypt(it).isNotEmpty()
                 }
+            } catch (e: PayloadLockedException) {
+                throw e
             } catch (e: Exception) {
                 false
             }
@@ -672,47 +703,69 @@ class PayloadRecord internal constructor(
     }
 
     private fun encrypt(value: String): String {
-        val access = AccessFactory.getInstance(null)
-        val key = access.dataKey
-        if (key != null && key.isNotEmpty()) {
-            return PayloadCipher.encrypt(value, key)
+        // Copy the key so a later wipe of the static array cannot tear
+        // a write that already passed [PayloadSession.enter].
+        val session = AccessFactory.getInstance(null).payloadSession
+        if (!session.enter()) throw PayloadLockedException()
+        try {
+            val access = AccessFactory.getInstance(null)
+            val key = access.dataKey?.copyOf()
+            try {
+                if (key != null && key.isNotEmpty()) {
+                    return PayloadCipher.encrypt(value, key)
+                }
+                // A PIN-configured process writes with the data key. The previous
+                // format is still readable, but new bytes are not written that way.
+                if (access.isPinProtected || !access.pin.isNullOrEmpty()) {
+                    throw PayloadReadException(
+                        "Refusing to write $name without the data key while a PIN is configured"
+                    )
+                }
+                return value
+            } finally {
+                key?.fill(0)
+            }
+        } finally {
+            session.exit()
         }
-        // A PIN-configured process writes with the data key. The previous
-        // format is still readable, but new bytes are not written that way.
-        if (access.isPinProtected || !access.pin.isNullOrEmpty()) {
-            throw PayloadReadException(
-                "Refusing to write $name without the data key while a PIN is configured"
-            )
-        }
-        return value
     }
 
     fun decrypt(value: String): String {
-        val access = AccessFactory.getInstance(null)
-        if (PayloadCipher.isModern(value)) {
-            val key = access.dataKey
-            if (key == null || key.isEmpty()) {
+        val session = AccessFactory.getInstance(null).payloadSession
+        if (!session.enter()) throw PayloadLockedException()
+        try {
+            val access = AccessFactory.getInstance(null)
+            if (PayloadCipher.isModern(value)) {
+                val key = access.dataKey?.copyOf()
+                try {
+                    if (key == null || key.isEmpty()) {
+                        throw PayloadReadException(
+                            "Payload $name is encrypted but the data key is not unlocked"
+                        )
+                    }
+                    return PayloadCipher.decrypt(value, key)
+                } finally {
+                    key?.fill(0)
+                }
+            }
+            if (isLegacyOpenSslPayload(value)) {
+                val pin = access.pin
+                if (pin.isNullOrEmpty()) {
+                    throw PayloadReadException(
+                        "Payload $name is encrypted but the PIN is not unlocked"
+                    )
+                }
+                return AESUtil.decryptSHA256(value, CharSequenceX(pin), AESUtil.DefaultPBKDF2HMACSHA256Iterations)
+            }
+            if (access.isPinProtected || access.dataKey != null) {
                 throw PayloadReadException(
-                    "Payload $name is encrypted but the data key is not unlocked"
+                    "Refusing to read an unprotected $name while a PIN is configured"
                 )
             }
-            return PayloadCipher.decrypt(value, key)
+            return value
+        } finally {
+            session.exit()
         }
-        if (isLegacyOpenSslPayload(value)) {
-            val pin = access.pin
-            if (pin.isNullOrEmpty()) {
-                throw PayloadReadException(
-                    "Payload $name is encrypted but the PIN is not unlocked"
-                )
-            }
-            return AESUtil.decryptSHA256(value, CharSequenceX(pin), AESUtil.DefaultPBKDF2HMACSHA256Iterations)
-        }
-        if (access.isPinProtected || access.dataKey != null) {
-            throw PayloadReadException(
-                "Refusing to read an unprotected $name while a PIN is configured"
-            )
-        }
-        return value
     }
 
 }

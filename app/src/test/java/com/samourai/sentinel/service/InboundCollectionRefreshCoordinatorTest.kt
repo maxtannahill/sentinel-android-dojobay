@@ -1,5 +1,7 @@
 package com.samourai.sentinel.service
 
+import com.samourai.sentinel.core.access.AccessFactory
+import com.samourai.sentinel.core.access.PayloadLockedException
 import com.samourai.sentinel.data.repository.CollectionTxSyncResult
 import com.samourai.sentinel.data.repository.SyncFailureKind
 import java.io.IOException
@@ -206,6 +208,35 @@ class InboundCollectionRefreshCoordinatorTest {
         assertEquals(InboundCollectionRefreshCoordinator.Phase.SYNCED, state.phase)
         assertNull(state.failure)
         assertFalse(state.retryScheduled)
+    }
+
+    @Test
+    fun `a lock during refresh is marked pending and is not retried`() = runTest {
+        var calls = 0
+        val coordinator = coordinator(
+            retryDelaysMs = listOf(10L, 20L),
+            refresh = {
+                calls += 1
+                throw PayloadLockedException()
+            },
+        )
+        val session = AccessFactory.getInstance(null).payloadSession
+        session.resetState()
+        try {
+            coordinator.request(listOf("collection"))
+            testScheduler.runCurrent()
+            testScheduler.advanceTimeBy(100L)
+            testScheduler.runCurrent()
+            assertEquals(1, calls)
+            assertTrue(session.consumeRefreshPending())
+            assertFalse(coordinator.states.value.getValue("collection").retryScheduled)
+            assertEquals(
+                InboundCollectionRefreshCoordinator.Phase.FAILED,
+                coordinator.states.value.getValue("collection").phase,
+            )
+        } finally {
+            session.resetState()
+        }
     }
 
     @Test

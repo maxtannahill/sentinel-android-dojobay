@@ -2,6 +2,8 @@ package com.samourai.sentinel.data.repository
 
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
+import com.samourai.sentinel.core.access.AccessFactory
+import com.samourai.sentinel.core.access.PayloadLockedException
 import com.samourai.sentinel.data.PubKeyCollection
 import com.samourai.sentinel.data.db.PayloadReadException
 import com.samourai.sentinel.data.db.SentinelCollectionStore
@@ -62,6 +64,21 @@ class CollectionRepository {
      */
     private val writeMutex = Mutex()
 
+    /**
+     * #787: a payload write was refused because the idle lock had paused
+     * the session. The in-memory list is still the one to persist, after
+     * a fresh unlock. Never written as an empty stand-in.
+     */
+    @Volatile
+    private var persistAfterUnlock = false
+
+    internal fun flushDeferredPersist() {
+        if (!persistAfterUnlock) return
+        if (AccessFactory.getInstance(null).payloadSession.isPaused) return
+        persistAfterUnlock = false
+        sync()
+    }
+
     private val sentinelCollectionStore: SentinelCollectionStore by inject(SentinelCollectionStore::class.java)
 
     /**
@@ -112,6 +129,9 @@ class CollectionRepository {
         decisions: Map<Int, CollectionImportDecision> = emptyMap(),
     ) {
         withContext(Dispatchers.IO) {
+            if (AccessFactory.getInstance(null).payloadSession.isPaused) {
+                throw PayloadLockedException()
+            }
             writeMutex.withLock {
                 synchronized(pubKeyCollections) {
                     if (!isPayloadUsable) {
@@ -214,8 +234,17 @@ class CollectionRepository {
             snapshot = ArrayList(pubKeyCollections.map { it.copy(pubs = ArrayList(it.pubs)) })
         }
         withContext(Dispatchers.IO) {
-            writeMutex.withLock {
-                sentinelCollectionStore.getCollectionStore().write(snapshot)
+            if (AccessFactory.getInstance(null).payloadSession.isPaused) {
+                persistAfterUnlock = true
+                return@withContext
+            }
+            try {
+                writeMutex.withLock {
+                    sentinelCollectionStore.getCollectionStore().write(snapshot)
+                }
+            } catch (e: PayloadLockedException) {
+                persistAfterUnlock = true
+                return@withContext
             }
             pruneFoundAddresses(snapshot)
         }
@@ -249,9 +278,19 @@ class CollectionRepository {
      */
     fun sync(): Deferred<Boolean> {
         val written = CompletableDeferred<Boolean>()
+        if (AccessFactory.getInstance(null).payloadSession.isPaused) {
+            persistAfterUnlock = true
+            written.complete(false)
+            return written
+        }
         val job = dataBaseScope.launch(Dispatchers.IO) {
             // Check at write time: usability can flip between the call
             // and this coroutine's dispatch.
+            if (AccessFactory.getInstance(null).payloadSession.isPaused) {
+                persistAfterUnlock = true
+                written.complete(false)
+                return@launch
+            }
             if (!isPayloadUsable) {
                 Timber.w("sync() suppressed: payload is not in a known-good state")
                 written.complete(false)
@@ -274,6 +313,11 @@ class CollectionRepository {
                     sentinelCollectionStore.getCollectionStore().write(snapshot)
                     pruneFoundAddresses(snapshot)
                     written.complete(true)
+                } catch (e: PayloadLockedException) {
+                    // The idle lock won the race. Keep the in-memory list
+                    // and write it after unlock. Not a damaged payload.
+                    persistAfterUnlock = true
+                    written.complete(false)
                 } catch (e: Exception) {
                     Timber.e(e, "Failed to persist collections")
                     written.complete(false)
@@ -309,6 +353,10 @@ class CollectionRepository {
             }
             isPayloadUsable = true
             readFailure.postValue(null)
+        } catch (e: PayloadLockedException) {
+            // Locked, not damaged. Leave the list and the usable flag
+            // alone so a later sync cannot persist an empty wallet.
+            throw e
         } catch (e: PayloadReadException) {
             // Leave pubKeyCollections untouched and block writes so we do not
             // overwrite recoverable data.

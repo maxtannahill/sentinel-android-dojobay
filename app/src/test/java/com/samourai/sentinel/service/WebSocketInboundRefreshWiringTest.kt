@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import com.samourai.sentinel.core.access.AccessFactory
 import com.samourai.sentinel.data.PubKeyCollection
 import com.samourai.sentinel.data.PubKeyModel
 import com.samourai.sentinel.data.repository.CollectionRepository
@@ -93,6 +94,7 @@ class WebSocketInboundRefreshWiringTest {
     fun tearDown() {
         handler?.dispose()
         handler = null
+        AccessFactory.resetProcessStateForTest()
         if (GlobalContext.getOrNull() != null) stopKoin()
     }
 
@@ -140,6 +142,22 @@ class WebSocketInboundRefreshWiringTest {
         val tap = tapIntent()
         assertEquals(CollectionDetailsActivity::class.java.name, tap.component?.className)
         assertEquals(id, tap.getStringExtra("collection"))
+    }
+
+    @Test
+    fun `a paused session defers the refresh until unlock`() {
+        val xpub = "xpub-paused-session"
+        collectionHolding(xpub)
+        val session = AccessFactory.getInstance(null).payloadSession
+        assertTrue(session.lockBlocking(200) { })
+        show(
+            frame(
+                outputs = listOf(output(addr = "bc1qnotours", value = 50_000, xpub = xpub)),
+            ),
+        )
+        assertTrue(requested.isEmpty())
+        assertTrue(session.consumeRefreshPending())
+        session.resume()
     }
 
     @Test

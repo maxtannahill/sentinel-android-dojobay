@@ -148,7 +148,10 @@ class HomeActivity : SentinelActivity() {
         }
 
         val model: HomeViewModel by viewModels()
-        UtxoMetaUtil.read()
+        // #787: a recreated Home under the idle lock must not read payloads.
+        if (walletSurfaceOpen()) {
+            UtxoMetaUtil.read()
+        }
 
         if (SentinelState.isTorRequired() && SentinelTorManager.getTorState().state == EnumTorState.OFF) {
             // #170: the boot start stays (a paired Dojo or the user's own
@@ -166,6 +169,15 @@ class HomeActivity : SentinelActivity() {
         setUpCollectionList()
 
         model.getCollections().observe(this, {
+            // #787: while the idle lock holds, do not paint wallets or balances.
+            if (!walletSurfaceOpen()) {
+                collectionsAdapter.update(arrayListOf())
+                binding.homeBalanceBtc.text = ""
+                binding.frozenBalanceTxt.text = ""
+                binding.frozenBalanceTxt.visibility = View.GONE
+                binding.welcomeMessage.visibility = View.GONE
+                return@observe
+            }
             if (it.isNotEmpty())
                 binding.welcomeMessage.visibility = View.GONE
             else
@@ -176,6 +188,10 @@ class HomeActivity : SentinelActivity() {
 
         model.getBalance().observe(this) {
             balance = it
+            if (!walletSurfaceOpen()) {
+                binding.homeBalanceBtc.text = ""
+                return@observe
+            }
             applyBalanceDisplayMode()
         }
 
@@ -232,6 +248,8 @@ class HomeActivity : SentinelActivity() {
 
         // A corrupt payload must never look like "you have no wallets".
         model.payloadReadFailure().observe(this) { failure ->
+            // #787: a locked read is not a damaged payload. No dialog.
+            if (!walletSurfaceOpen()) return@observe
             if (failure != null) {
                 binding.welcomeMessage.visibility = View.GONE
                 MaterialAlertDialogBuilder(this)
@@ -538,6 +556,11 @@ class HomeActivity : SentinelActivity() {
 
     override fun onAdmittedResume() {
         super.onAdmittedResume()
+        // #787: the lock cleared the rows. Put the in-memory list back
+        // once the session is open again. It was not written empty.
+        if (walletSurfaceOpen()) {
+            collectionsAdapter.update(model.repository.collectionsSnapshot())
+        }
         // A standing "Could not reach Dojo." is retried once, quietly.
         model.onHomeResumed()
         applyBalanceDisplayMode()

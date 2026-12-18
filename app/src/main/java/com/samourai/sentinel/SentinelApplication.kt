@@ -4,13 +4,22 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.samourai.sentinel.api.ApiService
 import com.samourai.sentinel.core.SentinelState
 import com.samourai.sentinel.core.access.AccessFactory
+import com.samourai.sentinel.core.access.IdleSecretWatch
 import com.samourai.sentinel.data.db.SentinelCollectionStore
 import com.samourai.sentinel.data.db.SentinelRoomDb
 import com.samourai.sentinel.data.repository.CollectionRepository
@@ -27,6 +36,7 @@ import com.samourai.sentinel.service.InboundCollectionRefreshCoordinator
 import com.samourai.sentinel.service.WebSocketHandler
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.tor.TorForegroundObserver
+import com.samourai.sentinel.ui.SentinelActivity
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.home.HomeActivity
 import com.samourai.sentinel.ui.utils.PrefsUtil
@@ -68,7 +78,7 @@ class SentinelApplication : Application() {
         initializeDI()
         repairLauncherEntries()
         setUpTor()
-        registerTorForegroundObserver()
+        registerProcessObservers()
         AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES);
 
 
@@ -204,9 +214,14 @@ class SentinelApplication : Application() {
     /**
      * #648: one app-level foreground hook for Tor liveness, instead of a
      * copy in every Activity. See [TorForegroundObserver].
+     *
+     * #787: the same process lifecycle arms the idle key clear. Background,
+     * screen off, and a quiet split-screen session all use that clock, so
+     * the key does not wait for the next activity resume.
      */
-    private fun registerTorForegroundObserver() {
-        ProcessLifecycleOwner.get().lifecycle.addObserver(
+    private fun registerProcessObservers() {
+        val lifecycle = ProcessLifecycleOwner.get().lifecycle
+        lifecycle.addObserver(
             TorForegroundObserver(
                 torRequired = { SentinelState.isTorRequired() && !hiddenStartup.torDeferred },
                 onForeground = { required, gone ->
@@ -214,6 +229,40 @@ class SentinelApplication : Application() {
                 },
             ),
         )
+        registerIdleLock(lifecycle)
+    }
+
+    private fun registerIdleLock(lifecycle: Lifecycle) {
+        IdleSecretWatch.pinConfigured = { prefsUtil.isPinConfigured() }
+        IdleSecretWatch.onLocked = { SentinelActivity.lockResumedFromTimer() }
+        val handler = Handler(Looper.getMainLooper())
+        IdleSecretWatch.setScheduler { delay, run ->
+            val task = Runnable { run() }
+            handler.postDelayed(task, delay)
+            IdleSecretWatch.Cancel { handler.removeCallbacks(task) }
+        }
+        lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START -> IdleSecretWatch.onForeground()
+                    Lifecycle.Event.ON_STOP -> IdleSecretWatch.onBackground()
+                    else -> Unit
+                }
+            }
+        )
+        val screenOff = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                    IdleSecretWatch.onScreenOff()
+                }
+            }
+        }
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(screenOff, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(screenOff, filter)
+        }
     }
 
     private fun setUpChannels() {

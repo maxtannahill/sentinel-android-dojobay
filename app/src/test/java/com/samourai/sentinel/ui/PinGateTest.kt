@@ -150,7 +150,7 @@ class PinGateTest {
     @Test
     fun `the pin screen wires the latch, the verdict, and the task exit`() {
         val main = source("app/src/main/java/com/samourai/sentinel/ui/EntryActivity.kt")
-        val unlock = functionBody(main, "private fun onUnlockPin(pin: String)")
+        val unlock = functionBody(main, "private fun onUnlockPin(pin: CharArray)")
         assertTrue(unlock.contains("if (unlockBusy)"))
         assertTrue(unlock.contains("unlockBusy = true"))
         assertTrue(unlock.contains("deliverUnlockResult("))

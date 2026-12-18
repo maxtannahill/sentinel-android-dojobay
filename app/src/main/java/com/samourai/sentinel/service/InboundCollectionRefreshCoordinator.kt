@@ -118,6 +118,16 @@ internal class InboundCollectionRefreshCoordinator(
                 retryFromTimer = false
 
                 val result = attempt(id)
+                if (result == null) {
+                    // The key was cleared mid-fetch. The session already
+                    // holds the pending refresh. Do not burn retries.
+                    synchronized(lock) {
+                        entry.requested = false
+                        entry.retryIndex = 0
+                        publishLocked(id, State(Phase.FAILED, retryScheduled = false))
+                    }
+                    return
+                }
                 if (result is CollectionTxSyncResult.Fetched ||
                     result is CollectionTxSyncResult.ProvenEmpty
                 ) {
@@ -195,7 +205,7 @@ internal class InboundCollectionRefreshCoordinator(
         }
     }
 
-    private suspend fun attempt(id: String): CollectionTxSyncResult {
+    private suspend fun attempt(id: String): CollectionTxSyncResult? {
         return try {
             if (!awaitReady()) {
                 CollectionTxSyncResult.Indeterminate(SyncFailureKind.TRANSPORT)
@@ -204,6 +214,10 @@ internal class InboundCollectionRefreshCoordinator(
             }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: com.samourai.sentinel.core.access.PayloadLockedException) {
+            com.samourai.sentinel.core.access.AccessFactory.getInstance(null)
+                .payloadSession.noteRefreshPending()
+            null
         } catch (e: Exception) {
             // Do not retain or log endpoint-bearing transport messages.
             CollectionTxSyncResult.Indeterminate(syncFailureKind(e))

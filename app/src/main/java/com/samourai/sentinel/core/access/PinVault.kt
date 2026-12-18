@@ -166,6 +166,14 @@ class PinVault(
         return if (legacyMatches(pin)) UnlockResult.Success else UnlockResult.WrongPin
     }
 
+    fun unlock(pin: CharArray, records: List<PayloadRecord> = emptyList()): UnlockResult {
+        try {
+            return unlock(String(pin), records)
+        } finally {
+            pin.fill('\u0000')
+        }
+    }
+
     fun unlock(pin: String, records: List<PayloadRecord> = emptyList()): UnlockResult {
         if (!store.isPinConfigured()) {
             return if (store.hasEncryptedPayloads() || encryptedPayloadOnDisk(records)) {
@@ -201,7 +209,9 @@ class PinVault(
             // Also covers a PIN that was saved and then the process stopped
             // before payload files were rewritten, including a removal that
             // wrote plaintext and did not finish clearing the wrap.
-            upgradeExisting(records)
+            // Unlock is the only caller that may rewrite while the session
+            // is paused. The leftover verifier is already dropped above.
+            upgradeExisting(records, allowWhilePaused = true)
             return UnlockResult.Success
         }
         // #790: the PIN data is blank and only a legacy verifier is left. A
@@ -245,7 +255,9 @@ class PinVault(
             Timber.w(e, "Could not install a data key")
             return UnlockResult.Unavailable(UNAVAILABLE)
         }
-        upgradeExisting(records)
+        // The wrap was checked and the leftover verifier dropped inside
+        // commitVerifiedWrap. This rewrite may run while the session is paused.
+        upgradeExisting(records, allowWhilePaused = true)
         return UnlockResult.Success
     }
 
@@ -337,7 +349,42 @@ class PinVault(
      * change the return value: a leftover that could not be removed is
      * logged and tried again on the next unlock.
      */
-    fun upgradeExisting(records: List<PayloadRecord>): Boolean {
+    fun upgradeExisting(records: List<PayloadRecord>): Boolean =
+        upgradeExisting(records, allowWhilePaused = false)
+
+    /**
+     * [allowWhilePaused] is only for [unlock], which runs on the lock
+     * screen while other payload IO is paused. Settings, import, and a
+     * failed PIN removal do not get that bypass.
+     */
+    internal fun upgradeExisting(records: List<PayloadRecord>, allowWhilePaused: Boolean): Boolean {
+        // Previous-format files are decrypted with the PIN. Hold it for
+        // this call, and drop the string once every file we were shown
+        // is in the current format. An empty list was not inspected, so
+        // the PIN stays.
+        access.beginLegacyMigration()
+        try {
+            val complete = if (allowWhilePaused) {
+                access.payloadSession.allowingPayloadIo { upgradeExistingBody(records) }
+            } else {
+                upgradeExistingBody(records)
+            }
+            val inspected = records.isNotEmpty()
+            access.endLegacyMigration(!complete || !inspected)
+            return complete
+        } catch (e: CancellationException) {
+            access.endLegacyMigration(true)
+            throw e
+        } catch (e: PayloadLockedException) {
+            access.endLegacyMigration(true)
+            return false
+        } catch (e: Exception) {
+            access.endLegacyMigration(true)
+            throw e
+        }
+    }
+
+    private fun upgradeExistingBody(records: List<PayloadRecord>): Boolean {
         var complete = true
         for (record in records) {
             // #786: the rewrite only replaces the bytes it was derived from.
@@ -470,7 +517,8 @@ class PinVault(
         val savedPin = access.pin
         access.clearDataKey()
         access.pin = null
-        access.setPinProtected(false)
+        // The protected flag stays until the stored PIN is actually gone.
+        // Dropping the in-memory string first must not look like "no PIN".
         return try {
             // The marker goes first: a stop partway leaves PIN data in
             // place, and the next unlock marks the payloads again.
@@ -486,14 +534,17 @@ class PinVault(
             store.pinKeyMaterial = ""
             store.pinEnabled = false
             marker.clear()
+            access.setPinProtected(false)
             access.setIsLoggedIn(false)
             keep?.fill(0)
             true
         } catch (e: Exception) {
             Timber.w(e, "Could not remove PIN protection")
             access.dataKey = keep
-            access.pin = savedPin
-            access.setPinProtected(savedPin?.isNotEmpty() == true)
+            if (!savedPin.isNullOrEmpty()) {
+                access.pin = savedPin
+            }
+            access.setPinProtected(true)
             upgradeExisting(records)
             if (legacySentinel != null && keep != null && keep.isNotEmpty()) {
                 if (!legacySentinel.protect(keep)) {

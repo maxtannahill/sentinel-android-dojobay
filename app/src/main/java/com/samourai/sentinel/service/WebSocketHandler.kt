@@ -10,6 +10,9 @@ import android.net.NetworkRequest
 import com.samourai.sentinel.api.ApiService
 import com.samourai.sentinel.api.endpointHostIsOnion
 import com.samourai.sentinel.core.SentinelState
+import com.samourai.sentinel.core.access.AccessFactory
+import com.samourai.sentinel.core.access.PayloadIoDecision
+import com.samourai.sentinel.core.access.payloadIoDecision
 import com.samourai.sentinel.data.Tx
 import com.samourai.sentinel.data.repository.CollectionRepository
 import com.samourai.sentinel.helpers.SafeJson
@@ -632,7 +635,14 @@ class WebSocketHandler : WebSocketListener() {
             // pubs appear in the transaction. The application-lived
             // coordinator performs the authoritative fetch and coalesces any
             // further hints that arrive while that fetch is running.
-            inboundRefreshes.request(matchingCollectionIds)
+            // #787: do not read or write payloads after the idle lock has
+            // cleared the key. Unlock runs the refresh that was waiting.
+            val session = AccessFactory.getInstance(null).payloadSession
+            if (payloadIoDecision(session.isPaused) == PayloadIoDecision.WAIT_FOR_UNLOCK) {
+                session.noteRefreshPending()
+            } else {
+                inboundRefreshes.request(matchingCollectionIds)
+            }
         } catch (e: Exception) {
             Timber.e(e)
         }

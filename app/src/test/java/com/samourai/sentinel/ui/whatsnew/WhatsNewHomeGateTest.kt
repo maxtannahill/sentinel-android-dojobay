@@ -70,6 +70,7 @@ class WhatsNewHomeGateTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         access = AccessFactory.getInstance(app)
         savedAdmitted = access.isSessionAdmitted
+        AccessFactory.resetProcessStateForTest()
         setAdmitted(false)
         AccessFactory.setClockForTest { clock }
         access.updatePin()
@@ -130,6 +131,7 @@ class WhatsNewHomeGateTest {
         try {
             activities.closeAll()
         } finally {
+            AccessFactory.resetProcessStateForTest()
             AccessFactory.setClockForTest(null)
             if (this::db.isInitialized) db.close()
             if (GlobalContext.getOrNull() != null) stopKoin()
@@ -230,6 +232,8 @@ class WhatsNewHomeGateTest {
         assertNull(WhatsNewStore(home).seenVersion())
 
         access.updatePin()
+        // A real unlock opens payload access before this screen resumes.
+        access.payloadSession.resume()
         homeController!!.resume()
         shadowOf(Looper.getMainLooper()).idle()
         assertNotNull(home.supportFragmentManager.findFragmentByTag(WhatsNewDialog.TAG))
