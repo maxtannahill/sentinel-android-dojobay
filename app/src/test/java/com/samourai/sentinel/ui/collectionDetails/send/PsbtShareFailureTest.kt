@@ -512,7 +512,7 @@ class PsbtShareFailureTest {
         }
         fieldOf(vm, "reviewedPsbt").set(
             vm,
-            ctor.newInstance(bytes, emptySet<String>(), "", null),
+            ctor.newInstance(bytes, emptySet<String>(), "", null, null),
         )
         @Suppress("UNCHECKED_CAST")
         (fieldOf(vm, "_psbt").get(vm) as MutableLiveData<String>).value =

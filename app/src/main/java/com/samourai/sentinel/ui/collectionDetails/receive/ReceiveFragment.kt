@@ -6,7 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Point
-import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -44,41 +43,34 @@ import com.google.zxing.client.android.Contents
 import com.google.zxing.client.android.encode.QRCodeEncoder
 import com.samourai.sentinel.R
 import com.samourai.sentinel.core.SentinelState
-import com.samourai.sentinel.core.hd.HD_Account
-import com.samourai.sentinel.core.segwit.P2SH_P2WPKH
 import com.samourai.sentinel.data.AddressTypes
 import com.samourai.sentinel.data.PubKeyCollection
 import com.samourai.sentinel.data.PubKeyModel
 import com.samourai.sentinel.databinding.AdvancedReceiveFragmentBinding
 import com.samourai.sentinel.ui.SentinelActivity
-import com.samourai.sentinel.ui.views.confirm
-import com.samourai.sentinel.util.FormatsUtil
-import com.samourai.sentinel.util.receivePathFor
 import com.samourai.sentinel.ui.collectionDetails.send.pubIsCrossNetwork
 import com.samourai.sentinel.ui.utils.PrefsUtil
 import com.samourai.sentinel.ui.utils.ZebraStripedAddress
+import com.samourai.sentinel.ui.views.confirm
+import com.samourai.sentinel.util.FormatsUtil
 import com.samourai.sentinel.util.StreetModeDisplay
+import com.samourai.sentinel.util.receivePathFor
 import org.koin.java.KoinJavaComponent.inject
-import com.samourai.wallet.segwit.SegwitAddress
 import com.samourai.wallet.util.XPUB
 import org.bitcoinj.core.Address
 import org.bitcoinj.core.Coin
 import org.bitcoinj.uri.BitcoinURI
+import timber.log.Timber
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.FileOutputStream
-import java.io.IOException
 import java.text.DecimalFormat
 import java.text.NumberFormat
 import java.text.ParseException
-import timber.log.Timber
 import java.util.Locale
-
 
 class ReceiveFragment : Fragment() {
     private lateinit var binding: AdvancedReceiveFragmentBinding
-
-    private lateinit var collection: PubKeyCollection;
+    private lateinit var collection: PubKeyCollection
     private lateinit var toolbar: Toolbar
     private lateinit var receiveQR: ImageView
     private lateinit var receiveAddressText: TextView
@@ -87,20 +79,16 @@ class ReceiveFragment : Fragment() {
     private lateinit var advancedButton: LinearLayout
     private lateinit var tvPath: TextView
     private var pubKeyIndex = 0
-    // #244: dropdown index that arrived before this fragment was added (a
-    // key tab tapped on the transactions screen before Receive opened).
-    // Applied at the end of onCreateView; -1 = nothing pending.
-    private var pendingDropDownIndex: Int = -1
-    private var pubsShownInDropdown: List<PubKeyModel> = listOf()
+    private var selectedPubKey: String? = null
+    private var pendingDropDownIndex = -1
+    private var pubsShownInDropdown: List<PubKeyModel> = emptyList()
     private lateinit var pubKeyDropDown: AutoCompleteTextView
     private lateinit var generalDropdown: TextInputLayout
     private lateinit var addressTypesSpinner: Spinner
-
     private val receiveViewModel: ReceiveViewModel by viewModels()
     private val prefsUtil: PrefsUtil by inject(PrefsUtil::class.java)
     private lateinit var advancedContainer: ConstraintLayout
     private val HARDENED = 2147483648
-    // #654: the cross-network empty notice says itself once per view.
     private var crossNetworkEmptySaid = false
     private val POSTMIX_ACC = 2147483646L
     private val PREMIX_ACC = 2147483645L
@@ -108,50 +96,42 @@ class ReceiveFragment : Fragment() {
     private val SWAPS_REFUND = 2147483642L
     private val SWAPS_ASB = 2147483641L
 
+    private data class DisplayedOffer(
+        val display: ReceiveOfferDisplay.Ready,
+        val bitmap: Bitmap,
+        val generation: Int,
+    )
 
-    private lateinit var qrFile: String
+    private var displayedOffer: DisplayedOffer? = null
+    private var renderedGeneration = 0
 
     override fun onCreateView(
-            inflater: LayoutInflater,
-            container: ViewGroup?,
-            savedInstanceState: Bundle?
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
     ): View? {
         binding = AdvancedReceiveFragmentBinding.inflate(inflater, container, false)
         val root = inflater.inflate(R.layout.fragment_receive, container, false)
-
-        val df = DecimalFormat("#")
-        df.minimumIntegerDigits = 1
-        df.minimumFractionDigits = 8
-        df.maximumFractionDigits = 8
-
         toolbar = root.findViewById(R.id.toolbarReceive)
         receiveQR = root.findViewById(R.id.receiveQR)
         receiveAddressText = root.findViewById(R.id.receiveAddressText)
         pubKeyDropDown = root.findViewById(R.id.pubKeySelector)
         generalDropdown = root.findViewById(R.id.dropdown_menu)
         addressTypesSpinner = root.findViewById(R.id.address_type_spinner)
-
         advancedButton = root.findViewById(R.id.advance_button)
         advancedContainer = root.findViewById(R.id.container_advance_options)
         btcEditText = root.findViewById(R.id.amountBTC)
         satEditText = root.findViewById(R.id.amountSAT)
         tvPath = root.findViewById(R.id.path)
 
-        qrFile = "${requireContext().cacheDir.path}${File.separator}qr.png";
-
-
-        if(collection.isImportFromWallet) {
+        setUpSpinner()
+        if (collection.isImportFromWallet) {
             generalDropdown.visibility = View.GONE
             addressTypesSpinner.visibility = View.VISIBLE
             populateSpinner()
         }
-
-        setUpSpinner()
-
-        generateQR()
-
         tvPath.text = getPath()
-
+        clearDisplayedOffer(ReceiveOfferDisplay.Checking)
         setUpToolBar()
 
         addressTypesSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -159,66 +139,75 @@ class ReceiveFragment : Fragment() {
                 parent: AdapterView<*>?,
                 view: View?,
                 position: Int,
-                id: Long
+                id: Long,
             ) {
-                when (position) {
-                    1 -> {
-                        //BIP 49
-                        pubKeyIndex = 2
-                    }
-
-                    2 -> {
-                        //BIP 44
-                        pubKeyIndex = 1
-                    }
-
-                    else -> {
-                        //BIP 84
-                        pubKeyIndex = 0
-                    }
+                val type = when (position) {
+                    1 -> AddressTypes.BIP49
+                    2 -> AddressTypes.BIP44
+                    else -> AddressTypes.BIP84
                 }
-                tvPath.text = getPath()
-                generateQR()
+                pubsShownInDropdown.firstOrNull { it.type == type }?.let {
+                    pubKeyIndex = pubsShownInDropdown.indexOf(it)
+                    selectPub(it)
+                }
             }
 
-            override fun onNothingSelected(parent: AdapterView<*>?) {
-            }
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
         }
-
         receiveAddressText.setOnClickListener {
-
-            val cm = context?.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager?
-            val clipData = ClipData
-                    .newPlainText("Address", (it as TextView).text)
-            if (cm != null) {
-                cm.setPrimaryClip(clipData)
-                Toast.makeText(context, getString(R.string.copied_to_clipboard), Toast.LENGTH_SHORT).show()
+            if (!copyDisplayedAddress()) {
+                Toast.makeText(context, RECEIVE_CHECKING, Toast.LENGTH_SHORT).show()
             }
         }
-
         advancedButton.setOnClickListener {
             TransitionManager.beginDelayedTransition(advancedContainer, AutoTransition())
-            val visibility =
-                if (advancedContainer.visibility == View.VISIBLE)
-                    View.INVISIBLE
-                else
-                    View.VISIBLE
-            advancedContainer.visibility = visibility
+            advancedContainer.visibility =
+                if (advancedContainer.visibility == View.VISIBLE) View.INVISIBLE else View.VISIBLE
         }
-
         btcEditText.addTextChangedListener(BTCWatcher)
         satEditText.addTextChangedListener(satWatcher)
 
-        // #244: apply a dropdown index stashed before this view existed.
         if (pendingDropDownIndex != -1) {
             val pending = pendingDropDownIndex
             pendingDropDownIndex = -1
             setDropDownPub(pending)
         }
-
         return root
     }
 
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        receiveViewModel.offer.observe(viewLifecycleOwner) { update ->
+            val expected = selectedPubKey?.let {
+                ReceiveOfferSelection(collection.id, it)
+            }
+            when (val display = receiveOfferDisplay(update, expected)) {
+                is ReceiveOfferDisplay.Ready -> renderOffer(display)
+                else -> clearDisplayedOffer(display)
+            }
+        }
+        // #730: the collection arrives before attach (checkIntent),
+        // so the ViewModel learns it with the first live view.
+        receiveViewModel.setCollection(collection)
+        requestSelectedOffer()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        clearDisplayedOffer(ReceiveOfferDisplay.Checking)
+        receiveViewModel.setVisible(true)
+    }
+
+    override fun onStop() {
+        receiveViewModel.setVisible(false)
+        clearDisplayedOffer(ReceiveOfferDisplay.Checking)
+        super.onStop()
+    }
+
+    override fun onDestroyView() {
+        displayedOffer = null
+        super.onDestroyView()
+    }
 
     override fun onResume() {
         super.onResume()
@@ -233,354 +222,342 @@ class ReceiveFragment : Fragment() {
         setHasOptionsMenu(true)
     }
 
-    private fun share() {
+    private fun selectedPub(): PubKeyModel? {
+        val pubs = collection.pubs.filter { isPubAllowedToReceive(it) }
+        if (pubs.isEmpty()) return null
+        return pubs.firstOrNull { it.pubKey == selectedPubKey }
+            ?: pubs[pubKeyIndex.coerceIn(pubs.indices)]
+    }
 
-        (this.activity as (AppCompatActivity)).confirm(
-                positiveText = "Share as QR code",
-                negativeText = "Copy Address to clipboard",
-                label = "Share options",
-                onConfirm = {
-                    if (it) {
-                        shareQR()
-                    } else {
-                        val cm = context?.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager?
-                        val clipData = ClipData
-                                .newPlainText("Address", receiveAddressText.text)
-                        if (cm != null) {
-                            cm.setPrimaryClip(clipData)
-                            Toast.makeText(context, getString(R.string.copied_to_clipboard), Toast.LENGTH_SHORT).show()
-                        }
-                    }
+    private fun selectPub(pub: PubKeyModel) {
+        selectedPubKey = pub.pubKey
+        pubKeyDropDown.setText(pub.label, false)
+        tvPath.text = getPath()
+        requestSelectedOffer()
+    }
+
+    private fun requestSelectedOffer() {
+        if (view == null) return
+        displayedOffer = null
+        clearDisplayedOffer(ReceiveOfferDisplay.Checking)
+        val pub = selectedPub()
+        if (pub == null) {
+            clearDisplayedOffer(ReceiveOfferDisplay.Unavailable)
+        } else {
+            receiveViewModel.requestOffer(collection, pub)
+        }
+    }
+
+    private fun clearDisplayedOffer(display: ReceiveOfferDisplay) {
+        if (display is ReceiveOfferDisplay.Ready) {
+            renderOffer(display)
+            return
+        }
+        displayedOffer = null
+        receiveQR.setImageDrawable(null)
+        receiveAddressText.text = when (display) {
+            ReceiveOfferDisplay.Checking -> RECEIVE_CHECKING
+            ReceiveOfferDisplay.PaymentChecking -> RECEIVE_PAYMENT_CHECKING
+            else -> RECEIVE_UNAVAILABLE
+        }
+        receiveAddressText.isEnabled = false
+        activity?.invalidateOptionsMenu()
+    }
+
+    private fun renderOffer(display: ReceiveOfferDisplay.Ready) {
+        val address = display.offer.address
+        val width = Point().also {
+            activity?.windowManager?.defaultDisplay?.getSize(it)
+        }.x - 200
+        val bitmap = generateQRCode(receiveUri(address), width)
+        if (bitmap == null) {
+            clearDisplayedOffer(ReceiveOfferDisplay.Unavailable)
+            return
+        }
+        renderedGeneration++
+        displayedOffer = DisplayedOffer(display, bitmap, renderedGeneration)
+        receiveAddressText.text = ZebraStripedAddress.stripe(requireContext(), address)
+        receiveAddressText.isEnabled = true
+        receiveQR.setImageBitmap(bitmap)
+        qrCacheDir().listFiles()?.forEach { file ->
+            if (file.name != "offer-$renderedGeneration.png") file.delete()
+        }
+        activity?.invalidateOptionsMenu()
+    }
+
+    private fun copyDisplayedAddress(): Boolean {
+        val current = displayedOffer ?: return false
+        val offer = receiveOfferForAction(current.display, current.display.generation)
+            ?: return false
+        val clipboard = context?.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager?
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Address", offer.address))
+        Toast.makeText(context, getString(R.string.copied_to_clipboard), Toast.LENGTH_SHORT).show()
+        return true
+    }
+
+    private fun share() {
+        val current = displayedOffer ?: return
+        val generation = current.generation
+        (activity as AppCompatActivity).confirm(
+            positiveText = "Share as QR code",
+            negativeText = "Copy Address to clipboard",
+            label = "Share options",
+            onConfirm = {
+                if (displayedOffer?.generation != generation) {
+                    Toast.makeText(context, RECEIVE_CHECKING, Toast.LENGTH_SHORT).show()
+                } else if (it) {
+                    shareQR(generation)
+                } else {
+                    copyDisplayedAddress()
                 }
+            },
         )
     }
+
+    private fun shareQR(generation: Int) {
+        val current = displayedOffer?.takeIf { it.generation == generation } ?: return
+        val file = File(qrCacheDir(), "offer-$generation.png")
+        try {
+            FileOutputStream(file).use { current.bitmap.compress(Bitmap.CompressFormat.PNG, 0, it) }
+            val clipboard = requireContext().getSystemService(
+                Context.CLIPBOARD_SERVICE,
+            ) as ClipboardManager
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText("Receive address", current.display.offer.address),
+            )
+            val uri = if (Build.VERSION.SDK_INT >= 24) {
+                FileProvider.getUriForFile(
+                    requireContext(),
+                    requireContext().packageName + ".provider",
+                    file,
+                )
+            } else {
+                Uri.fromFile(file)
+            }
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = ClipData.newUri(requireContext().contentResolver, "Receive QR", uri)
+            }
+            startActivity(Intent.createChooser(
+                intent,
+                requireContext().getText(R.string.send_payment_code),
+            ))
+        } catch (e: Exception) {
+            Timber.w("Receive QR share failed: %s", e.javaClass.simpleName)
+            Toast.makeText(requireContext(), RECEIVE_UNAVAILABLE, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun qrCacheDir(): File = File(
+        requireContext().cacheDir,
+        "receive-offers",
+    ).apply { mkdirs() }
 
     private fun populateSpinner() {
         val adapter = ArrayAdapter.createFromResource(
             requireContext(),
-            R.array.address_types, android.R.layout.simple_spinner_item
+            R.array.address_types,
+            android.R.layout.simple_spinner_item,
         )
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
         addressTypesSpinner.adapter = adapter
     }
 
-    private fun shareQR() {
-        val file = File(qrFile)
-        if (!file.exists()) {
-            try {
-                file.createNewFile()
-            } catch (e: Exception) {
-                Toast.makeText(requireContext(), e.message, Toast.LENGTH_SHORT).show()
-            }
-        }
-        file!!.setReadable(true, false)
-
-        var fos: FileOutputStream? = null
-        try {
-            fos = FileOutputStream(file)
-        } catch (fnfe: FileNotFoundException) {
-        }
-
-        var clip: ClipData? = null
-        clip = ClipData.newPlainText("Receive address", receiveAddressText.text)
-        (requireContext().getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
-
-        if (fos != null) {
-            val bitmap = (receiveQR.drawable as BitmapDrawable).bitmap
-            bitmap.compress(Bitmap.CompressFormat.PNG, 0, fos)
-            try {
-                fos.close()
-            } catch (ioe: IOException) {
-            }
-            val intent = Intent()
-            intent.action = Intent.ACTION_SEND
-            intent.type = "image/png"
-            if (Build.VERSION.SDK_INT >= 24) {
-                //From API 24 sending FIle on intent ,require custom file provider
-                intent.putExtra(Intent.EXTRA_STREAM, FileProvider.getUriForFile(
-                        requireContext(),
-                        requireContext()
-                                .packageName + ".provider", file))
+    private fun receiveUri(address: String): String {
+        return try {
+            val amount = NumberFormat.getInstance(Locale.US).parse(
+                btcEditText.text.toString().trim(),
+            )
+            val satoshis = (amount.toDouble() * 1e8).toLong()
+            if (satoshis == 0L) return address
+            if (!FormatsUtil.isValidBech32(address)) {
+                BitcoinURI.convertToBitcoinURI(
+                    Address.fromBase58(SentinelState.getNetworkParam(), address),
+                    Coin.valueOf(satoshis),
+                    null,
+                    null,
+                )
             } else {
-                intent.putExtra(Intent.EXTRA_STREAM, Uri.fromFile(file))
+                val format = DecimalFormat("#")
+                format.minimumIntegerDigits = 1
+                format.maximumFractionDigits = 8
+                "bitcoin:$address?amount=${format.format(amount)}"
             }
-            startActivity(Intent.createChooser(intent, requireContext().getText(R.string.send_payment_code)))
+        } catch (e: NumberFormatException) {
+            address
+        } catch (e: ParseException) {
+            address
         }
-
     }
 
     private fun generateQR() {
-        val display = activity?.windowManager?.defaultDisplay
-        val size = Point()
-        display?.getSize(size)
-        val imgWidth = size.x - 200
-        val addr = getAddress()
-        // #635: always-on zebra here - the address is the point of
-        // this screen. All .text consumers read the plain string
-        // back; the spans only recolor, never rewrite.
-        receiveAddressText.text =
-            if (addr.isEmpty()) addr
-            else ZebraStripedAddress.stripe(requireContext(), addr)
-
-        try {
-            val amount = NumberFormat.getInstance(Locale.US).parse(btcEditText.getText().toString().trim { it <= ' ' })
-
-            val lamount: Long = (amount.toDouble() * 1e8).toLong()
-
-            if (lamount != 0L) {
-                if (!FormatsUtil.isValidBech32(addr)) {
-                    receiveQR.setImageBitmap(
-                        generateQRCode(
-                            BitcoinURI.convertToBitcoinURI(
-                                Address.fromBase58(
-                                    SentinelState.getNetworkParam(),
-                                    addr
-                                ), Coin.valueOf(lamount), null, null
-                            )
-                        , imgWidth)
-                    )
-                }
-                else {
-                    var strURI = "bitcoin:$addr"
-                    val df = DecimalFormat("#")
-                    df.minimumIntegerDigits = 1
-                    df.maximumFractionDigits = 8
-                    strURI += "?amount=" + df.format(amount)
-                    receiveQR.setImageBitmap(generateQRCode(strURI, imgWidth))
-                }
-            }
-            //  receiveQR.setImageBitmap(generateQRCode(addr, imgWidth))
-        } catch (nfe: NumberFormatException) {
-            receiveQR.setImageBitmap(generateQRCode(addr, imgWidth))
-        } catch (pe: ParseException) {
-            receiveQR.setImageBitmap(generateQRCode(addr, imgWidth))
-        }
+        displayedOffer?.display?.let { renderOffer(it) }
     }
 
     private fun generateQRCode(uri: String, imgWidth: Int): Bitmap? {
-        var bitmap: Bitmap? = null
-        val qrCodeEncoder = QRCodeEncoder(uri, null, Contents.Type.TEXT, BarcodeFormat.QR_CODE.toString(), imgWidth)
-        try {
-            bitmap = qrCodeEncoder.encodeAsBitmap()
+        val encoder = QRCodeEncoder(
+            uri,
+            null,
+            Contents.Type.TEXT,
+            BarcodeFormat.QR_CODE.toString(),
+            imgWidth,
+        )
+        return try {
+            encoder.encodeAsBitmap()
         } catch (e: WriterException) {
             Timber.e("receive-qr %s", e.javaClass.simpleName)
+            null
         }
-        return bitmap
     }
 
     fun getPath(): String {
-        val newPubkeys = collection.pubs.filter { isPubAllowedToReceive(it) }.map { it }.toMutableList()
-
-        if (newPubkeys.size == 0) {
-            return ""
+        val pub = selectedPub() ?: return ""
+        if (pub.type == AddressTypes.ADDRESS) return pub.pubKey
+        return requireNotNull(receivePathFor(pub, SentinelState.isTestNet())) {
+            "#647: standalone-address pub reached the shared path renderer"
         }
-
-        if (newPubkeys[pubKeyIndex].type == AddressTypes.ADDRESS) {
-            return newPubkeys[pubKeyIndex].pubKey
-        }
-
-        // #647: the path line renders off the one shared renderer
-        // (util/DerivationPath) - the same string the destination
-        // picker's row shows for the pub a tap would resolve, so the
-        // two screens are comparable from the device. The empty-pubs
-        // and standalone-address guards stay local (this caller's
-        // contract); behind them the renderer never returns null, so
-        // a null here is a logic bug and says so loudly - never a
-        // silent fallback to a blank line.
-        return requireNotNull(
-            receivePathFor(newPubkeys[pubKeyIndex], SentinelState.isTestNet())
-        ) { "#647: standalone-address pub reached the shared path renderer" }
     }
 
-
-    fun getAddress(): String {
-        val newPubkeys = collection.pubs.filter { isPubAllowedToReceive(it) }.map { it }.toMutableList()
-
-        if (newPubkeys.size == 0) {
-            return ""
-        }
-
-        if (newPubkeys[pubKeyIndex].type == AddressTypes.ADDRESS) {
-            return newPubkeys[pubKeyIndex].pubKey
-        }
-        val pubKey = newPubkeys[pubKeyIndex]
-        val accountIndex = newPubkeys[pubKeyIndex].account_index
-
-        return when (newPubkeys[pubKeyIndex].type) {
-            AddressTypes.BIP44 -> {
-                val account = HD_Account(SentinelState.getNetworkParam(), pubKey.pubKey, "", 0)
-                account.getChain(0).addrIdx = accountIndex
-                val hdAddress = account.getChain(0).getAddressAt(accountIndex)
-                hdAddress.addressString
-            }
-            AddressTypes.BIP49 -> {
-                val account = HD_Account(SentinelState.getNetworkParam(), pubKey.pubKey, "", 0)
-                account.getChain(0).addrIdx = accountIndex
-                val address = account.getChain(0).getAddressAt(accountIndex)
-                val ecKey = address.ecKey
-                val p2shP2wpkH = P2SH_P2WPKH(ecKey.pubKey, SentinelState.getNetworkParam())
-                p2shP2wpkH.addressAsString
-            }
-            AddressTypes.BIP84 -> {
-                val account = HD_Account(SentinelState.getNetworkParam(), pubKey.pubKey, "", 0)
-                account.getChain(0).addrIdx = accountIndex
-                val address = account.getChain(0).getAddressAt(accountIndex)
-                val ecKey = address.ecKey
-                val segwitAddress = SegwitAddress(ecKey.pubKey, SentinelState.getNetworkParam())
-                segwitAddress.bech32AsString
-            }
-            AddressTypes.ADDRESS -> {
-                newPubkeys[pubKeyIndex].pubKey
-            }
-            else -> ""
-        }
-
-    }
+    fun getAddress(): String = displayedOffer?.display?.offer?.address.orEmpty()
 
     private fun setUpToolBar() {
         (activity as SentinelActivity).setSupportActionBar(toolbar)
-        (activity as SentinelActivity).window.statusBarColor = ContextCompat.getColor(requireContext(), R.color.mpm_black)
-        (activity as SentinelActivity).window.navigationBarColor = ContextCompat.getColor(requireContext(), R.color.grey_homeActivity)
+        (activity as SentinelActivity).window.statusBarColor =
+            ContextCompat.getColor(requireContext(), R.color.mpm_black)
+        (activity as SentinelActivity).window.navigationBarColor =
+            ContextCompat.getColor(requireContext(), R.color.grey_homeActivity)
         (activity as SentinelActivity).supportActionBar?.setDisplayHomeAsUpEnabled(true)
         toolbar.title = collection.collectionLabel
         toolbar.setBackgroundColor(ContextCompat.getColor(requireContext(), R.color.mpm_black))
     }
 
-
-    /**
-     * This method will be called immediately after creating fragment
-     * this ensure  onCreateView method
-     */
     fun setCollection(collection: PubKeyCollection) {
+        val previousPub = selectedPubKey
         this.collection = collection
-        // #217: isAdded is true for a fragment the FragmentManager
-        // restored, before its view exists. setUpToolBar reads the
-        // toolbar found in onCreateView. Touch the view only once it
-        // exists; onCreateView does this setup itself when the
-        // collection was stored first.
         if (view != null) {
+            // #730: the ViewModel store exists only once this
+            // fragment is attached; checkIntent hands the collection
+            // over during onCreate, before that, so the touch waits.
             receiveViewModel.setCollection(collection)
+            selectedPubKey = previousPub
             setUpSpinner()
             setUpToolBar()
+            requestSelectedOffer()
         }
     }
 
-    private fun isPubAllowedToReceive (pubkey: PubKeyModel): Boolean {
-        // #654: an off-network pub is refused like a whirlpool account
-        // is - its derivation would run on the ACTIVE network's
-        // parameters and hand out an address that belongs to no wallet
-        // the recipient tracks (DestinationNetworkGuard.kt). The
-        // dropdown never offers one; getAddress never derives one.
+    private fun isPubAllowedToReceive(pubkey: PubKeyModel): Boolean {
         if (pubIsCrossNetwork(pubkey, SentinelState.isTestNet())) return false
         return if (pubkey.type != AddressTypes.ADDRESS) {
             val xpub = XPUB(pubkey.pubKey)
             xpub.decode()
             val account = xpub.child + HARDENED
-            (account != POSTMIX_ACC && account != PREMIX_ACC && account != BADBANK_ACC &&
-                    account != SWAPS_REFUND && account != SWAPS_ASB)
-        } else
+            account != POSTMIX_ACC && account != PREMIX_ACC &&
+                account != BADBANK_ACC && account != SWAPS_REFUND &&
+                account != SWAPS_ASB
+        } else {
             true
+        }
     }
 
     private fun setUpSpinner() {
-        val items = collection.pubs.filter { isPubAllowedToReceive(it) }.map { it.label }.toMutableList()
-        val newPubkeys = collection.pubs.filter { isPubAllowedToReceive(it) }.map { it }.toMutableList()
-        pubsShownInDropdown = newPubkeys
-
-        if (items.size != 0) {
-            val adapter: ArrayAdapter<String> = ArrayAdapter(requireContext(),
-                    R.layout.dropdown_menu_popup_item, items)
-            pubKeyDropDown.inputType = InputType.TYPE_NULL
-            pubKeyDropDown.setAdapter(adapter)
-            pubKeyDropDown.threshold = 50
-            pubKeyDropDown.setText(items.first(), false)
-            pubKeyIndex = newPubkeys.indexOf(getPubKeyModelByLabel(items.first()))
-            pubKeyDropDown.onItemClickListener = AdapterView.OnItemClickListener { _, _, index, _ ->
-                pubKeyIndex = index
-                generateQR()
-                tvPath.text = getPath()
-            }
-
-        } else if (!crossNetworkEmptySaid &&
-            collection.pubs.any { pubIsCrossNetwork(it, SentinelState.isTestNet()) }
-        ) {
-            // #654: an empty dropdown is silent no longer when the
-            // emptiness is cross-network - the only new refusal.
-            // Account-exclusion emptiness keeps today's quiet shape:
-            // a whirlpool-only import had nothing to name before
-            // either. Once per view.
-            crossNetworkEmptySaid = true
-            Toast.makeText(
-                requireContext(),
-                getString(
-                    if (SentinelState.isTestNet()) R.string.send_destination_cross_network_testnet
-                    else R.string.send_destination_cross_network_mainnet
-                ),
-                Toast.LENGTH_LONG
-            ).show()
+        val pubs = collection.pubs.filter { isPubAllowedToReceive(it) }
+        pubsShownInDropdown = pubs
+        if (pubs.isEmpty()) {
+            selectedPubKey = null
+            showCrossNetworkNotice()
+            return
         }
+        val selected = pubs.firstOrNull { it.pubKey == selectedPubKey } ?: pubs.first()
+        selectedPubKey = selected.pubKey
+        pubKeyIndex = pubs.indexOf(selected)
+        val adapter = ArrayAdapter(
+            requireContext(),
+            R.layout.dropdown_menu_popup_item,
+            pubs.map { it.label },
+        )
+        pubKeyDropDown.inputType = InputType.TYPE_NULL
+        pubKeyDropDown.setAdapter(adapter)
+        pubKeyDropDown.threshold = 50
+        pubKeyDropDown.setText(selected.label, false)
+        pubKeyDropDown.onItemClickListener = AdapterView.OnItemClickListener {
+            _, _, index, _ ->
+            pubKeyIndex = index
+            selectPub(pubs[index])
+        }
+    }
 
+    private fun showCrossNetworkNotice() {
+        if (crossNetworkEmptySaid || !collection.pubs.any {
+            pubIsCrossNetwork(it, SentinelState.isTestNet())
+        }) return
+        crossNetworkEmptySaid = true
+        Toast.makeText(
+            requireContext(),
+            getString(
+                if (SentinelState.isTestNet()) {
+                    R.string.send_destination_cross_network_testnet
+                } else {
+                    R.string.send_destination_cross_network_mainnet
+                },
+            ),
+            Toast.LENGTH_LONG,
+        ).show()
     }
 
     private val BTCWatcher: TextWatcher = object : TextWatcher {
-        override fun beforeTextChanged(charSequence: CharSequence, i: Int, i1: Int, i2: Int) {}
-        override fun onTextChanged(charSequence: CharSequence, i: Int, i1: Int, i2: Int) {}
+        override fun beforeTextChanged(s: CharSequence, i: Int, i1: Int, i2: Int) = Unit
+        override fun onTextChanged(s: CharSequence, i: Int, i1: Int, i2: Int) = Unit
         override fun afterTextChanged(editable: Editable) {
-            var editable = editable
+            var text = editable
             satEditText.removeTextChangedListener(satWatcher)
             btcEditText.removeTextChangedListener(this)
             try {
-                if (editable.toString().length == 0) {
+                if (text.toString().isEmpty()) {
                     satEditText.setText("0")
                     btcEditText.setText("")
-                    satEditText.setSelection(satEditText.getText().length)
+                    satEditText.setSelection(satEditText.text.length)
                     satEditText.addTextChangedListener(satWatcher)
                     btcEditText.addTextChangedListener(this)
                     return
                 }
-                var btc = editable.toString().toDouble()
+                var btc = text.toString().toDouble()
                 if (btc > 21000000.0) {
                     btcEditText.setText("0.00")
-                    btcEditText.setSelection(btcEditText.getText().length)
+                    btcEditText.setSelection(btcEditText.text.length)
                     satEditText.setText("0")
-                    satEditText.setSelection(satEditText.getText().length)
-                    Toast.makeText(
-                        context,
-                        R.string.invalid_amount,
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    satEditText.setSelection(satEditText.text.length)
+                    Toast.makeText(context, R.string.invalid_amount, Toast.LENGTH_SHORT).show()
                 } else {
                     val format = DecimalFormat.getInstance(Locale.US) as DecimalFormat
                     val symbols = format.decimalFormatSymbols
-                    val defaultSeparator = Character.toString(symbols.decimalSeparator)
-                    val max_len = 8
+                    val separator = Character.toString(symbols.decimalSeparator)
+                    val maxLength = 8
                     val btcFormat = NumberFormat.getInstance(Locale.US)
-                    btcFormat.maximumFractionDigits = max_len + 1
+                    btcFormat.maximumFractionDigits = maxLength + 1
                     try {
-                        val d = NumberFormat.getInstance(Locale.US).parse(editable.toString())
-                            .toDouble()
-                        val s1 = btcFormat.format(d)
-                        if (s1.indexOf(defaultSeparator) != -1) {
-                            var dec = s1.substring(s1.indexOf(defaultSeparator))
-                            if (dec.length > 0) {
-                                dec = dec.substring(1)
-                                if (dec.length > max_len) {
-                                    btcEditText.setText(s1.substring(0, s1.length - 1))
-                                    btcEditText.setSelection(btcEditText.getText().length)
-                                    editable = btcEditText.getEditableText()
-                                    btc = btcEditText.getText().toString().toDouble()
+                        val parsed = NumberFormat.getInstance(Locale.US).parse(text.toString()).toDouble()
+                        val formatted = btcFormat.format(parsed)
+                        if (formatted.indexOf(separator) != -1) {
+                            var decimal = formatted.substring(formatted.indexOf(separator))
+                            if (decimal.isNotEmpty()) {
+                                decimal = decimal.substring(1)
+                                if (decimal.length > maxLength) {
+                                    btcEditText.setText(formatted.substring(0, formatted.length - 1))
+                                    btcEditText.setSelection(btcEditText.text.length)
+                                    text = btcEditText.editableText
+                                    btc = btcEditText.text.toString().toDouble()
                                 }
                             }
                         }
-                    } catch (nfe: java.lang.NumberFormatException) {
-                    } catch (pe: ParseException) {
+                    } catch (e: NumberFormatException) {
+                    } catch (e: ParseException) {
                     }
-                    val sats: Double = java.lang.Double.valueOf(btc) * 100000000
-                    satEditText.setText(formattedSatValue(sats))
+                    satEditText.setText(formattedSatValue(btc * 100000000))
                 }
-
-                //
-            } catch (e: java.lang.NumberFormatException) {
+            } catch (e: NumberFormatException) {
                 Timber.e("receive-amount %s", e.javaClass.simpleName)
             }
             satEditText.addTextChangedListener(satWatcher)
@@ -590,38 +567,33 @@ class ReceiveFragment : Fragment() {
     }
 
     private val satWatcher: TextWatcher = object : TextWatcher {
-        override fun beforeTextChanged(charSequence: CharSequence, i: Int, i1: Int, i2: Int) {}
-        override fun onTextChanged(charSequence: CharSequence, i: Int, i1: Int, i2: Int) {}
+        override fun beforeTextChanged(s: CharSequence, i: Int, i1: Int, i2: Int) = Unit
+        override fun onTextChanged(s: CharSequence, i: Int, i1: Int, i2: Int) = Unit
         override fun afterTextChanged(editable: Editable) {
             satEditText.removeTextChangedListener(this)
             btcEditText.removeTextChangedListener(BTCWatcher)
             try {
-                if (editable.toString().length == 0) {
+                if (editable.toString().isEmpty()) {
                     btcEditText.setText("0.00")
                     satEditText.setText("")
                     satEditText.addTextChangedListener(this)
                     btcEditText.addTextChangedListener(BTCWatcher)
                     return
                 }
-                val cleared_space = editable.toString().replace(" ", "")
-                val sats = cleared_space.toDouble()
-                val btc: Double = (sats / 1e8)
-                val formatted: String = formattedSatValue(sats)
+                val sats = editable.toString().replace(" ", "").toDouble()
+                val btc = sats / 1e8
+                val formatted = formattedSatValue(sats)
                 satEditText.setText(formatted)
                 satEditText.setSelection(formatted.length)
                 btcEditText.setText(String.format(Locale.ENGLISH, "%.8f", btc))
                 if (btc > 21000000.0) {
                     btcEditText.setText("0.00")
-                    btcEditText.setSelection(btcEditText.getText().length)
+                    btcEditText.setSelection(btcEditText.text.length)
                     satEditText.setText("0")
-                    satEditText.setSelection(satEditText.getText().length)
-                    Toast.makeText(
-                        context,
-                        R.string.invalid_amount,
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    satEditText.setSelection(satEditText.text.length)
+                    Toast.makeText(context, R.string.invalid_amount, Toast.LENGTH_SHORT).show()
                 }
-            } catch (e: java.lang.NumberFormatException) {
+            } catch (e: NumberFormatException) {
                 Timber.e("receive-amount %s", e.javaClass.simpleName)
             }
             satEditText.addTextChangedListener(this)
@@ -631,10 +603,9 @@ class ReceiveFragment : Fragment() {
     }
 
     private fun formattedSatValue(number: Any): String {
-        val nformat = NumberFormat.getNumberInstance(Locale.US)
-        val decimalFormat = nformat as DecimalFormat
-        decimalFormat.applyPattern("#,###")
-        return decimalFormat.format(number).replace(",", " ")
+        val format = NumberFormat.getNumberInstance(Locale.US) as DecimalFormat
+        format.applyPattern("#,###")
+        return format.format(number).replace(",", " ")
     }
 
     /**
@@ -662,64 +633,30 @@ class ReceiveFragment : Fragment() {
         inflater.inflate(R.menu.collection_detail_receive_menu, menu)
     }
 
+    override fun onPrepareOptionsMenu(menu: Menu) {
+        menu.findItem(R.id.collection_details_share_qr)?.isEnabled =
+            displayedOffer != null
+        super.onPrepareOptionsMenu(menu)
+    }
+
     override fun onOptionsItemSelected(item: MenuItem): Boolean {
         if (item.itemId == R.id.collection_details_share_qr) {
-            share()
+            displayedOffer?.let { share() }
+            return true
         }
         return super.onOptionsItemSelected(item)
     }
 
     fun setDropDownPub(index: Int) {
-        // #244: stash instead of recursing - setDropDownPub(1) with isAdded
-        // still false re-entered this guard until the stack died. Mirrors
-        // SendFragment.setDropDownPub's indexPubSelector stash; the index
-        // <= 0 -> 1 fallback stays, but only for an ADDED fragment.
         if (!isAdded || view == null) {
             pendingDropDownIndex = index
             return
         }
-        if (index <= 0) {
-            setDropDownPub(1)
-            return
-        }
-        val items = collection.pubs.filter { isPubAllowedToReceive(it) }.map { it.label }.toMutableList()
-
-        val newPubkeys = collection.pubs.filter { isPubAllowedToReceive(it) }.map { it }.toMutableList()
-        pubsShownInDropdown = newPubkeys
-
-        val newIndex =
-            if (index-1 > 0)
-                getIndexByLabel(newPubkeys, collection.pubs[index-1].label)
-            else
-                -1
-
-        if (items.size != 0 && newIndex > 0) {
-            val adapter: ArrayAdapter<String> = ArrayAdapter(requireContext(),
-                R.layout.dropdown_menu_popup_item, items)
-            pubKeyDropDown.inputType = InputType.TYPE_NULL
-            pubKeyDropDown.setAdapter(adapter)
-            pubKeyDropDown.setText(items[newIndex-1], false)
-            pubKeyIndex = newIndex-1
-            generateQR()
-            tvPath.text = getPath()
-        }
+        val requested = collection.pubs.getOrNull(index.coerceAtLeast(1) - 1) ?: return
+        val pubs = collection.pubs.filter { isPubAllowedToReceive(it) }
+        val selected = pubs.firstOrNull { it.pubKey == requested.pubKey } ?: return
+        pubsShownInDropdown = pubs
+        pubKeyIndex = pubs.indexOf(selected)
+        selectPub(selected)
     }
-
-    private fun getIndexByLabel(items: MutableList<PubKeyModel>, label: String): Int {
-        items.forEach {
-            if (it.label == label)
-                return items.indexOf(it)+1
-        }
-        return 1
-    }
-
-    private fun getPubKeyModelByLabel(label: String): PubKeyModel {
-        collection.pubs.forEach {
-            if (it.label == label)
-                return it
-        }
-        return collection.pubs[0]
-    }
-
-
 }

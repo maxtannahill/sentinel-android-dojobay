@@ -23,6 +23,7 @@ import com.samourai.sentinel.data.repository.TransactionsRepository
 import com.samourai.sentinel.disguise.DisguiseController
 import com.samourai.sentinel.disguise.HiddenActivityCallbacks
 import com.samourai.sentinel.disguise.HiddenStartup
+import com.samourai.sentinel.service.InboundCollectionRefreshCoordinator
 import com.samourai.sentinel.service.WebSocketHandler
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.tor.TorForegroundObserver
@@ -38,6 +39,7 @@ import com.samourai.sentinel.util.MonetaryUtil
 import com.samourai.sentinel.util.apiScope
 import com.samourai.sentinel.util.dataBaseScope
 import kotlinx.coroutines.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 import org.koin.dsl.module
@@ -137,6 +139,28 @@ class SentinelApplication : Application() {
             single { ExplorerRepository() }
             single { FeeRepository() }
             single { TransactionsRepository() }
+            single {
+                val api = get<ApiService>()
+                val transactions = get<TransactionsRepository>()
+                InboundCollectionRefreshCoordinator(
+                    scope = apiScope,
+                    awaitReady = {
+                        val endpoint = try {
+                            api.getAPIUrl()?.toHttpUrl()
+                        } catch (_: ApiService.ApiNotConfigured) {
+                            null
+                        }
+                        if (endpoint == null) {
+                            false
+                        } else {
+                            val torRequired = SentinelState.isTorRequired() ||
+                                endpoint.host.endsWith(".onion")
+                            !torRequired || SentinelTorManager.awaitTorLive(60_000L)
+                        }
+                    },
+                    refresh = { id -> transactions.fetchFromServer(id) },
+                )
+            }
             single { WebSocketHandler() }
             single { SentinelRoomDb.getDatabase(applicationContext) }
             factory { SentinelRoomDb.getDatabase(applicationContext).txDao() }

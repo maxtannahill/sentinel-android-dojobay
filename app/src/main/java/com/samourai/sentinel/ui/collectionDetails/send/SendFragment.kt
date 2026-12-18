@@ -388,6 +388,17 @@ class SendFragment : Fragment() {
             viewModel.onDoNotSpendChanged()
         }
 
+        // #730: the reviewed offer's re-check state - warning
+        // only, never a block. Null hides the card: no reviewed
+        // automatic offer, or no opinion about it.
+        viewModel.offerReview.observe(viewLifecycleOwner) { renderOfferReview() }
+        // #730: the explicit recompose tap - ViewModel-owned and
+        // fail-safe; the button only ever enables on a STALE
+        // verdict, and Broadcast stays reachable throughout.
+        fragmentSpendBinding.fragmentBroadcastTx.staleOfferRecomposeButton.setOnClickListener {
+            viewModel.recomposeStaleOffer()
+        }
+
         viewModel.validSpend.observe(viewLifecycleOwner) {
             fragmentSpendBinding.composeBtn.isEnabled = it
             fragmentSpendBinding.composeBtn.alpha = if (it) 1f else 0.6f
@@ -1023,6 +1034,39 @@ class SendFragment : Fragment() {
      * is checked as well as the latch: a screen that is showing must
      * still close if the two ever diverge.
      */
+    /**
+     * #730: paint the reviewed offer's re-check state on the
+     * review sheet, straight from the pure decision: the warning
+     * line and the recompose affordance while the state says
+     * either is owed, hidden while it does not. Warning only -
+     * the broadcast button, the QR, the exports and the reviewed
+     * bytes are never touched by this render.
+     */
+    private fun renderOfferReview() {
+        if (_fragmentSpendBinding == null) return
+        val sheet = fragmentSpendBinding.fragmentBroadcastTx
+        val state = viewModel.offerReview.value ?: run {
+            sheet.staleOfferCard.visibility = View.GONE
+            return
+        }
+        val decision = offerReviewDecision(state)
+        // #730: a state that owes nothing (CURRENT) hides the card
+        // entirely - an empty card with margins is not silence,
+        // it is clutter.
+        if (decision.warning == null && decision.recomposeLabel == null) {
+            sheet.staleOfferCard.visibility = View.GONE
+            return
+        }
+        sheet.staleOfferCard.visibility = View.VISIBLE
+        sheet.staleOfferWarning.text = decision.warning.orEmpty()
+        sheet.staleOfferWarning.visibility =
+            if (decision.warning == null) View.GONE else View.VISIBLE
+        sheet.staleOfferRecomposeButton.text = decision.recomposeLabel.orEmpty()
+        sheet.staleOfferRecomposeButton.visibility =
+            if (decision.recomposeLabel == null) View.GONE else View.VISIBLE
+        sheet.staleOfferRecomposeButton.isEnabled = decision.recomposeEnabled
+    }
+
     private fun closeUnsignedScreen() {
         // #706: Back while the review is still being built cancels the
         // compose - nothing is on screen to transform away from.

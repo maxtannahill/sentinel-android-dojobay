@@ -25,6 +25,10 @@ import com.samourai.sentinel.data.repository.IndexJumpNotice
 import com.samourai.sentinel.test.LiveActivities
 import com.samourai.sentinel.ui.dojo.DojoUtility
 import com.samourai.sentinel.ui.utils.PrefsUtil
+import com.samourai.sentinel.data.repository.CollectionTxSyncResult
+import com.samourai.sentinel.service.InboundCollectionRefreshCoordinator
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import java.util.concurrent.Executor
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -97,6 +101,13 @@ class IndexJumpNoticeScreenTest {
                     single { FeeRepository() }
                     single { ExchangeRateRepository() }
                     single { TransactionsRepository() }
+                    single {
+                        InboundCollectionRefreshCoordinator(
+                            scope = CoroutineScope(Dispatchers.Unconfined),
+                            awaitReady = { false },
+                            refresh = { CollectionTxSyncResult.Indeterminate() },
+                        )
+                    }
                 },
             )
         }

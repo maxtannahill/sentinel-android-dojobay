@@ -30,6 +30,8 @@ import com.samourai.wallet.psbt.PSBT
 import com.samourai.wallet.segwit.SegwitAddress
 import com.samourai.wallet.segwit.bech32.Bech32UtilGeneric
 import com.samourai.wallet.util.XPUB
+import com.samourai.sentinel.data.repository.CollectionTxSyncResult
+import com.samourai.sentinel.service.InboundCollectionRefreshCoordinator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -484,6 +486,13 @@ class RecentlyPaidPickerWalkTest {
                         single { LabelRepository() }
                         single { CollectionRepository() }
                         single { ApiService() }
+                        single {
+                            InboundCollectionRefreshCoordinator(
+                                scope = CoroutineScope(Dispatchers.Unconfined),
+                                awaitReady = { false },
+                                refresh = { CollectionTxSyncResult.Indeterminate() },
+                            )
+                        }
                         single { SentinelCollectionStore() }
                         single { DojoUtility() }
                     }
