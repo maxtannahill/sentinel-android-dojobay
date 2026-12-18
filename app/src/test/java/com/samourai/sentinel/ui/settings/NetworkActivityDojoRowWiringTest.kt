@@ -10,6 +10,7 @@ import androidx.lifecycle.MutableLiveData
 import androidx.test.core.app.ApplicationProvider
 import com.samourai.sentinel.core.DojoContact
 import com.samourai.sentinel.core.DojoReachability
+import com.samourai.sentinel.core.DojoRecoveryGate
 import com.samourai.sentinel.tor.EnumTorState
 import com.samourai.sentinel.tor.SentinelTorManager
 import com.samourai.sentinel.tor.TorState
@@ -83,6 +84,7 @@ class NetworkActivityDojoRowWiringTest {
         prefs.pinEnabled = false
         KeyRegistrationBurst.markFinished()
         DojoReachability.reset()
+        DojoRecoveryGate.clear()
         setTor(EnumTorState.OFF, 0, proxy = false)
         startKoin {
             androidContext(app)
@@ -109,6 +111,7 @@ class NetworkActivityDojoRowWiringTest {
             KeyRegistrationBurst.markFinished()
             setPairing(null)
             DojoReachability.reset()
+            DojoRecoveryGate.clear()
             setTor(EnumTorState.OFF, 0, proxy = false)
             if (GlobalContext.getOrNull() != null) stopKoin()
             val access = AccessFactory.getInstance(ApplicationProvider.getApplicationContext<Application>())
@@ -214,7 +217,7 @@ class NetworkActivityDojoRowWiringTest {
         val activity = launch()
         shadowOf(Looper.getMainLooper()).idle()
         // Paired, Tor up, Unreachable: the rest row is red before the burst.
-        assertEquals(DojoStatusRow.UNREACHABLE, activity.status().text.toString())
+        assertEquals(DojoStatusRow.APP_LAYER, activity.status().text.toString())
         assertEquals(
             PorterDuffColorFilter(activity.disabledColor, PorterDuff.Mode.SRC_ATOP),
             activity.dojoConnectionIcon!!.colorFilter,

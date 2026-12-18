@@ -164,10 +164,14 @@ internal object DojoReachability {
             null
         }
         commitAndDispatch {
-            if (contact !is DojoContact.Reachable &&
-                dropStaleFailure(startedEpoch, startedGeneration)
-            ) {
+            val stale = dropStaleFailure(startedEpoch, startedGeneration)
+            if (contact !is DojoContact.Reachable && stale) {
                 null
+            } else if (contact is DojoContact.Reachable && stale) {
+                // A green from a call that started earlier still counts
+                // as contact. It must not wipe a failure recorded after
+                // that call began.
+                contact
             } else {
                 lastError = failure
                 contact
@@ -232,6 +236,47 @@ internal object DojoReachability {
         result = classified.result,
         atMillis = now,
     )
+
+    /**
+     * #819: the Network probe's own clock ran out. [reachableAtStart] is
+     * the [DojoContact.Reachable] instance on the row when the probe
+     * began, or null. A green that was already there is replaced: it
+     * does not prove this check. A [DojoContact.Reachable] recorded
+     * after the probe started (a different instance), or a newer
+     * generation, is left alone. A [DojoContact.DojoError] or a
+     * Tor/SOCKS [DojoContact.Unreachable] recorded after the probe
+     * started is left alone too, so the row keeps that layer.
+     * [contactAtStart] is the contact when the probe began. The kind
+     * is the fixed "timeout" label, never an exception message.
+     */
+    fun recordAppTimeoutIfUnconfirmed(
+        startedGeneration: Int,
+        reachableAtStart: DojoContact.Reachable?,
+        now: Long = System.currentTimeMillis(),
+        contactAtStart: DojoContact = reachableAtStart ?: DojoContact.Unknown,
+    ) {
+        commitAndDispatch {
+            val live = current
+            if (live is DojoContact.Reachable && live !== reachableAtStart) {
+                return@commitAndDispatch null
+            }
+            if (startedGeneration < generation) return@commitAndDispatch null
+            if (live !== contactAtStart && isSpecificProbeFailure(live)) {
+                return@commitAndDispatch null
+            }
+            lastError = remembered(
+                classifyDojoThrowable(SocketTimeoutException("timeout")),
+                path = null,
+                now = now,
+            )
+            DojoContact.Unreachable(now, "timeout")
+        }
+    }
+
+    /** A Dojo answer or a Tor/SOCKS failure is a layer. A bare timeout is not. */
+    private fun isSpecificProbeFailure(live: DojoContact): Boolean =
+        live is DojoContact.DojoError ||
+            (live is DojoContact.Unreachable && live.transport != "timeout")
 
     private fun dropStaleFailure(startedEpoch: Int?, startedGeneration: Int?): Boolean {
         if (startedEpoch != null && !TorLiveness.gate.acceptsFailure(startedEpoch)) return true

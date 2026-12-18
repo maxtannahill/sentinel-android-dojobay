@@ -6,6 +6,7 @@ import androidx.lifecycle.MutableLiveData
 import androidx.test.core.app.ApplicationProvider
 import com.samourai.sentinel.R
 import com.samourai.sentinel.api.ApiService
+import com.samourai.sentinel.core.DojoRecoveryGate
 import com.samourai.sentinel.core.access.AccessFactory
 import com.samourai.sentinel.data.db.SentinelCollectionStore
 import com.samourai.sentinel.data.repository.CollectionRepository
@@ -69,6 +70,7 @@ class NetworkActivityTorEnableTest {
             }
         }
         KeyRegistrationBurst.markFinished()
+        DojoRecoveryGate.clear()
         startKoin {
             androidContext(app)
             modules(
@@ -92,6 +94,7 @@ class NetworkActivityTorEnableTest {
         controller?.pause()?.stop()?.destroy()
         controller = null
         KeyRegistrationBurst.markFinished()
+        DojoRecoveryGate.clear()
         setTor(EnumTorState.OFF, 0, proxy = false)
         prefs.enableTor = false
         SentinelTorManager::class.java.getDeclaredField("runtime").apply {

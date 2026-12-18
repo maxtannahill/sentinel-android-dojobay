@@ -34,7 +34,7 @@ class DojoStatusRowTest {
             DojoStatusRow.present(DojoContact.DojoError(now, 500, "http"), now, torReady = true, checking = false),
         )
         assertEquals(
-            DojoRowPresentation(DojoStatusRow.UNREACHABLE, DojoRowTone.RED, showRetry = true),
+            DojoRowPresentation(DojoStatusRow.TOR_LAYER, DojoRowTone.RED, showRetry = true),
             DojoStatusRow.present(
                 DojoContact.Unreachable(now, "socks"),
                 now,
@@ -237,7 +237,8 @@ class DojoStatusRowTest {
             assertEquals(DojoRowTone.AMBER, row.tone)
             assertFalse(row.showRetry)
             assertFalse(row.text == DojoStatusRow.DOJO_ERROR)
-            assertFalse(row.text == DojoStatusRow.UNREACHABLE)
+            assertFalse(row.text == DojoStatusRow.TOR_LAYER)
+            assertFalse(row.text == DojoStatusRow.APP_LAYER)
         }
     }
 
@@ -427,5 +428,75 @@ class DojoStatusRowTest {
         assertEquals(DojoStatusRow.NOT_CHECKED, row.text)
         assertEquals(DojoRowTone.QUIET, row.tone)
         assertFalse(row.showRetry)
+    }
+
+    // ---- #819: name the layer, and re-check after Tor drops ----
+
+    @Test
+    fun aGenuineFailureNamesTorDojoOrTheAppAndDoesNotEchoTheTransport() {
+        val socks = DojoStatusRow.present(
+            DojoContact.Unreachable(now, "socks"), now, torReady = true, checking = false,
+        )
+        assertEquals(DojoStatusRow.TOR_LAYER, socks.text)
+        assertEquals(DojoRowTone.RED, socks.tone)
+        assertTrue(socks.showRetry)
+
+        val timeout = DojoStatusRow.present(
+            DojoContact.Unreachable(now, "timeout"), now, torReady = true, checking = false,
+        )
+        assertEquals(DojoStatusRow.TIMEOUT_LAYER, timeout.text)
+        assertEquals(DojoRowTone.RED, timeout.tone)
+        assertTrue(timeout.showRetry)
+        assertFalse(timeout.text.contains("app"))
+        assertFalse(timeout.text.contains("onion"))
+
+        val io = DojoStatusRow.present(
+            DojoContact.Unreachable(now, "io"), now, torReady = true, checking = false,
+        )
+        assertEquals(DojoStatusRow.APP_LAYER, io.text)
+
+        val leaked = DojoStatusRow.present(
+            DojoContact.Unreachable(now, "abcd.onion"), now, torReady = true, checking = false,
+        )
+        assertEquals(DojoStatusRow.APP_LAYER, leaked.text)
+        assertFalse(leaked.text.contains("onion"))
+        assertFalse(leaked.text.contains("abcd"))
+
+        val dojo = DojoStatusRow.present(
+            DojoContact.DojoError(now, 500, "http"), now, torReady = true, checking = false,
+        )
+        assertEquals(DojoStatusRow.DOJO_ERROR, dojo.text)
+        assertEquals(DojoRowTone.AMBER, dojo.tone)
+        assertTrue(dojo.showRetry)
+        assertFalse(dojo.text.contains("500"))
+    }
+
+    @Test
+    fun aHardFailureIsProbedAgainOnlyWhileTorRecoveryIsArmed() {
+        val error = DojoContact.DojoError(now, 500, "http")
+        val socks = DojoContact.Unreachable(now, "socks")
+        assertFalse(DojoStatusRow.shouldProbe(error, now, torReady = true, torLive = true))
+        assertFalse(DojoStatusRow.shouldProbe(socks, now, torReady = true, torLive = true))
+        assertTrue(
+            DojoStatusRow.shouldProbe(
+                error, now, torReady = true, torLive = true, recovering = true,
+            ),
+        )
+        assertTrue(
+            DojoStatusRow.shouldProbe(
+                socks, now, torReady = true, torLive = true, recovering = true,
+            ),
+        )
+        // Recovery does not open a probe while Tor itself is still unverified.
+        assertFalse(
+            DojoStatusRow.shouldProbe(
+                error, now, torReady = true, torLive = false, recovering = true,
+            ),
+        )
+        assertFalse(
+            DojoStatusRow.shouldProbe(
+                error, now, torReady = false, torLive = true, recovering = true,
+            ),
+        )
     }
 }

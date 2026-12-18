@@ -4,6 +4,7 @@ import android.app.Application
 import com.samourai.sentinel.BuildConfig
 import com.samourai.sentinel.core.DojoContact
 import com.samourai.sentinel.core.DojoReachability
+import com.samourai.sentinel.core.DojoRecoveryGate
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -450,6 +451,9 @@ object SentinelTorManager {
             }
         }
         if (published == null) return
+        // #819: a new SOCKS session. The Dojo row re-checks when it
+        // appears, including a failure recorded on the previous port.
+        DojoRecoveryGate.onTorInterrupted()
         Timber.i("socks endpoint ${label ?: "cleared"}")
         socksEpochLive.postValue(published)
     }
@@ -660,7 +664,9 @@ object SentinelTorManager {
         if (now != TorLivenessPhase.LIVE) {
             // A verify or a rotation drops the last Dojo contact: it is
             // from before the check and must read as unknown, not red.
+            // #819: the Network row re-checks once this phase ends.
             DojoReachability.reset()
+            DojoRecoveryGate.onTorInterrupted()
         }
         if (now == lastPublishedPhase) return
         lastPublishedPhase = now
@@ -714,9 +720,13 @@ object SentinelTorManager {
         }
         // #648: a new daemon session starts from a clean gate. Stale
         // in-flight results from the previous session are dropped by epoch.
+        // #819: STARTING and OFF are not a trusted session. publishLivenessPhase
+        // only arms recovery while the phase is not LIVE, and a restart
+        // resets that phase to LIVE, so the arm has to happen here too.
         if (state != EnumTorState.ON) {
             liveness.reset()
             publishLivenessPhase()
+            DojoRecoveryGate.onTorInterrupted()
         }
         torStateLiveDataPrivate.postValue(makeState(state, progress))
     }

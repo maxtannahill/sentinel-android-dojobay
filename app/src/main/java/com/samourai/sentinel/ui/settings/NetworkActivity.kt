@@ -14,6 +14,8 @@ import com.samourai.sentinel.R
 import com.samourai.sentinel.api.ApiService
 import com.samourai.sentinel.core.DojoContact
 import com.samourai.sentinel.core.DojoReachability
+import com.samourai.sentinel.core.DojoRecovery
+import com.samourai.sentinel.core.DojoRecoveryGate
 import com.samourai.sentinel.core.DojoReportedVersion
 import com.samourai.sentinel.core.SentinelState
 import com.samourai.sentinel.data.repository.CollectionRepository
@@ -49,7 +51,10 @@ import com.samourai.sentinel.util.apiScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.lifecycle.lifecycleScope
 import org.koin.java.KoinJavaComponent.inject
 import timber.log.Timber
@@ -95,6 +100,7 @@ class NetworkActivity : SentinelActivity() {
     private var dojoProbedThisVisit = false
     private var dojoCheckingSince: Long? = null
     private var dojoRetrying = false
+    private var dojoRecoveryJob: Job? = null
     var activeColor = 0
     var disabledColor = 0
     var waiting = 0
@@ -200,6 +206,14 @@ class NetworkActivity : SentinelActivity() {
         }
         setTorConnectionState(SentinelTorManager.getTorState())
         SentinelTorManager.getTorStateLiveData().observe(this, {
+            // A climb or a stop is not a session the in-flight check
+            // can finish against. Drop it so it cannot paint a failure
+            // once Tor is back.
+            if (!SentinelTorManager.isTorReady() ||
+                SentinelTorManager.getLivenessPhase() != TorLivenessPhase.LIVE
+            ) {
+                cancelDojoProbe()
+            }
             setTorConnectionState(it)
             // Tor becoming ready is when an unknown Dojo row may probe.
             setDojoStatus()
@@ -211,10 +225,7 @@ class NetworkActivity : SentinelActivity() {
         SentinelTorManager.getLivenessPhaseLiveData().observe(this, { phase ->
             if (phase != TorLivenessPhase.LIVE) {
                 // Anything in flight started before the check. Drop it.
-                dojoProbe?.cancel()
-                dojoProbe = null
-                dojoRetrying = false
-                dojoCheckingSince = null
+                cancelDojoProbe()
             } else {
                 // One fresh check per verified session.
                 dojoProbedThisVisit = false
@@ -232,12 +243,19 @@ class NetworkActivity : SentinelActivity() {
             seenSocksGeneration = gen
             if (previous != null && previous != gen) {
                 // A real SOCKS generation change: drop cached green.
+                // #819: boot=100 can land before this port exists, and
+                // the state stream does not fire again when it appears.
+                // The explorer already re-checks here. The Dojo row must
+                // too, or a failure from the restart stays on "Tap to retry".
+                cancelDojoProbe()
+                dojoProbedThisVisit = false
                 explorerRepository.forgetProbe()
                 DojoReachability.reset()
                 TorStatusMemory.clear()
             }
             refreshExplorerRow()
             setDojoStatus()
+            maybeProbeDojo()
         })
         // #161: tor's verbatim NEWNYM reply - success or rate-limit
         // notice - on the themed snackbar. Null is the ack no-op: the
@@ -482,15 +500,14 @@ class NetworkActivity : SentinelActivity() {
                     // #98/#158: restore the row from holder state, then the
                     // tally - partial rounds keep the retry note.
                     // #779: a successful round already confirmed
-                    // reachability in complete(). Cancel a probe that
-                    // started during the burst so its in-flight fees
-                    // call cannot sit in Checking, and so a hanging
-                    // probe cannot later trip Could not confirm.
+                    // reachability in complete(). Cancel the probe and
+                    // any recovery wait so an in-flight fees call cannot
+                    // sit in Checking, a hanging probe cannot later trip
+                    // Could not confirm, and the wait cannot open
+                    // another fees read. Only this round's confirmation
+                    // counts, not an earlier registered count.
                     if (event.confirmedReachable) {
-                        dojoProbe?.cancel()
-                        dojoProbe = null
-                        dojoCheckingSince = null
-                        dojoRetrying = false
+                        cancelDojoProbe()
                     }
                     setDojoStatus()
                     this@NetworkActivity.showFloatingSnackBar(
@@ -508,6 +525,28 @@ class NetworkActivity : SentinelActivity() {
     }
 
     private var dojoProbe: Job? = null
+
+    /** Drop the check and any wait before the next one. Does not clear a recovery budget. */
+    private fun cancelDojoProbe() {
+        dojoRecoveryJob?.cancel()
+        dojoRecoveryJob = null
+        val probe = dojoProbe
+        dojoProbe = null
+        probe?.cancel()
+        dojoRetrying = false
+        dojoCheckingSince = null
+    }
+
+    private fun scheduleDojoRecovery(delayMs: Long) {
+        dojoRecoveryJob?.cancel()
+        dojoRecoveryJob = lifecycleScope.launch {
+            delay(delayMs)
+            val mine = coroutineContext[Job]
+            if (dojoRecoveryJob === mine) dojoRecoveryJob = null
+            if (!isActive || isFinishing || isDestroyed) return@launch
+            maybeProbeDojo()
+        }
+    }
 
     private val dojoReachabilityListener: (DojoContact) -> Unit = {
         runOnUiThread {
@@ -625,7 +664,12 @@ class NetworkActivity : SentinelActivity() {
     }
 
     private fun onDojoRowTapped() {
+        // A hung check used to ignore the tap: maybeProbeDojo returned
+        // while that probe was still active, so the row stayed on
+        // "Tap to retry". Cancel first, then start a new one.
+        cancelDojoProbe()
         dojoRetrying = true
+        dojoProbedThisVisit = false
         maybeProbeDojo(force = true)
         if (dojoProbe?.isActive != true) dojoRetrying = false
         setDojoStatus()
@@ -636,49 +680,98 @@ class NetworkActivity : SentinelActivity() {
      * contact. Cancelled when the screen leaves. Tor-only: [ApiService]
      * refuses a client until Tor is ready, and this does not start when
      * it is not.
+     *
+     * #819: after Tor leaves a trusted session, [DojoRecoveryGate] allows
+     * the check even when the last contact is a hard failure, then waits
+     * and tries again. Each attempt is bounded by [DojoRecovery.PROBE_TIMEOUT_MS]
+     * so a stalled circuit cannot hold "Tap to retry" for the Tor read timeout.
      */
     private fun maybeProbeDojo(force: Boolean = false) {
         if (isFinishing || isDestroyed) return
         if (!dojoUtility.isDojoEnabled()) return
         if (dojoProbe?.isActive == true) return
+        if (!force && dojoRecoveryJob?.isActive == true) return
         // #648: verified liveness, not the cached ready snapshot.
         val torRequired = SentinelState.isTorRequired()
         val torReady = !torRequired || SentinelTorManager.isTorReady()
         val torLive = !torRequired || SentinelTorManager.isTorLive()
         val contact = DojoReachability.current
+        val recovering = DojoRecoveryGate.allowsProbe()
         if (!DojoStatusRow.shouldProbe(
-                contact, System.currentTimeMillis(), torReady, force, torLive,
+                contact, System.currentTimeMillis(), torReady, force, torLive, recovering,
             )
         ) {
             return
         }
         // One automatic re-check per visit. Last-known-good stays
-        // green for the grace window while this runs.
-        if (!force && dojoProbedThisVisit) {
+        // green for the grace window while this runs. A Tor recovery
+        // may run again after that one check has already failed.
+        if (!force && !recovering && dojoProbedThisVisit) {
             return
         }
         dojoProbedThisVisit = true
+        // A recovery or a tap paints "Checking…", not the failure it is replacing.
+        dojoRetrying = force || recovering
         dojoCheckingSince = System.currentTimeMillis()
-        dojoProbe = lifecycleScope.launch {
+        val startedGeneration = DojoReachability.generation
+        // The instance, not "any green". A stall must replace a green
+        // that was already on the row, and must keep one recorded later.
+        // A Dojo error or a Tor/SOCKS failure recorded during this probe
+        // is kept the same way.
+        val contactAtStart = DojoReachability.current
+        val reachableAtStart = contactAtStart as? DojoContact.Reachable
+        val job = lifecycleScope.launch {
+            val mine = coroutineContext[Job]
+            dojoProbe = mine
+            var timedOut = false
             try {
                 // #784: the probe is a fees read; a green row must not
                 // sit next to an hours-old cache. Let the repository take
                 // the answer instead of dropping the body.
-                feeRepository.getDynamicFees()
+                val finished = withTimeoutOrNull(DojoRecovery.PROBE_TIMEOUT_MS) {
+                    feeRepository.getDynamicFees()
+                    true
+                }
+                timedOut = finished == null
+                if (timedOut) {
+                    DojoReachability.recordAppTimeoutIfUnconfirmed(
+                        startedGeneration,
+                        reachableAtStart,
+                        contactAtStart = contactAtStart,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 // callOn already recorded Unreachable or DojoError; the
-                // fee cache keeps its own last-good tiers.
+                // fee cache keeps its own last-good tiers. Errors are
+                // not swallowed.
             } finally {
-                dojoCheckingSince = null
-                dojoRetrying = false
-                if (!isFinishing && !isDestroyed) setDojoStatus()
+                if (dojoProbe === mine) {
+                    dojoProbe = null
+                    val cancelled = !isActive
+                    if (cancelled || isFinishing || isDestroyed) {
+                        dojoCheckingSince = null
+                        dojoRetrying = false
+                    } else {
+                        val delayMs = DojoRecoveryGate.onAttemptFinished(DojoReachability.current)
+                        if (delayMs != null) {
+                            dojoRetrying = true
+                            dojoCheckingSince = System.currentTimeMillis()
+                            scheduleDojoRecovery(delayMs)
+                        } else {
+                            dojoRetrying = false
+                            dojoCheckingSince = null
+                        }
+                        setDojoStatus()
+                    }
+                }
             }
         }
+        if (dojoProbe == null && job.isActive) dojoProbe = job
         // Paint now: the fees call may take a while, and until it
-        // returns the row must show amber "Checking…", not a quiet
-        // "Not checked yet".
+        // returns the row must show "Checking…", not a quiet
+        // "Not checked yet" or the failure this attempt is replacing.
         setDojoStatus()
     }
 
@@ -1126,11 +1219,8 @@ class NetworkActivity : SentinelActivity() {
 
     override fun onStop() {
         screenStarted = false
-        dojoProbe?.cancel()
-        dojoProbe = null
+        cancelDojoProbe()
         dojoProbedThisVisit = false
-        dojoCheckingSince = null
-        dojoRetrying = false
         explorerProbes.onScreenStop()
         super.onStop()
     }
@@ -1142,7 +1232,7 @@ class NetworkActivity : SentinelActivity() {
         // design (#85).
         KeyRegistrationBurst.unsubscribe(burstListener)
         DojoReachability.unsubscribe(dojoReachabilityListener)
-        dojoProbe?.cancel()
+        cancelDojoProbe()
         prefsUtil.removeListener(explorerPrefListener)
         explorerProbes.onScreenStop()
         super.onDestroy()

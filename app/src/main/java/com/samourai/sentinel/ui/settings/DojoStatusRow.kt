@@ -25,7 +25,10 @@ internal data class DojoRowPresentation(
  * yet". A check that is already running paints amber "Checking…"
  * for the grace window, then "Could not confirm" if it lapses. Hard
  * failures (a Dojo error or an unreachable host) change at once and
- * offer "Tap to retry". A retry in flight uses the shared "Checking…"
+ * offer "Tap to retry". The text names the layer that failed: Tor
+ * (a SOCKS refusal), Dojo (an HTTP answer), a timeout reaching Dojo,
+ * or the app (other I/O). The transport kind is never copied
+ * into the sentence. A retry in flight uses the shared "Checking…"
  * line (quiet). Tor
  * down, STARTING, or a 1–99 bootstrap never paints green: the check
  * is Tor-only and fail-closed. An ON-but-not-ready gap can keep the
@@ -47,7 +50,21 @@ internal object DojoStatusRow {
     const val NOT_CHECKED = NetworkRowLiveliness.NOT_CHECKED
     const val COULD_NOT_CONFIRM = NetworkRowLiveliness.COULD_NOT_CONFIRM
     const val DOJO_ERROR = "Dojo returned an error"
-    const val UNREACHABLE = "Could not reach Dojo"
+
+    /** SOCKS refused the stream. Tor's layer, not a Dojo answer. */
+    const val TOR_LAYER = "Tor could not reach Dojo"
+
+    /**
+     * The check's clock or a socket read ran out before Dojo answered.
+     * Names the timeout, not the app. The transport string is not shown.
+     */
+    const val TIMEOUT_LAYER = "Timed out reaching Dojo"
+
+    /**
+     * I/O that is not a SOCKS refusal and not a timeout, and not a
+     * Dojo answer. The transport string is not shown.
+     */
+    const val APP_LAYER = "The app could not check Dojo"
 
     /** #648: Tor is bootstrapping or being verified. Not a Dojo failure. */
     const val WAITING_FOR_TOR = "Waiting for Tor"
@@ -159,18 +176,35 @@ internal object DojoStatusRow {
             NetworkRowLiveliness.Phase.GRACE_EXCEEDED ->
                 DojoRowPresentation(COULD_NOT_CONFIRM, DojoRowTone.AMBER, showRetry = true)
             NetworkRowLiveliness.Phase.HARD_FAILURE -> when (contact) {
-                is DojoContact.Unreachable ->
-                    DojoRowPresentation(UNREACHABLE, DojoRowTone.RED, showRetry = true)
-                else ->
+                is DojoContact.DojoError ->
                     DojoRowPresentation(DOJO_ERROR, DojoRowTone.AMBER, showRetry = true)
+                is DojoContact.Unreachable ->
+                    DojoRowPresentation(
+                        transportLayerText(contact.transport),
+                        DojoRowTone.RED,
+                        showRetry = true,
+                    )
+                else ->
+                    DojoRowPresentation(APP_LAYER, DojoRowTone.AMBER, showRetry = true)
             }
         }
     }
 
     /**
+     * Which layer a transport failure belongs to. Known kinds only.
+     * Anything else, including a kind that carries a host, is the app.
+     */
+    fun transportLayerText(transport: String): String = when (transport) {
+        "socks" -> TOR_LAYER
+        "timeout" -> TIMEOUT_LAYER
+        else -> APP_LAYER
+    }
+
+    /**
      * A lightweight check while the row is open. Not when Tor is down.
-     * Hard failures wait for a "Tap to retry". A still-green contact
-     * is re-checked in the background.
+     * Hard failures wait for a "Tap to retry", except while [recovering]
+     * (#819): Tor has left a trusted session and the row must re-check
+     * on its own. A still-green contact is re-checked in the background.
      */
     fun shouldProbe(
         contact: DojoContact,
@@ -178,10 +212,11 @@ internal object DojoStatusRow {
         torReady: Boolean,
         force: Boolean = false,
         torLive: Boolean = true,
+        recovering: Boolean = false,
     ): Boolean {
         // #648: the gate is verified liveness, not the cached snapshot.
         if (!torReady || !torLive) return false
-        if (force) return true
+        if (force || recovering) return true
         return when (contact) {
             is DojoContact.Unknown -> true
             is DojoContact.Reachable -> true
